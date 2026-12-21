@@ -1,0 +1,26 @@
+# Gradle files
+.gradle/
+build/
+app/build/
+
+# Local configuration
+local.properties
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+*.iws
+*.ipr
+.DS_Store
+
+# Native / C++
+.cxx/
+
+# Keystores
+*.keystore
+*.jks
+
+# Logs & misc
+*.log
+captures/
+.externalNativeBuild/
