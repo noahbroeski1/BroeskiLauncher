@@ -1,14 +1,27 @@
 package com.broeski.launcher.di
 
+import android.content.Context
+import androidx.room.Room
+import com.broeski.launcher.data.local.AppPolicyDao
+import com.broeski.launcher.data.local.LauncherDatabase
 import com.broeski.launcher.data.repository.AndroidAppRepository
+import com.broeski.launcher.data.repository.AppPolicyRepository
 import com.broeski.launcher.data.repository.AppRepository
 import com.broeski.launcher.data.repository.DataStoreThemeRepository
+import com.broeski.launcher.data.repository.RoomAppPolicyRepository
 import com.broeski.launcher.data.repository.ThemeRepository
+import com.broeski.launcher.ui.challenge.DelayBreatheChallengePlugin
+import com.broeski.launcher.ui.challenge.LaunchChallengePlugin
+import com.broeski.launcher.ui.challenge.MathQuizChallengePlugin
+import com.broeski.launcher.ui.challenge.PatternMemoryChallengePlugin
+import com.broeski.launcher.ui.challenge.TypingIntentionChallengePlugin
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import dagger.multibindings.IntoSet
 import javax.inject.Qualifier
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
@@ -28,6 +41,34 @@ abstract class AppBindModule {
     @Binds
     @Singleton
     abstract fun bindThemeRepository(impl: DataStoreThemeRepository): ThemeRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindAppPolicyRepository(impl: RoomAppPolicyRepository): AppPolicyRepository
+
+    @Binds
+    @IntoSet
+    abstract fun bindDelayBreatheChallengePlugin(
+        impl: DelayBreatheChallengePlugin,
+    ): LaunchChallengePlugin
+
+    @Binds
+    @IntoSet
+    abstract fun bindMathQuizChallengePlugin(
+        impl: MathQuizChallengePlugin,
+    ): LaunchChallengePlugin
+
+    @Binds
+    @IntoSet
+    abstract fun bindTypingIntentionChallengePlugin(
+        impl: TypingIntentionChallengePlugin,
+    ): LaunchChallengePlugin
+
+    @Binds
+    @IntoSet
+    abstract fun bindPatternMemoryChallengePlugin(
+        impl: PatternMemoryChallengePlugin,
+    ): LaunchChallengePlugin
 }
 
 @Module
@@ -36,4 +77,18 @@ object AppProvideModule {
     @Provides
     @IoDispatcher
     fun provideIoDispatcher(): CoroutineDispatcher = Dispatchers.IO
+
+    @Provides
+    @Singleton
+    fun provideLauncherDatabase(
+        @ApplicationContext context: Context,
+    ): LauncherDatabase = Room.databaseBuilder(
+        context,
+        LauncherDatabase::class.java,
+        LauncherDatabase.DATABASE_NAME,
+    ).build()
+
+    @Provides
+    @Singleton
+    fun provideAppPolicyDao(database: LauncherDatabase): AppPolicyDao = database.appPolicyDao()
 }

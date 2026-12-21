@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppInfo
+import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.HomePageType
 import com.broeski.launcher.ui.LauncherUiState
 import com.broeski.launcher.ui.components.AppListPage
@@ -73,6 +74,8 @@ fun LauncherScreen(
         isHidden: Boolean,
         isPinnedFavorite: Boolean,
     ) -> Unit,
+    onSaveAppPolicy: (AppPolicy) -> Unit,
+    onResetAppPolicyCooldown: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val activeTheme = uiState.activeTheme
@@ -333,10 +336,13 @@ fun LauncherScreen(
             initialCustomLabel = override?.customLabel,
             initialHidden = override?.isHidden ?: false,
             initialPinnedFavorite = override?.isPinnedFavorite ?: false,
+            initialPolicy = uiState.appPolicies[app.packageName],
             onDismiss = { selectedAppForOverride = null },
             onSave = { customLabel, isHidden, isPinnedFavorite ->
                 onUpdateAppOverride(app.appKey, customLabel, isHidden, isPinnedFavorite)
             },
+            onSavePolicy = onSaveAppPolicy,
+            onResetPolicyCooldown = onResetAppPolicyCooldown,
         )
     }
 }

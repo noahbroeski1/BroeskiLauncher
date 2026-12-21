@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.List
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -84,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.broeski.launcher.data.model.AppInfo
+import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.FontChoice
 import com.broeski.launcher.data.model.HomePageType
 import com.broeski.launcher.data.model.IconPackInfo
@@ -126,6 +128,8 @@ fun SettingsScreen(
         isHidden: Boolean,
         isPinnedFavorite: Boolean,
     ) -> Unit,
+    onSaveAppPolicy: (AppPolicy) -> Unit,
+    onResetAppPolicyCooldown: (String) -> Unit,
     onResetCurrentTheme: () -> Unit,
     onExportThemeToUri: (Uri) -> Unit,
     onImportThemeFromUri: (Uri) -> Unit,
@@ -878,6 +882,92 @@ fun SettingsScreen(
                 }
             }
 
+            // 6b. Focus & Anti-Doom-Scrolling Summary
+            item(key = "section_focus_policies") {
+                val activePolicies = uiState.appPolicies.values.filter { it.isActivePolicy }
+                SettingsSectionCard(title = "Focus & Anti-Doom-Scrolling") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = if (activePolicies.isEmpty()) {
+                                "No apps restricted yet"
+                            } else {
+                                "${activePolicies.size} app${if (activePolicies.size == 1) "" else "s"} guarded by Challenge Gate"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Tap any app below (or long-press an app on the launcher) to enable a breathing delay, math quiz, typing intention, or pattern memory gate.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.7f),
+                    )
+                    if (activePolicies.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        activePolicies.forEach { policy ->
+                            val matchingApp = uiState.rawApps.firstOrNull {
+                                it.packageName == policy.packageName
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(enabled = matchingApp != null) {
+                                        if (matchingApp != null) {
+                                            editingApp = matchingApp
+                                        }
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = matchingApp?.label ?: policy.packageName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "${policy.challengeType.displayName} • ${policy.cooldownMinutes}m cooldown",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Edit policy",
+                                        tint = Color.White.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // 7. Per-App Overrides Header & Search
             item(key = "section_overrides_header") {
                 SettingsSectionCard(title = "Per-App Overrides") {
@@ -920,9 +1010,11 @@ fun SettingsScreen(
                 key = { "override_${it.appKey}:${it.userHandle.hashCode()}" },
             ) { app ->
                 val override = editingTheme.appOverrides[app.appKey]
+                val policy = uiState.appPolicies[app.packageName]
                 val effectiveLabel = override?.customLabel?.trim()?.takeIf { it.isNotEmpty() }
                     ?: app.originalLabel
                 val badges = buildList {
+                    if (policy?.isActivePolicy == true) add("Gate: ${policy.challengeType.displayName}")
                     if (override?.isPinnedFavorite == true) add("Pinned")
                     if (override?.isHidden == true) add("Hidden")
                     if (!override?.customLabel.isNullOrBlank()) add("Renamed")
@@ -1014,10 +1106,13 @@ fun SettingsScreen(
             initialCustomLabel = override?.customLabel,
             initialHidden = override?.isHidden ?: false,
             initialPinnedFavorite = override?.isPinnedFavorite ?: false,
+            initialPolicy = uiState.appPolicies[app.packageName],
             onDismiss = { editingApp = null },
             onSave = { customLabel, isHidden, isPinnedFavorite ->
                 onUpdateAppOverride(app.appKey, customLabel, isHidden, isPinnedFavorite)
             },
+            onSavePolicy = onSaveAppPolicy,
+            onResetPolicyCooldown = onResetAppPolicyCooldown,
         )
     }
 }

@@ -3,10 +3,12 @@ package com.broeski.launcher.ui
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.font.FontFamily
 import com.broeski.launcher.data.model.AppInfo
+import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.IconPackInfo
 import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.LauncherThemeConfig
 import com.broeski.launcher.data.model.ThemeLayoutTarget
+import com.broeski.launcher.ui.challenge.ActiveChallengeSession
 
 @Immutable
 data class LauncherUiState(
@@ -28,6 +30,8 @@ data class LauncherUiState(
     val statusMessage: String? = null,
     val homeResetNonce: Int = 0,
     val isAccessibilityFallbackEnabled: Boolean = false,
+    val appPolicies: Map<String, AppPolicy> = emptyMap(),
+    val activeChallenge: ActiveChallengeSession? = null,
 ) {
     val activeTheme: LauncherTheme
         get() = themeConfig.themeFor(isExpandedLayout)

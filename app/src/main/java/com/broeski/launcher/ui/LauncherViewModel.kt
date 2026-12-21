@@ -7,6 +7,7 @@ import com.broeski.launcher.data.font.FontLoader
 import com.broeski.launcher.data.iconpack.IconPackManager
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppOverride
+import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.FontChoice
 import com.broeski.launcher.data.model.HomePageConfig
 import com.broeski.launcher.data.model.HomePageType
@@ -17,9 +18,13 @@ import com.broeski.launcher.data.model.LauncherThemeConfig
 import com.broeski.launcher.data.model.ScrollbarSide
 import com.broeski.launcher.data.model.SystemFont
 import com.broeski.launcher.data.model.ThemeLayoutTarget
+import com.broeski.launcher.data.repository.AppPolicyRepository
 import com.broeski.launcher.data.repository.AppRepository
+import com.broeski.launcher.data.repository.LaunchDecision
 import com.broeski.launcher.data.repository.ThemeRepository
 import com.broeski.launcher.system.NotificationShadeController
+import com.broeski.launcher.ui.challenge.ActiveChallengeSession
+import com.broeski.launcher.ui.challenge.LaunchChallengeRegistry
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +37,8 @@ import kotlinx.coroutines.launch
 class LauncherViewModel @Inject constructor(
     private val appRepository: AppRepository,
     private val themeRepository: ThemeRepository,
+    private val appPolicyRepository: AppPolicyRepository,
+    private val challengeRegistry: LaunchChallengeRegistry,
     private val iconPackManager: IconPackManager,
     private val fontLoader: FontLoader,
     private val notificationShadeController: NotificationShadeController,
@@ -43,11 +50,19 @@ class LauncherViewModel @Inject constructor(
     private var cachedRawSystemApps: List<AppInfo> = emptyList()
     private var loadedIconPackPackage: String? = null
     private var hasLoadedAppsOnce: Boolean = false
+    private var nextChallengeSessionId: Long = 1L
 
     init {
         viewModelScope.launch {
             themeRepository.themeConfig.collect { config ->
                 applyThemeConfig(config)
+            }
+        }
+        viewModelScope.launch {
+            appPolicyRepository.observePolicies().collect { policies ->
+                _uiState.update { state ->
+                    state.copy(appPolicies = policies)
+                }
             }
         }
         viewModelScope.launch {
@@ -193,6 +208,7 @@ class LauncherViewModel @Inject constructor(
         _uiState.update { state ->
             state.copy(
                 isSettingsOpen = false,
+                activeChallenge = null,
                 searchQuery = "",
                 activeAlphabetLetter = null,
                 isScrubbingAlphabet = false,
@@ -237,13 +253,82 @@ class LauncherViewModel @Inject constructor(
     }
 
     fun onLaunchApp(app: AppInfo) {
-        appRepository.launchApp(app)
+        if (_uiState.value.activeChallenge != null) return
+        viewModelScope.launch {
+            when (val decision = appPolicyRepository.evaluateLaunch(app.packageName)) {
+                LaunchDecision.AllowImmediate -> {
+                    appRepository.launchApp(app)
+                    _uiState.update { state ->
+                        state.copy(
+                            searchQuery = "",
+                            activeAlphabetLetter = null,
+                            isScrubbingAlphabet = false,
+                        )
+                    }
+                }
+
+                is LaunchDecision.RequireChallenge -> {
+                    val challenge = challengeRegistry.createChallenge(decision.policy)
+                    if (challenge == null) {
+                        appRepository.launchApp(app)
+                        _uiState.update { state ->
+                            state.copy(
+                                searchQuery = "",
+                                activeAlphabetLetter = null,
+                                isScrubbingAlphabet = false,
+                            )
+                        }
+                    } else {
+                        val session = ActiveChallengeSession(
+                            sessionId = nextChallengeSessionId++,
+                            app = app,
+                            policy = decision.policy,
+                            challenge = challenge,
+                        )
+                        _uiState.update { state ->
+                            state.copy(activeChallenge = session)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun onChallengePassed() {
+        val session = _uiState.value.activeChallenge ?: return
         _uiState.update { state ->
             state.copy(
+                activeChallenge = null,
                 searchQuery = "",
                 activeAlphabetLetter = null,
                 isScrubbingAlphabet = false,
             )
+        }
+        viewModelScope.launch {
+            appPolicyRepository.recordChallengePassed(session.app.packageName)
+            appRepository.launchApp(session.app)
+        }
+    }
+
+    fun onChallengeCancelled() {
+        _uiState.update { state ->
+            state.copy(activeChallenge = null)
+        }
+    }
+
+    fun onSaveAppPolicy(policy: AppPolicy) {
+        viewModelScope.launch {
+            if (!policy.isRestricted) {
+                appPolicyRepository.deletePolicy(policy.packageName)
+            } else {
+                appPolicyRepository.savePolicy(policy)
+            }
+        }
+    }
+
+    fun onResetAppPolicyCooldown(packageName: String) {
+        viewModelScope.launch {
+            appPolicyRepository.resetCooldown(packageName)
         }
     }
 

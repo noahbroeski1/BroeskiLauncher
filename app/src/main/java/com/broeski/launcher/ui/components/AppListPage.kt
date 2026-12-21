@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppInfo
+import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.LauncherTextAlignment
 import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.ScrollbarSide
@@ -135,6 +136,7 @@ fun AppListPage(
                 uiState.isSearching -> {
                     SearchResultsList(
                         apps = uiState.filteredApps,
+                        appPolicies = uiState.appPolicies,
                         query = uiState.searchQuery,
                         activeTheme = activeTheme,
                         onLaunchApp = onLaunchApp,
@@ -147,6 +149,7 @@ fun AppListPage(
                 else -> {
                     AlphabeticalAppList(
                         apps = uiState.allApps,
+                        appPolicies = uiState.appPolicies,
                         activeLetter = uiState.activeAlphabetLetter,
                         activeTheme = activeTheme,
                         onLaunchApp = onLaunchApp,
@@ -190,6 +193,7 @@ fun AppListPage(
 @Composable
 private fun AlphabeticalAppList(
     apps: List<AppInfo>,
+    appPolicies: Map<String, AppPolicy>,
     activeLetter: Char?,
     activeTheme: LauncherTheme,
     onLaunchApp: (AppInfo) -> Unit,
@@ -271,6 +275,7 @@ private fun AlphabeticalAppList(
                         app = item.app,
                         iconStyle = activeTheme.iconStyle,
                         textAlignment = activeTheme.textAlignment,
+                        isPolicyActive = appPolicies[item.app.packageName]?.isActivePolicy == true,
                         onClick = { onLaunchApp(item.app) },
                         onLongClick = { onAppLongClick(item.app) },
                     )
@@ -283,6 +288,7 @@ private fun AlphabeticalAppList(
 @Composable
 private fun SearchResultsList(
     apps: List<AppInfo>,
+    appPolicies: Map<String, AppPolicy>,
     query: String,
     activeTheme: LauncherTheme,
     onLaunchApp: (AppInfo) -> Unit,
@@ -324,6 +330,7 @@ private fun SearchResultsList(
                 app = app,
                 iconStyle = activeTheme.iconStyle,
                 textAlignment = activeTheme.textAlignment,
+                isPolicyActive = appPolicies[app.packageName]?.isActivePolicy == true,
                 onClick = { onLaunchApp(app) },
                 onLongClick = { onAppLongClick(app) },
             )

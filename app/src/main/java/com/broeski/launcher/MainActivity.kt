@@ -8,13 +8,17 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.broeski.launcher.ui.LauncherViewModel
+import com.broeski.launcher.ui.challenge.ChallengeGateOverlay
 import com.broeski.launcher.ui.screen.LauncherScreen
 import com.broeski.launcher.ui.screen.SettingsScreen
 import com.broeski.launcher.ui.theme.BroeskiLauncherTheme
@@ -43,62 +47,77 @@ class MainActivity : ComponentActivity() {
             }
 
             BroeskiLauncherTheme(fontFamily = uiState.activeFontFamily) {
-                if (uiState.isSettingsOpen) {
-                    SettingsScreen(
-                        uiState = uiState,
-                        onClose = viewModel::onCloseSettings,
-                        onSelectEditingLayoutTarget = viewModel::onSelectEditingLayoutTarget,
-                        onToggleIndependentLayouts = viewModel::onToggleIndependentLayouts,
-                        onSelectSystemFont = viewModel::onSelectSystemFont,
-                        onImportCustomFont = viewModel::onImportCustomFont,
-                        onUpdateRowSpacing = viewModel::onUpdateRowSpacing,
-                        onSelectTextAlignment = viewModel::onSelectTextAlignment,
-                        onSelectScrollbarSide = viewModel::onSelectScrollbarSide,
-                        onSelectIconStyle = viewModel::onSelectIconStyle,
-                        onSelectIconPack = viewModel::onSelectIconPack,
-                        onRefreshIconPacks = viewModel::refreshIconPacks,
-                        onToggleShowHomeDock = viewModel::onToggleShowHomeDock,
-                        onAddWidgetPage = viewModel::onAddWidgetPage,
-                        onRemoveWidgetPage = viewModel::onRemoveWidgetPage,
-                        onMoveWidgetPage = viewModel::onMoveWidgetPage,
-                        onSetExtraWidgetPageCount = viewModel::onSetExtraWidgetPageCount,
-                        onOpenAccessibilitySettings = viewModel::onOpenAccessibilitySettings,
-                        onUpdateAppOverride = { appKey, customLabel, isHidden, isPinnedFavorite ->
-                            viewModel.onUpdateAppOverride(
-                                appKey = appKey,
-                                customLabel = customLabel,
-                                isHidden = isHidden,
-                                isPinnedFavorite = isPinnedFavorite,
-                                useActiveLayout = false,
-                            )
-                        },
-                        onResetCurrentTheme = viewModel::onResetCurrentTheme,
-                        onExportThemeToUri = viewModel::onExportThemeToUri,
-                        onImportThemeFromUri = viewModel::onImportThemeFromUri,
-                        onClearStatusMessage = viewModel::onClearStatusMessage,
-                    )
-                } else {
-                    LauncherScreen(
-                        windowSizeClass = windowSizeClass,
-                        uiState = uiState,
-                        onSearchQueryChange = viewModel::onSearchQueryChange,
-                        onClearSearch = viewModel::onClearSearch,
-                        onAlphabetScrub = viewModel::onAlphabetScrub,
-                        onAlphabetScrubEnd = viewModel::onAlphabetScrubEnd,
-                        onLaunchApp = viewModel::onLaunchApp,
-                        onSubmitSearch = viewModel::onSubmitSearch,
-                        onOpenSettings = viewModel::onOpenSettings,
-                        onExpandNotificationShade = viewModel::onExpandNotificationShade,
-                        onUpdateAppOverride = { appKey, customLabel, isHidden, isPinnedFavorite ->
-                            viewModel.onUpdateAppOverride(
-                                appKey = appKey,
-                                customLabel = customLabel,
-                                isHidden = isHidden,
-                                isPinnedFavorite = isPinnedFavorite,
-                                useActiveLayout = true,
-                            )
-                        },
-                    )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (uiState.isSettingsOpen) {
+                        SettingsScreen(
+                            uiState = uiState,
+                            onClose = viewModel::onCloseSettings,
+                            onSelectEditingLayoutTarget = viewModel::onSelectEditingLayoutTarget,
+                            onToggleIndependentLayouts = viewModel::onToggleIndependentLayouts,
+                            onSelectSystemFont = viewModel::onSelectSystemFont,
+                            onImportCustomFont = viewModel::onImportCustomFont,
+                            onUpdateRowSpacing = viewModel::onUpdateRowSpacing,
+                            onSelectTextAlignment = viewModel::onSelectTextAlignment,
+                            onSelectScrollbarSide = viewModel::onSelectScrollbarSide,
+                            onSelectIconStyle = viewModel::onSelectIconStyle,
+                            onSelectIconPack = viewModel::onSelectIconPack,
+                            onRefreshIconPacks = viewModel::refreshIconPacks,
+                            onToggleShowHomeDock = viewModel::onToggleShowHomeDock,
+                            onAddWidgetPage = viewModel::onAddWidgetPage,
+                            onRemoveWidgetPage = viewModel::onRemoveWidgetPage,
+                            onMoveWidgetPage = viewModel::onMoveWidgetPage,
+                            onSetExtraWidgetPageCount = viewModel::onSetExtraWidgetPageCount,
+                            onOpenAccessibilitySettings = viewModel::onOpenAccessibilitySettings,
+                            onUpdateAppOverride = { appKey, customLabel, isHidden, isPinnedFavorite ->
+                                viewModel.onUpdateAppOverride(
+                                    appKey = appKey,
+                                    customLabel = customLabel,
+                                    isHidden = isHidden,
+                                    isPinnedFavorite = isPinnedFavorite,
+                                    useActiveLayout = false,
+                                )
+                            },
+                            onSaveAppPolicy = viewModel::onSaveAppPolicy,
+                            onResetAppPolicyCooldown = viewModel::onResetAppPolicyCooldown,
+                            onResetCurrentTheme = viewModel::onResetCurrentTheme,
+                            onExportThemeToUri = viewModel::onExportThemeToUri,
+                            onImportThemeFromUri = viewModel::onImportThemeFromUri,
+                            onClearStatusMessage = viewModel::onClearStatusMessage,
+                        )
+                    } else {
+                        LauncherScreen(
+                            windowSizeClass = windowSizeClass,
+                            uiState = uiState,
+                            onSearchQueryChange = viewModel::onSearchQueryChange,
+                            onClearSearch = viewModel::onClearSearch,
+                            onAlphabetScrub = viewModel::onAlphabetScrub,
+                            onAlphabetScrubEnd = viewModel::onAlphabetScrubEnd,
+                            onLaunchApp = viewModel::onLaunchApp,
+                            onSubmitSearch = viewModel::onSubmitSearch,
+                            onOpenSettings = viewModel::onOpenSettings,
+                            onExpandNotificationShade = viewModel::onExpandNotificationShade,
+                            onUpdateAppOverride = { appKey, customLabel, isHidden, isPinnedFavorite ->
+                                viewModel.onUpdateAppOverride(
+                                    appKey = appKey,
+                                    customLabel = customLabel,
+                                    isHidden = isHidden,
+                                    isPinnedFavorite = isPinnedFavorite,
+                                    useActiveLayout = true,
+                                )
+                            },
+                            onSaveAppPolicy = viewModel::onSaveAppPolicy,
+                            onResetAppPolicyCooldown = viewModel::onResetAppPolicyCooldown,
+                        )
+                    }
+
+                    uiState.activeChallenge?.let { session ->
+                        ChallengeGateOverlay(
+                            session = session,
+                            isExpandedLayout = isExpandedLayout,
+                            onSuccess = viewModel::onChallengePassed,
+                            onCancel = viewModel::onChallengeCancelled,
+                        )
+                    }
                 }
             }
         }

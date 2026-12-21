@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +46,7 @@ fun AppRowItem(
     modifier: Modifier = Modifier,
     iconStyle: IconStyle = IconStyle.FULL_COLOR,
     textAlignment: LauncherTextAlignment = LauncherTextAlignment.LEFT,
+    isPolicyActive: Boolean = false,
     onLongClick: (() -> Unit)? = null,
 ) {
     val monochromeFilter = remember {
@@ -84,6 +88,16 @@ fun AppRowItem(
             Spacer(modifier = Modifier.width(spacing))
         }
 
+        if (textAlignment == LauncherTextAlignment.RIGHT && isPolicyActive) {
+            Icon(
+                imageVector = Icons.Rounded.Lock,
+                contentDescription = "Protected by Challenge Gate",
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+        }
+
         Text(
             text = app.label,
             style = MaterialTheme.typography.titleMedium.copy(
@@ -98,6 +112,16 @@ fun AppRowItem(
             overflow = TextOverflow.Ellipsis,
             textAlign = labelAlign,
         )
+
+        if (textAlignment != LauncherTextAlignment.RIGHT && isPolicyActive) {
+            Spacer(modifier = Modifier.width(6.dp))
+            Icon(
+                imageVector = Icons.Rounded.Lock,
+                contentDescription = "Protected by Challenge Gate",
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                modifier = Modifier.size(14.dp),
+            )
+        }
 
         if (textAlignment == LauncherTextAlignment.RIGHT) {
             Spacer(modifier = Modifier.width(spacing))

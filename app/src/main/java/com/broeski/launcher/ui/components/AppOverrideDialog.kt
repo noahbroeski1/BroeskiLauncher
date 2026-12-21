@@ -2,16 +2,27 @@ package com.broeski.launcher.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -19,15 +30,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppInfo
+import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.ChallengeType
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppOverrideDialog(
     app: AppInfo,
     initialCustomLabel: String?,
     initialHidden: Boolean,
     initialPinnedFavorite: Boolean,
+    initialPolicy: AppPolicy? = null,
     onDismiss: () -> Unit,
     onSave: (customLabel: String?, isHidden: Boolean, isPinnedFavorite: Boolean) -> Unit,
+    onSavePolicy: ((AppPolicy) -> Unit)? = null,
+    onResetPolicyCooldown: ((String) -> Unit)? = null,
 ) {
     var customLabel by remember(app.appKey, initialCustomLabel) {
         mutableStateOf(initialCustomLabel.orEmpty())
@@ -37,6 +56,37 @@ fun AppOverrideDialog(
     }
     var isPinnedFavorite by remember(app.appKey, initialPinnedFavorite) {
         mutableStateOf(initialPinnedFavorite)
+    }
+
+    val existingPolicy = initialPolicy ?: AppPolicy(packageName = app.packageName)
+    var isRestricted by remember(app.packageName, initialPolicy) {
+        mutableStateOf(existingPolicy.isRestricted)
+    }
+    var challengeType by remember(app.packageName, initialPolicy) {
+        mutableStateOf(existingPolicy.challengeType)
+    }
+    var delaySeconds by remember(app.packageName, initialPolicy) {
+        mutableIntStateOf(
+            existingPolicy.delaySeconds.coerceIn(
+                AppPolicy.MIN_DELAY_SECONDS,
+                AppPolicy.MAX_DELAY_SECONDS,
+            ),
+        )
+    }
+    var cooldownMinutes by remember(app.packageName, initialPolicy) {
+        mutableIntStateOf(
+            existingPolicy.cooldownMinutes.coerceIn(0, AppPolicy.MAX_COOLDOWN_MINUTES),
+        )
+    }
+    var dailyLimitMinutes by remember(app.packageName, initialPolicy) {
+        mutableIntStateOf(
+            existingPolicy.dailyLimitMinutes.coerceIn(0, AppPolicy.MAX_DAILY_LIMIT_MINUTES),
+        )
+    }
+
+    val remainingCooldownMillis = existingPolicy.remainingCooldownMillis()
+    val selectableChallenges = remember {
+        ChallengeType.entries.filter { it != ChallengeType.NONE }
     }
 
     AlertDialog(
@@ -52,7 +102,10 @@ fun AppOverrideDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 OutlinedTextField(
                     value = customLabel,
                     onValueChange = { customLabel = it },
@@ -97,6 +150,155 @@ fun AppOverrideDialog(
                         },
                     )
                 }
+
+                if (onSavePolicy != null) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(2.dp))
+
+                    Text(
+                        text = "Anti-Doom-Scrolling Policy",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Require Challenge Gate",
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Text(
+                                text = "Pause before opening when cooldown expires.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = isRestricted,
+                            onCheckedChange = { checked ->
+                                isRestricted = checked
+                                if (checked && challengeType == ChallengeType.NONE) {
+                                    challengeType = ChallengeType.DELAY_BREATHE
+                                }
+                            },
+                        )
+                    }
+
+                    if (isRestricted) {
+                        Text(
+                            text = "Challenge type",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            selectableChallenges.forEach { type ->
+                                FilterChip(
+                                    selected = challengeType == type,
+                                    onClick = { challengeType = type },
+                                    label = { Text(type.displayName) },
+                                )
+                            }
+                        }
+
+                        if (challengeType == ChallengeType.DELAY_BREATHE) {
+                            Column {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = "Breathing delay",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    Text(
+                                        text = "${delaySeconds}s",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                Slider(
+                                    value = delaySeconds.toFloat(),
+                                    onValueChange = { delaySeconds = it.roundToInt() },
+                                    valueRange = AppPolicy.MIN_DELAY_SECONDS.toFloat()..
+                                        AppPolicy.MAX_DELAY_SECONDS.toFloat(),
+                                )
+                            }
+                        }
+
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "Cooldown after passing",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Text(
+                                    text = if (cooldownMinutes == 0) {
+                                        "Every launch"
+                                    } else {
+                                        "$cooldownMinutes min"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Slider(
+                                value = cooldownMinutes.toFloat(),
+                                onValueChange = { cooldownMinutes = it.roundToInt() },
+                                valueRange = 0f..AppPolicy.MAX_COOLDOWN_MINUTES.toFloat(),
+                            )
+                        }
+
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "Daily limit target",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Text(
+                                    text = if (dailyLimitMinutes == 0) {
+                                        "No limit"
+                                    } else {
+                                        "$dailyLimitMinutes min"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Slider(
+                                value = dailyLimitMinutes.toFloat(),
+                                onValueChange = { dailyLimitMinutes = it.roundToInt() },
+                                valueRange = 0f..AppPolicy.MAX_DAILY_LIMIT_MINUTES.toFloat(),
+                            )
+                        }
+
+                        if (onResetPolicyCooldown != null && remainingCooldownMillis > 0L) {
+                            val remainingMinutes =
+                                ceil(remainingCooldownMillis / 60_000.0).toInt().coerceAtLeast(1)
+                            OutlinedButton(
+                                onClick = {
+                                    onResetPolicyCooldown(app.packageName)
+                                    onDismiss()
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Reset active cooldown (${remainingMinutes}m left)")
+                            }
+                        }
+                    }
+                }
             }
         },
         dismissButton = {
@@ -104,6 +306,13 @@ fun AppOverrideDialog(
                 TextButton(
                     onClick = {
                         onSave(null, false, false)
+                        onSavePolicy?.invoke(
+                            AppPolicy(
+                                packageName = app.packageName,
+                                isRestricted = false,
+                                challengeType = ChallengeType.NONE,
+                            ),
+                        )
                         onDismiss()
                     },
                 ) {
@@ -119,6 +328,32 @@ fun AppOverrideDialog(
                 onClick = {
                     val normalizedLabel = customLabel.trim().takeIf { it.isNotEmpty() }
                     onSave(normalizedLabel, isHidden, isPinnedFavorite)
+                    if (onSavePolicy != null) {
+                        val effectiveChallenge = if (isRestricted) {
+                            challengeType.takeIf { it != ChallengeType.NONE }
+                                ?: ChallengeType.DELAY_BREATHE
+                        } else {
+                            ChallengeType.NONE
+                        }
+                        val preserveTimestamp = existingPolicy.isRestricted &&
+                            isRestricted &&
+                            existingPolicy.challengeType == effectiveChallenge
+                        onSavePolicy(
+                            AppPolicy(
+                                packageName = app.packageName,
+                                isRestricted = isRestricted,
+                                challengeType = effectiveChallenge,
+                                delaySeconds = delaySeconds,
+                                dailyLimitMinutes = dailyLimitMinutes,
+                                cooldownMinutes = cooldownMinutes,
+                                lastPassedTimestamp = if (preserveTimestamp) {
+                                    existingPolicy.lastPassedTimestamp
+                                } else {
+                                    0L
+                                },
+                            ),
+                        )
+                    }
                     onDismiss()
                 },
             ) {
