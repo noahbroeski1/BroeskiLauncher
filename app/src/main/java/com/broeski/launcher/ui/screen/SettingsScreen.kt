@@ -39,7 +39,15 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.List
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -77,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.FontChoice
+import com.broeski.launcher.data.model.HomePageType
 import com.broeski.launcher.data.model.IconPackInfo
 import com.broeski.launcher.data.model.IconStyle
 import com.broeski.launcher.data.model.LauncherTextAlignment
@@ -105,6 +114,12 @@ fun SettingsScreen(
     onSelectIconStyle: (IconStyle) -> Unit,
     onSelectIconPack: (String?) -> Unit,
     onRefreshIconPacks: () -> Unit,
+    onToggleShowHomeDock: (Boolean) -> Unit,
+    onAddWidgetPage: () -> Unit,
+    onRemoveWidgetPage: (String) -> Unit,
+    onMoveWidgetPage: (pageId: String, moveEarlier: Boolean) -> Unit,
+    onSetExtraWidgetPageCount: (Int) -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
     onUpdateAppOverride: (
         appKey: String,
         customLabel: String?,
@@ -326,6 +341,196 @@ fun SettingsScreen(
                             theme = editingTheme,
                             previewApps = previewApps,
                         )
+                    }
+                }
+            }
+
+            // 2b. Home Pages & Dock
+            item(key = "section_home_pages") {
+                SettingsSectionCard(title = "Home Pages & Dock") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Show Home Hub Dock",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White,
+                            )
+                            Text(
+                                text = "Display pinned favorite apps at the bottom of the Home page.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.7f),
+                            )
+                        }
+                        Switch(
+                            checked = editingTheme.showHomeDock,
+                            onCheckedChange = onToggleShowHomeDock,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    val homePages = editingTheme.homePages
+                    val extraCount = homePages.count { it.type == HomePageType.WIDGET_PAGE }
+                    val totalPages = homePages.size + 1
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Total Pages: $totalPages",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White,
+                            )
+                            Text(
+                                text = "1 Home + $extraCount Widget + 1 App List",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.65f),
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { onSetExtraWidgetPageCount(extraCount - 1) },
+                                enabled = extraCount > 0,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowLeft,
+                                    contentDescription = "Decrease page count",
+                                    tint = if (extraCount > 0) Color.White else Color.White.copy(alpha = 0.3f),
+                                )
+                            }
+                            Text(
+                                text = totalPages.toString(),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            )
+                            IconButton(
+                                onClick = { onSetExtraWidgetPageCount(extraCount + 1) },
+                                enabled = homePages.size < LauncherTheme.MAX_HOME_PAGES,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowRight,
+                                    contentDescription = "Increase page count",
+                                    tint = if (homePages.size < LauncherTheme.MAX_HOME_PAGES) {
+                                        Color.White
+                                    } else {
+                                        Color.White.copy(alpha = 0.3f)
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Locked Page 1: Home Hub
+                    val mainHub = homePages.firstOrNull { it.type == HomePageType.MAIN_HUB }
+                    LockedPageRow(
+                        icon = Icons.Rounded.Home,
+                        title = mainHub?.title ?: "Home Hub",
+                        badge = "Page 1 • Main",
+                    )
+
+                    // Extra customizable widget pages
+                    val widgetPages = homePages.filter { it.type == HomePageType.WIDGET_PAGE }
+                    widgetPages.forEachIndexed { idx, page ->
+                        val pageNumber = idx + 2
+                        val canMoveUp = idx > 0
+                        val canMoveDown = idx < widgetPages.lastIndex
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.White.copy(alpha = 0.05f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = page.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "Page $pageNumber • Widget Canvas",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.58f),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onMoveWidgetPage(page.id, true) },
+                                    enabled = canMoveUp,
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                                        contentDescription = "Move page up",
+                                        tint = if (canMoveUp) Color.White else Color.White.copy(alpha = 0.25f),
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onMoveWidgetPage(page.id, false) },
+                                    enabled = canMoveDown,
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "Move page down",
+                                        tint = if (canMoveDown) Color.White else Color.White.copy(alpha = 0.25f),
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onRemoveWidgetPage(page.id) },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Remove page",
+                                        tint = Color.White.copy(alpha = 0.78f),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Locked Rightmost Page: App List
+                    LockedPageRow(
+                        icon = Icons.Rounded.List,
+                        title = "App List",
+                        badge = "Rightmost • Drawer",
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onAddWidgetPage,
+                        enabled = homePages.size < LauncherTheme.MAX_HOME_PAGES,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Add Widget Page")
                     }
                 }
             }
@@ -554,6 +759,75 @@ fun SettingsScreen(
                                 onClick = { onSelectIconPack(pack.packageName) },
                             )
                         }
+                    }
+                }
+            }
+
+            // 5b. Gestures (Swipe-Down Notification Shade)
+            item(key = "section_gestures") {
+                SettingsSectionCard(title = "Gestures") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Notifications,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Swipe-Down Notification Shade",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Swiping down on any page (including the App List when scrolled to the top) expands the notification shade using StatusBarManager reflection, with an optional AccessibilityService fallback if restricted by Android.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.7f),
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val fallbackActive = uiState.isAccessibilityFallbackEnabled
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (fallbackActive) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                        } else {
+                            Color.White.copy(alpha = 0.08f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (fallbackActive) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                            } else {
+                                Color.White.copy(alpha = 0.14f)
+                            },
+                        ),
+                    ) {
+                        Text(
+                            text = if (fallbackActive) {
+                                "Accessibility fallback: Active"
+                            } else {
+                                "Accessibility fallback: Optional / Off"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (fallbackActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                Color.White.copy(alpha = 0.78f)
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onOpenAccessibilitySettings,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Open Accessibility Settings")
                     }
                 }
             }
@@ -846,6 +1120,47 @@ private fun LiveThemePreviewCard(
                         },
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LockedPageRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    badge: String,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color.White.copy(alpha = 0.03f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                )
+                Text(
+                    text = badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.55f),
+                )
             }
         }
     }

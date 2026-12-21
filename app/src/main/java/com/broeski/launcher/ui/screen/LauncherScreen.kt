@@ -1,15 +1,15 @@
 package com.broeski.launcher.ui.screen
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -22,20 +22,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.windowsizeclass.WindowSizeClass
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
@@ -43,37 +36,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppInfo
-import com.broeski.launcher.data.model.LauncherTextAlignment
-import com.broeski.launcher.data.model.LauncherTheme
-import com.broeski.launcher.data.model.ScrollbarSide
+import com.broeski.launcher.data.model.HomePageType
 import com.broeski.launcher.ui.LauncherUiState
-import com.broeski.launcher.ui.components.AlphabetWaveScrollbar
+import com.broeski.launcher.ui.components.AppListPage
 import com.broeski.launcher.ui.components.AppOverrideDialog
-import com.broeski.launcher.ui.components.AppRowItem
-import com.broeski.launcher.ui.components.BottomSearchBar
-import com.broeski.launcher.ui.components.RightPanePlaceholder
-import com.broeski.launcher.ui.components.rememberCurrentTimeMillis
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-
-private sealed interface DrawerItem {
-    data class Header(val letter: Char) : DrawerItem
-    data class App(val app: AppInfo) : DrawerItem
-}
+import com.broeski.launcher.ui.components.HomeHubPage
+import com.broeski.launcher.ui.components.WidgetCanvasPage
+import com.broeski.launcher.ui.components.swipeDownNotificationGesture
+import kotlinx.coroutines.launch
 
 @Composable
 fun LauncherScreen(
@@ -81,13 +61,12 @@ fun LauncherScreen(
     uiState: LauncherUiState,
     onSearchQueryChange: (String) -> Unit,
     onClearSearch: () -> Unit,
-    onExpandDrawer: () -> Unit,
-    onCollapseDrawer: () -> Unit,
     onAlphabetScrub: (Char) -> Unit,
     onAlphabetScrubEnd: () -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
     onSubmitSearch: () -> Unit,
     onOpenSettings: () -> Unit,
+    onExpandNotificationShade: () -> Unit,
     onUpdateAppOverride: (
         appKey: String,
         customLabel: String?,
@@ -97,15 +76,9 @@ fun LauncherScreen(
     modifier: Modifier = Modifier,
 ) {
     val activeTheme = uiState.activeTheme
+    val homePages = activeTheme.homePages
+    val coroutineScope = rememberCoroutineScope()
     var selectedAppForOverride by remember { mutableStateOf<AppInfo?>(null) }
-
-    BackHandler(enabled = uiState.isDrawerExpanded || uiState.isSearching) {
-        if (uiState.isSearching) {
-            onClearSearch()
-        } else {
-            onCollapseDrawer()
-        }
-    }
 
     val scrimBrush = remember {
         Brush.verticalGradient(
@@ -128,57 +101,225 @@ fun LauncherScreen(
             .imePadding(),
     ) {
         when (windowSizeClass.widthSizeClass) {
-            WindowWidthSizeClass.Compact -> {
-                LauncherMainPane(
-                    uiState = uiState,
-                    activeTheme = activeTheme,
-                    showHeaderClock = true,
-                    onSearchQueryChange = onSearchQueryChange,
-                    onClearSearch = onClearSearch,
-                    onExpandDrawer = onExpandDrawer,
-                    onCollapseDrawer = onCollapseDrawer,
-                    onAlphabetScrub = onAlphabetScrub,
-                    onAlphabetScrubEnd = onAlphabetScrubEnd,
-                    onLaunchApp = onLaunchApp,
-                    onAppLongClick = { selectedAppForOverride = it },
-                    onSubmitSearch = onSubmitSearch,
-                    onOpenSettings = onOpenSettings,
-                    modifier = Modifier.fillMaxSize(),
+            WindowWidthSizeClass.Expanded -> {
+                val pagerState = rememberPagerState(
+                    initialPage = 0,
+                    pageCount = { homePages.size },
                 )
-            }
 
-            WindowWidthSizeClass.Medium,
-            WindowWidthSizeClass.Expanded,
-            -> {
-                val leftWeight = if (windowSizeClass.widthSizeClass == WindowWidthSizeClass.Expanded) {
-                    0.42f
-                } else {
-                    0.45f
+                LaunchedEffect(homePages.size) {
+                    if (pagerState.currentPage >= homePages.size) {
+                        pagerState.scrollToPage((homePages.size - 1).coerceAtLeast(0))
+                    }
                 }
+
+                LaunchedEffect(uiState.homeResetNonce) {
+                    if (uiState.homeResetNonce > 0 && pagerState.currentPage != 0) {
+                        pagerState.animateScrollToPage(0)
+                    }
+                }
+
+                BackHandler(enabled = uiState.isSearching || pagerState.currentPage != 0) {
+                    if (uiState.isSearching) {
+                        onClearSearch()
+                    } else {
+                        coroutineScope.launch { pagerState.animateScrollToPage(0) }
+                    }
+                }
+
                 Row(modifier = Modifier.fillMaxSize()) {
-                    LauncherMainPane(
+                    Column(
+                        modifier = Modifier
+                            .weight(0.56f)
+                            .fillMaxHeight(),
+                    ) {
+                        HorizontalPager(
+                            state = pagerState,
+                            beyondViewportPageCount = 1,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                        ) { pageIndex ->
+                            val page = homePages[pageIndex]
+                            if (page.type == HomePageType.MAIN_HUB) {
+                                HomeHubPage(
+                                    favoriteApps = uiState.favoriteApps,
+                                    activeTheme = activeTheme,
+                                    isWideLayout = true,
+                                    showAppListShortcut = false,
+                                    totalAppCount = uiState.allApps.size,
+                                    onLaunchApp = onLaunchApp,
+                                    onAppLongClick = { selectedAppForOverride = it },
+                                    onOpenAppList = {},
+                                    onOpenSettings = onOpenSettings,
+                                    onSwipeDown = onExpandNotificationShade,
+                                )
+                            } else {
+                                WidgetCanvasPage(
+                                    page = page,
+                                    pageIndex = pageIndex,
+                                    isWideLayout = true,
+                                    onOpenSettings = onOpenSettings,
+                                    onSwipeDown = onExpandNotificationShade,
+                                )
+                            }
+                        }
+
+                        if (homePages.size > 1) {
+                            PagerIndicatorBar(
+                                pageCount = homePages.size,
+                                currentPage = pagerState.currentPage,
+                                appListPageIndex = null,
+                                onSelectPage = { target ->
+                                    coroutineScope.launch { pagerState.animateScrollToPage(target) }
+                                },
+                                onSwipeDown = onExpandNotificationShade,
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .padding(vertical = 24.dp)
+                            .width(1.dp)
+                            .background(Color.White.copy(alpha = 0.08f)),
+                    )
+
+                    AppListPage(
                         uiState = uiState,
                         activeTheme = activeTheme,
-                        showHeaderClock = false,
                         onSearchQueryChange = onSearchQueryChange,
                         onClearSearch = onClearSearch,
-                        onExpandDrawer = onExpandDrawer,
-                        onCollapseDrawer = onCollapseDrawer,
+                        onSubmitSearch = onSubmitSearch,
                         onAlphabetScrub = onAlphabetScrub,
                         onAlphabetScrubEnd = onAlphabetScrubEnd,
                         onLaunchApp = onLaunchApp,
                         onAppLongClick = { selectedAppForOverride = it },
-                        onSubmitSearch = onSubmitSearch,
                         onOpenSettings = onOpenSettings,
+                        onSwipeDown = onExpandNotificationShade,
                         modifier = Modifier
-                            .weight(leftWeight)
+                            .weight(0.44f)
                             .fillMaxHeight(),
                     )
-                    RightPanePlaceholder(
-                        onWallpaperLongPress = onOpenSettings,
+                }
+            }
+
+            WindowWidthSizeClass.Compact,
+            WindowWidthSizeClass.Medium,
+            -> {
+                val isMedium = windowSizeClass.widthSizeClass == WindowWidthSizeClass.Medium
+                val appListPageIndex = homePages.size
+                val totalPages = homePages.size + 1
+                val pagerState = rememberPagerState(
+                    initialPage = 0,
+                    pageCount = { totalPages },
+                )
+
+                LaunchedEffect(totalPages) {
+                    if (pagerState.currentPage >= totalPages) {
+                        pagerState.scrollToPage((totalPages - 1).coerceAtLeast(0))
+                    }
+                }
+
+                LaunchedEffect(uiState.homeResetNonce) {
+                    if (uiState.homeResetNonce > 0 && pagerState.currentPage != 0) {
+                        pagerState.animateScrollToPage(0)
+                    }
+                }
+
+                BackHandler(enabled = uiState.isSearching || pagerState.currentPage != 0) {
+                    if (uiState.isSearching) {
+                        onClearSearch()
+                    } else {
+                        coroutineScope.launch { pagerState.animateScrollToPage(0) }
+                    }
+                }
+
+                Column(modifier = Modifier.fillMaxSize()) {
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = 1,
                         modifier = Modifier
-                            .weight(1f - leftWeight)
-                            .fillMaxHeight(),
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    ) { pageIndex ->
+                        Box(
+                            modifier = if (isMedium) {
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 24.dp)
+                            } else {
+                                Modifier.fillMaxSize()
+                            },
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
+                            val pageModifier = if (isMedium) {
+                                Modifier
+                                    .fillMaxHeight()
+                                    .widthIn(max = 600.dp)
+                                    .fillMaxWidth()
+                            } else {
+                                Modifier.fillMaxSize()
+                            }
+
+                            if (pageIndex < homePages.size) {
+                                val page = homePages[pageIndex]
+                                if (page.type == HomePageType.MAIN_HUB) {
+                                    HomeHubPage(
+                                        favoriteApps = uiState.favoriteApps,
+                                        activeTheme = activeTheme,
+                                        isWideLayout = isMedium,
+                                        showAppListShortcut = true,
+                                        totalAppCount = uiState.allApps.size,
+                                        onLaunchApp = onLaunchApp,
+                                        onAppLongClick = { selectedAppForOverride = it },
+                                        onOpenAppList = {
+                                            coroutineScope.launch {
+                                                pagerState.animateScrollToPage(appListPageIndex)
+                                            }
+                                        },
+                                        onOpenSettings = onOpenSettings,
+                                        onSwipeDown = onExpandNotificationShade,
+                                        modifier = pageModifier,
+                                    )
+                                } else {
+                                    WidgetCanvasPage(
+                                        page = page,
+                                        pageIndex = pageIndex,
+                                        isWideLayout = isMedium,
+                                        onOpenSettings = onOpenSettings,
+                                        onSwipeDown = onExpandNotificationShade,
+                                        modifier = pageModifier,
+                                    )
+                                }
+                            } else {
+                                AppListPage(
+                                    uiState = uiState,
+                                    activeTheme = activeTheme,
+                                    onSearchQueryChange = onSearchQueryChange,
+                                    onClearSearch = onClearSearch,
+                                    onSubmitSearch = onSubmitSearch,
+                                    onAlphabetScrub = onAlphabetScrub,
+                                    onAlphabetScrubEnd = onAlphabetScrubEnd,
+                                    onLaunchApp = onLaunchApp,
+                                    onAppLongClick = { selectedAppForOverride = it },
+                                    onOpenSettings = onOpenSettings,
+                                    onSwipeDown = onExpandNotificationShade,
+                                    modifier = pageModifier,
+                                )
+                            }
+                        }
+                    }
+
+                    PagerIndicatorBar(
+                        pageCount = totalPages,
+                        currentPage = pagerState.currentPage,
+                        appListPageIndex = appListPageIndex,
+                        onSelectPage = { target ->
+                            coroutineScope.launch { pagerState.animateScrollToPage(target) }
+                        },
+                        onSwipeDown = onExpandNotificationShade,
                     )
                 }
             }
@@ -201,411 +342,42 @@ fun LauncherScreen(
 }
 
 @Composable
-private fun LauncherMainPane(
-    uiState: LauncherUiState,
-    activeTheme: LauncherTheme,
-    showHeaderClock: Boolean,
-    onSearchQueryChange: (String) -> Unit,
-    onClearSearch: () -> Unit,
-    onExpandDrawer: () -> Unit,
-    onCollapseDrawer: () -> Unit,
-    onAlphabetScrub: (Char) -> Unit,
-    onAlphabetScrubEnd: () -> Unit,
-    onLaunchApp: (AppInfo) -> Unit,
-    onAppLongClick: (AppInfo) -> Unit,
-    onSubmitSearch: () -> Unit,
-    onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier,
+private fun PagerIndicatorBar(
+    pageCount: Int,
+    currentPage: Int,
+    appListPageIndex: Int?,
+    onSelectPage: (Int) -> Unit,
+    onSwipeDown: () -> Unit,
 ) {
-    val scrollbarOnLeft = activeTheme.scrollbarSide == ScrollbarSide.LEFT
-    val listScrollbarPadding = if (scrollbarOnLeft) {
-        Modifier.padding(start = 36.dp)
-    } else {
-        Modifier.padding(end = 36.dp)
-    }
-
-    Column(modifier = modifier) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .pointerInput(onOpenSettings) {
-                    detectTapGestures(onLongPress = { onOpenSettings() })
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .swipeDownNotificationGesture(onTrigger = onSwipeDown)
+            .padding(top = 2.dp, bottom = 10.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(pageCount) { index ->
+            val isSelected = index == currentPage
+            val isAppList = appListPageIndex != null && index == appListPageIndex
+            val targetWidth = if (isSelected) 20.dp else 7.dp
+            val width by animateDpAsState(targetValue = targetWidth, label = "pagerDotWidth")
+            val color by animateColorAsState(
+                targetValue = when {
+                    isSelected -> MaterialTheme.colorScheme.primary
+                    isAppList -> Color.White.copy(alpha = 0.55f)
+                    else -> Color.White.copy(alpha = 0.32f)
                 },
-        ) {
-            when {
-                uiState.isLoading -> {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                }
-
-                uiState.isSearching -> {
-                    SearchResultsList(
-                        apps = uiState.filteredApps,
-                        query = uiState.searchQuery,
-                        activeTheme = activeTheme,
-                        onLaunchApp = onLaunchApp,
-                        onAppLongClick = onAppLongClick,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-
-                uiState.isDrawerExpanded -> {
-                    AllAppsDrawerList(
-                        apps = uiState.allApps,
-                        activeLetter = uiState.activeAlphabetLetter,
-                        activeTheme = activeTheme,
-                        onLaunchApp = onLaunchApp,
-                        onAppLongClick = onAppLongClick,
-                        onCollapseDrawer = onCollapseDrawer,
-                        onOpenSettings = onOpenSettings,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(listScrollbarPadding),
-                    )
-                }
-
-                else -> {
-                    FavoritesHomeList(
-                        favorites = uiState.favoriteApps,
-                        showHeaderClock = showHeaderClock,
-                        activeTheme = activeTheme,
-                        onLaunchApp = onLaunchApp,
-                        onAppLongClick = onAppLongClick,
-                        onExpandDrawer = onExpandDrawer,
-                        onOpenSettings = onOpenSettings,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(listScrollbarPadding),
-                    )
-                }
-            }
-
-            if (!uiState.isLoading && !uiState.isSearching) {
-                AlphabetWaveScrollbar(
-                    letters = uiState.availableLetters,
-                    activeLetter = uiState.activeAlphabetLetter,
-                    isScrubbing = uiState.isScrubbingAlphabet,
-                    onLetterSelected = onAlphabetScrub,
-                    onScrubEnd = onAlphabetScrubEnd,
-                    side = activeTheme.scrollbarSide,
-                    modifier = Modifier
-                        .align(
-                            if (scrollbarOnLeft) Alignment.CenterStart else Alignment.CenterEnd,
-                        )
-                        .padding(vertical = 12.dp, horizontal = 2.dp),
-                )
-            }
-        }
-
-        BottomSearchBar(
-            query = uiState.searchQuery,
-            onQueryChange = onSearchQueryChange,
-            onClear = onClearSearch,
-            onSubmit = onSubmitSearch,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-        )
-    }
-}
-
-@Composable
-private fun FavoritesHomeList(
-    favorites: List<AppInfo>,
-    showHeaderClock: Boolean,
-    activeTheme: LauncherTheme,
-    onLaunchApp: (AppInfo) -> Unit,
-    onAppLongClick: (AppInfo) -> Unit,
-    onExpandDrawer: () -> Unit,
-    onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val nowMillis = rememberCurrentTimeMillis()
-    val timeText = remember(nowMillis / 60_000L) {
-        SimpleDateFormat("h:mm", Locale.getDefault()).format(Date(nowMillis))
-    }
-    val dateText = remember(nowMillis / 60_000L) {
-        SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(nowMillis))
-    }
-
-    val horizontalAlignment = activeTheme.textAlignment.toHorizontalAlignment()
-    val horizontalArrangement = activeTheme.textAlignment.toHorizontalArrangement()
-    val textAlign = activeTheme.textAlignment.toTextAlign()
-
-    LazyColumn(
-        modifier = modifier.pointerInput(onOpenSettings) {
-            detectTapGestures(onLongPress = { onOpenSettings() })
-        },
-        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 32.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(activeTheme.rowSpacingDp.dp),
-    ) {
-        if (showHeaderClock) {
-            item(key = "header_clock") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 20.dp),
-                    horizontalAlignment = horizontalAlignment,
-                ) {
-                    Text(
-                        text = timeText,
-                        style = MaterialTheme.typography.displayMedium.copy(
-                            shadow = Shadow(
-                                color = Color.Black.copy(alpha = 0.5f),
-                                offset = Offset(0f, 2f),
-                                blurRadius = 8f,
-                            ),
-                        ),
-                        textAlign = textAlign,
-                        color = Color.White,
-                    )
-                    Text(
-                        text = dateText,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            shadow = Shadow(
-                                color = Color.Black.copy(alpha = 0.5f),
-                                offset = Offset(0f, 1f),
-                                blurRadius = 6f,
-                            ),
-                        ),
-                        textAlign = textAlign,
-                        color = Color.White.copy(alpha = 0.85f),
-                    )
-                }
-                Spacer(modifier = Modifier.height(16.dp))
-            }
-        }
-
-        items(
-            items = favorites,
-            key = { "${it.appKey}:${it.userHandle.hashCode()}" },
-        ) { app ->
-            AppRowItem(
-                app = app,
-                iconStyle = activeTheme.iconStyle,
-                textAlignment = activeTheme.textAlignment,
-                onClick = { onLaunchApp(app) },
-                onLongClick = { onAppLongClick(app) },
+                label = "pagerDotColor",
             )
-        }
-
-        item(key = "all_apps_button") {
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(onClick = onExpandDrawer)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = horizontalArrangement,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Menu,
-                    contentDescription = "All apps",
-                    tint = Color.White.copy(alpha = 0.78f),
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = "All apps",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = Color.White.copy(alpha = 0.78f),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AllAppsDrawerList(
-    apps: List<AppInfo>,
-    activeLetter: Char?,
-    activeTheme: LauncherTheme,
-    onLaunchApp: (AppInfo) -> Unit,
-    onAppLongClick: (AppInfo) -> Unit,
-    onCollapseDrawer: () -> Unit,
-    onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val listState = rememberLazyListState()
-    val textAlign = activeTheme.textAlignment.toTextAlign()
-
-    val (drawerItems, letterIndexMap) = remember(apps) {
-        val items = mutableListOf<DrawerItem>()
-        val indexMap = mutableMapOf<Char, Int>()
-        var lastLetter: Char? = null
-        for (app in apps) {
-            if (app.firstLetter != lastLetter) {
-                lastLetter = app.firstLetter
-                indexMap[app.firstLetter] = items.size + 1 // +1 for header row
-                items.add(DrawerItem.Header(app.firstLetter))
-            }
-            items.add(DrawerItem.App(app))
-        }
-        items to indexMap
-    }
-
-    LaunchedEffect(activeLetter, letterIndexMap) {
-        if (activeLetter != null) {
-            val targetIndex = letterIndexMap[activeLetter]
-            if (targetIndex != null) {
-                listState.scrollToItem(targetIndex)
-            }
-        }
-    }
-
-    LazyColumn(
-        state = listState,
-        modifier = modifier.pointerInput(onOpenSettings) {
-            detectTapGestures(onLongPress = { onOpenSettings() })
-        },
-        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 16.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(activeTheme.rowSpacingDp.dp),
-    ) {
-        item(key = "back_to_favorites") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable(onClick = onCollapseDrawer)
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Home,
-                        contentDescription = "Favorites",
-                        tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = "Favorites",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White.copy(alpha = 0.85f),
-                    )
-                }
-
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.size(40.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = "Launcher settings",
-                        tint = Color.White.copy(alpha = 0.78f),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-        }
-
-        items(
-            items = drawerItems,
-            key = { item ->
-                when (item) {
-                    is DrawerItem.Header -> "header_${item.letter}"
-                    is DrawerItem.App -> "app_${item.app.appKey}:${item.app.userHandle.hashCode()}"
-                }
-            },
-        ) { item ->
-            when (item) {
-                is DrawerItem.Header -> {
-                    Text(
-                        text = item.letter.toString(),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        textAlign = textAlign,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                start = 20.dp,
-                                end = 20.dp,
-                                top = 10.dp,
-                                bottom = 2.dp,
-                            ),
-                    )
-                }
-
-                is DrawerItem.App -> {
-                    AppRowItem(
-                        app = item.app,
-                        iconStyle = activeTheme.iconStyle,
-                        textAlignment = activeTheme.textAlignment,
-                        onClick = { onLaunchApp(item.app) },
-                        onLongClick = { onAppLongClick(item.app) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SearchResultsList(
-    apps: List<AppInfo>,
-    query: String,
-    activeTheme: LauncherTheme,
-    onLaunchApp: (AppInfo) -> Unit,
-    onAppLongClick: (AppInfo) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    if (apps.isEmpty()) {
-        Box(
-            modifier = modifier.padding(24.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "No apps match \"$query\"",
-                style = MaterialTheme.typography.bodyLarge,
-                color = Color.White.copy(alpha = 0.75f),
-            )
-        }
-        return
-    }
-
-    LazyColumn(
-        modifier = modifier,
-        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 24.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(activeTheme.rowSpacingDp.dp),
-    ) {
-        items(
-            items = apps,
-            key = { "search_${it.appKey}:${it.userHandle.hashCode()}" },
-        ) { app ->
-            AppRowItem(
-                app = app,
-                iconStyle = activeTheme.iconStyle,
-                textAlignment = activeTheme.textAlignment,
-                onClick = { onLaunchApp(app) },
-                onLongClick = { onAppLongClick(app) },
+                    .padding(horizontal = 4.dp)
+                    .size(width = width, height = 7.dp)
+                    .clip(if (isSelected) RoundedCornerShape(4.dp) else CircleShape)
+                    .background(color)
+                    .clickable { onSelectPage(index) },
             )
         }
     }
-}
-
-private fun LauncherTextAlignment.toHorizontalAlignment(): Alignment.Horizontal = when (this) {
-    LauncherTextAlignment.LEFT -> Alignment.Start
-    LauncherTextAlignment.CENTER -> Alignment.CenterHorizontally
-    LauncherTextAlignment.RIGHT -> Alignment.End
-}
-
-private fun LauncherTextAlignment.toHorizontalArrangement(): Arrangement.Horizontal = when (this) {
-    LauncherTextAlignment.LEFT -> Arrangement.Start
-    LauncherTextAlignment.CENTER -> Arrangement.Center
-    LauncherTextAlignment.RIGHT -> Arrangement.End
-}
-
-private fun LauncherTextAlignment.toTextAlign(): TextAlign = when (this) {
-    LauncherTextAlignment.LEFT -> TextAlign.Start
-    LauncherTextAlignment.CENTER -> TextAlign.Center
-    LauncherTextAlignment.RIGHT -> TextAlign.End
 }

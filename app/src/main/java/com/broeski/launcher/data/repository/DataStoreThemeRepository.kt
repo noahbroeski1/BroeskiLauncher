@@ -120,6 +120,8 @@ class DataStoreThemeRepository @Inject constructor(
                     "iconStyle",
                     "iconPackPackageName",
                     "appOverrides",
+                    "homePages",
+                    "showHomeDock",
                 )
 
                 val decoded = when {

@@ -57,6 +57,12 @@ class MainActivity : ComponentActivity() {
                         onSelectIconStyle = viewModel::onSelectIconStyle,
                         onSelectIconPack = viewModel::onSelectIconPack,
                         onRefreshIconPacks = viewModel::refreshIconPacks,
+                        onToggleShowHomeDock = viewModel::onToggleShowHomeDock,
+                        onAddWidgetPage = viewModel::onAddWidgetPage,
+                        onRemoveWidgetPage = viewModel::onRemoveWidgetPage,
+                        onMoveWidgetPage = viewModel::onMoveWidgetPage,
+                        onSetExtraWidgetPageCount = viewModel::onSetExtraWidgetPageCount,
+                        onOpenAccessibilitySettings = viewModel::onOpenAccessibilitySettings,
                         onUpdateAppOverride = { appKey, customLabel, isHidden, isPinnedFavorite ->
                             viewModel.onUpdateAppOverride(
                                 appKey = appKey,
@@ -77,13 +83,12 @@ class MainActivity : ComponentActivity() {
                         uiState = uiState,
                         onSearchQueryChange = viewModel::onSearchQueryChange,
                         onClearSearch = viewModel::onClearSearch,
-                        onExpandDrawer = viewModel::onExpandDrawer,
-                        onCollapseDrawer = viewModel::onCollapseDrawer,
                         onAlphabetScrub = viewModel::onAlphabetScrub,
                         onAlphabetScrubEnd = viewModel::onAlphabetScrubEnd,
                         onLaunchApp = viewModel::onLaunchApp,
                         onSubmitSearch = viewModel::onSubmitSearch,
                         onOpenSettings = viewModel::onOpenSettings,
+                        onExpandNotificationShade = viewModel::onExpandNotificationShade,
                         onUpdateAppOverride = { appKey, customLabel, isHidden, isPinnedFavorite ->
                             viewModel.onUpdateAppOverride(
                                 appKey = appKey,
@@ -99,12 +104,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.onRefreshAccessibilityStatus()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
-            viewModel.onCloseSettings()
-            viewModel.onCollapseDrawer()
-            viewModel.onClearSearch()
+            viewModel.onHomePressed()
         }
     }
 }

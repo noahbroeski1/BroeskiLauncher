@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +76,11 @@ fun AlphabetWaveScrollbar(
     var containerHeightPx by remember { mutableIntStateOf(1) }
     var touchY by remember { mutableFloatStateOf(0f) }
 
+    val currentActiveLetter by rememberUpdatedState(activeLetter)
+    val currentIsScrubbing by rememberUpdatedState(isScrubbing)
+    val currentOnLetterSelected by rememberUpdatedState(onLetterSelected)
+    val currentOnScrubEnd by rememberUpdatedState(onScrubEnd)
+
     val activeIndex = remember(letters, activeLetter) {
         if (activeLetter == null) -1 else letters.indexOf(activeLetter)
     }
@@ -84,9 +90,9 @@ fun AlphabetWaveScrollbar(
         val fraction = (touchY / containerHeightPx.coerceAtLeast(1)).coerceIn(0f, 0.9999f)
         val index = (fraction * letters.size).toInt().coerceIn(0, letters.lastIndex)
         val letter = letters[index]
-        if (letter != activeLetter || !isScrubbing) {
+        if (letter != currentActiveLetter || !currentIsScrubbing) {
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onLetterSelected(letter)
+            currentOnLetterSelected(letter)
         }
     }
 
@@ -100,7 +106,7 @@ fun AlphabetWaveScrollbar(
                     onPress = { offset ->
                         selectLetterAtY(offset.y)
                         tryAwaitRelease()
-                        onScrubEnd()
+                        currentOnScrubEnd()
                     },
                 )
             }
@@ -111,8 +117,8 @@ fun AlphabetWaveScrollbar(
                         change.consume()
                         selectLetterAtY(change.position.y)
                     },
-                    onDragEnd = onScrubEnd,
-                    onDragCancel = onScrubEnd,
+                    onDragEnd = { currentOnScrubEnd() },
+                    onDragCancel = { currentOnScrubEnd() },
                 )
             },
         contentAlignment = containerAlignment,

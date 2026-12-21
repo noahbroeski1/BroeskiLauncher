@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Broeski Launcher</string>
+    <string name="accessibility_service_label">Broeski Launcher Gestures</string>
+    <string name="accessibility_service_description">Optional fallback allowing swipe-down on the home screen to expand the notification shade if Android restricts direct StatusBar access.</string>
 </resources>

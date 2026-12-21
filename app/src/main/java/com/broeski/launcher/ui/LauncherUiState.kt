@@ -15,7 +15,6 @@ data class LauncherUiState(
     val allApps: List<AppInfo> = emptyList(),
     val favoriteApps: List<AppInfo> = emptyList(),
     val searchQuery: String = "",
-    val isDrawerExpanded: Boolean = false,
     val activeAlphabetLetter: Char? = null,
     val isScrubbingAlphabet: Boolean = false,
     val availableLetters: List<Char> = emptyList(),
@@ -27,6 +26,8 @@ data class LauncherUiState(
     val editingFontFamily: FontFamily = FontFamily.Default,
     val installedIconPacks: List<IconPackInfo> = emptyList(),
     val statusMessage: String? = null,
+    val homeResetNonce: Int = 0,
+    val isAccessibilityFallbackEnabled: Boolean = false,
 ) {
     val activeTheme: LauncherTheme
         get() = themeConfig.themeFor(isExpandedLayout)

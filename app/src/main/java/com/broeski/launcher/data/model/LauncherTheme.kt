@@ -54,6 +54,20 @@ enum class ThemeLayoutTarget(val displayName: String) {
     EXPANDED("Inner (Expanded)"),
 }
 
+@Serializable
+enum class HomePageType(val displayName: String) {
+    MAIN_HUB("Home Hub"),
+    WIDGET_PAGE("Widget Page"),
+}
+
+@Immutable
+@Serializable
+data class HomePageConfig(
+    val id: String,
+    val title: String,
+    val type: HomePageType = HomePageType.WIDGET_PAGE,
+)
+
 @Immutable
 @Serializable
 data class AppOverride(
@@ -75,6 +89,8 @@ data class LauncherTheme(
     val iconStyle: IconStyle = IconStyle.FULL_COLOR,
     val iconPackPackageName: String? = null,
     val appOverrides: Map<String, AppOverride> = emptyMap(),
+    val homePages: List<HomePageConfig> = defaultHomePages(),
+    val showHomeDock: Boolean = true,
 ) {
     fun sanitized(): LauncherTheme {
         val cleanedOverrides = buildMap {
@@ -89,16 +105,62 @@ data class LauncherTheme(
                 }
             }
         }
+
+        val mainHub = homePages.firstOrNull { it.type == HomePageType.MAIN_HUB }
+        val normalizedMainHub = HomePageConfig(
+            id = mainHub?.id?.trim()?.takeIf { it.isNotEmpty() } ?: MAIN_HUB_PAGE_ID,
+            title = mainHub?.title?.trim()?.takeIf { it.isNotEmpty() } ?: "Home",
+            type = HomePageType.MAIN_HUB,
+        )
+
+        val seenIds = mutableSetOf(normalizedMainHub.id)
+        val cleanedWidgetPages = mutableListOf<HomePageConfig>()
+        var widgetCounter = 1
+        for (page in homePages) {
+            if (page.type != HomePageType.WIDGET_PAGE) continue
+            if (cleanedWidgetPages.size >= MAX_HOME_PAGES - 1) break
+            var candidateId = page.id.trim().takeIf { it.isNotEmpty() } ?: "widget_$widgetCounter"
+            if (!seenIds.add(candidateId)) {
+                var suffix = widgetCounter
+                while (!seenIds.add("widget_$suffix")) {
+                    suffix++
+                }
+                candidateId = "widget_$suffix"
+            }
+            val cleanedTitle = page.title.trim().takeIf { it.isNotEmpty() }
+                ?: "Widget Page $widgetCounter"
+            cleanedWidgetPages.add(
+                HomePageConfig(
+                    id = candidateId,
+                    title = cleanedTitle,
+                    type = HomePageType.WIDGET_PAGE,
+                ),
+            )
+            widgetCounter++
+        }
+
         return copy(
             rowSpacingDp = rowSpacingDp.coerceIn(MIN_ROW_SPACING_DP, MAX_ROW_SPACING_DP),
             iconPackPackageName = iconPackPackageName?.trim()?.takeIf { it.isNotEmpty() },
             appOverrides = cleanedOverrides,
+            homePages = listOf(normalizedMainHub) + cleanedWidgetPages,
         )
     }
 
     companion object {
         const val MIN_ROW_SPACING_DP = 0f
         const val MAX_ROW_SPACING_DP = 24f
+        const val MIN_HOME_PAGES = 1
+        const val MAX_HOME_PAGES = 6 // Page 0 (Main Hub) + up to 5 extra widget pages; App List is always rightmost
+        const val MAIN_HUB_PAGE_ID = "main_hub"
+
+        fun defaultHomePages(): List<HomePageConfig> = listOf(
+            HomePageConfig(
+                id = MAIN_HUB_PAGE_ID,
+                title = "Home",
+                type = HomePageType.MAIN_HUB,
+            ),
+        )
     }
 }
 

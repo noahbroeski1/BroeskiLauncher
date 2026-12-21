@@ -8,6 +8,8 @@ import com.broeski.launcher.data.iconpack.IconPackManager
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppOverride
 import com.broeski.launcher.data.model.FontChoice
+import com.broeski.launcher.data.model.HomePageConfig
+import com.broeski.launcher.data.model.HomePageType
 import com.broeski.launcher.data.model.IconStyle
 import com.broeski.launcher.data.model.LauncherTextAlignment
 import com.broeski.launcher.data.model.LauncherTheme
@@ -17,6 +19,7 @@ import com.broeski.launcher.data.model.SystemFont
 import com.broeski.launcher.data.model.ThemeLayoutTarget
 import com.broeski.launcher.data.repository.AppRepository
 import com.broeski.launcher.data.repository.ThemeRepository
+import com.broeski.launcher.system.NotificationShadeController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +34,7 @@ class LauncherViewModel @Inject constructor(
     private val themeRepository: ThemeRepository,
     private val iconPackManager: IconPackManager,
     private val fontLoader: FontLoader,
+    private val notificationShadeController: NotificationShadeController,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LauncherUiState())
@@ -56,6 +60,7 @@ class LauncherViewModel @Inject constructor(
             }
         }
         refreshIconPacks()
+        onRefreshAccessibilityStatus()
     }
 
     private suspend fun applyThemeConfig(config: LauncherThemeConfig) {
@@ -184,26 +189,40 @@ class LauncherViewModel @Inject constructor(
         }
     }
 
-    fun onExpandDrawer() {
+    fun onHomePressed() {
         _uiState.update { state ->
-            state.copy(isDrawerExpanded = true)
+            state.copy(
+                isSettingsOpen = false,
+                searchQuery = "",
+                activeAlphabetLetter = null,
+                isScrubbingAlphabet = false,
+                homeResetNonce = state.homeResetNonce + 1,
+            )
         }
     }
 
-    fun onCollapseDrawer() {
+    fun onExpandNotificationShade() {
+        notificationShadeController.expandNotificationShade()
+    }
+
+    fun onRefreshAccessibilityStatus() {
+        val enabled = notificationShadeController.isAccessibilityFallbackEnabled()
         _uiState.update { state ->
-            state.copy(
-                isDrawerExpanded = false,
-                activeAlphabetLetter = null,
-                isScrubbingAlphabet = false,
-            )
+            if (state.isAccessibilityFallbackEnabled == enabled) {
+                state
+            } else {
+                state.copy(isAccessibilityFallbackEnabled = enabled)
+            }
         }
+    }
+
+    fun onOpenAccessibilitySettings() {
+        notificationShadeController.openAccessibilitySettings()
     }
 
     fun onAlphabetScrub(letter: Char) {
         _uiState.update { state ->
             state.copy(
-                isDrawerExpanded = true,
                 searchQuery = "",
                 activeAlphabetLetter = letter,
                 isScrubbingAlphabet = true,
@@ -222,7 +241,6 @@ class LauncherViewModel @Inject constructor(
         _uiState.update { state ->
             state.copy(
                 searchQuery = "",
-                isDrawerExpanded = false,
                 activeAlphabetLetter = null,
                 isScrubbingAlphabet = false,
             )
@@ -334,6 +352,89 @@ class LauncherViewModel @Inject constructor(
     fun onSelectIconPack(packageName: String?) {
         updateEditingTheme { theme ->
             theme.copy(iconPackPackageName = packageName)
+        }
+    }
+
+    fun onToggleShowHomeDock(enabled: Boolean) {
+        updateEditingTheme { theme ->
+            theme.copy(showHomeDock = enabled)
+        }
+    }
+
+    fun onAddWidgetPage() {
+        updateEditingTheme { theme ->
+            if (theme.homePages.size >= LauncherTheme.MAX_HOME_PAGES) {
+                return@updateEditingTheme theme
+            }
+            val existingCount = theme.homePages.count { it.type == HomePageType.WIDGET_PAGE }
+            val nextNumber = existingCount + 1
+            val newPage = HomePageConfig(
+                id = "widget_${System.currentTimeMillis()}_$nextNumber",
+                title = "Widget Page $nextNumber",
+                type = HomePageType.WIDGET_PAGE,
+            )
+            theme.copy(homePages = theme.homePages + newPage)
+        }
+    }
+
+    fun onRemoveWidgetPage(pageId: String) {
+        updateEditingTheme { theme ->
+            val updated = theme.homePages.filterNot {
+                it.type == HomePageType.WIDGET_PAGE && it.id == pageId
+            }
+            theme.copy(homePages = updated)
+        }
+    }
+
+    fun onMoveWidgetPage(pageId: String, moveEarlier: Boolean) {
+        updateEditingTheme { theme ->
+            val pages = theme.homePages.toMutableList()
+            val index = pages.indexOfFirst {
+                it.type == HomePageType.WIDGET_PAGE && it.id == pageId
+            }
+            if (index <= 0) return@updateEditingTheme theme
+            val targetIndex = if (moveEarlier) index - 1 else index + 1
+            if (targetIndex < 1 || targetIndex > pages.lastIndex) return@updateEditingTheme theme
+            val temp = pages[index]
+            pages[index] = pages[targetIndex]
+            pages[targetIndex] = temp
+            theme.copy(homePages = pages)
+        }
+    }
+
+    fun onSetExtraWidgetPageCount(targetExtraCount: Int) {
+        val clamped = targetExtraCount.coerceIn(0, LauncherTheme.MAX_HOME_PAGES - 1)
+        updateEditingTheme { theme ->
+            val mainHub = theme.homePages.firstOrNull { it.type == HomePageType.MAIN_HUB }
+                ?: LauncherTheme.defaultHomePages().first()
+            val existingWidgets = theme.homePages
+                .filter { it.type == HomePageType.WIDGET_PAGE }
+                .toMutableList()
+
+            when {
+                existingWidgets.size > clamped -> {
+                    val trimmed = existingWidgets.take(clamped)
+                    theme.copy(homePages = listOf(mainHub) + trimmed)
+                }
+
+                existingWidgets.size < clamped -> {
+                    var nextNumber = existingWidgets.size + 1
+                    val now = System.currentTimeMillis()
+                    while (existingWidgets.size < clamped) {
+                        existingWidgets.add(
+                            HomePageConfig(
+                                id = "widget_${now}_$nextNumber",
+                                title = "Widget Page $nextNumber",
+                                type = HomePageType.WIDGET_PAGE,
+                            ),
+                        )
+                        nextNumber++
+                    }
+                    theme.copy(homePages = listOf(mainHub) + existingWidgets)
+                }
+
+                else -> theme
+            }
         }
     }
 
