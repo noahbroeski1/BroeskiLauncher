@@ -1,11 +1,17 @@
 package com.broeski.launcher.ui
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.text.font.FontFamily
 import com.broeski.launcher.data.model.AppInfo
+import com.broeski.launcher.data.model.IconPackInfo
+import com.broeski.launcher.data.model.LauncherTheme
+import com.broeski.launcher.data.model.LauncherThemeConfig
+import com.broeski.launcher.data.model.ThemeLayoutTarget
 
 @Immutable
 data class LauncherUiState(
     val isLoading: Boolean = true,
+    val rawApps: List<AppInfo> = emptyList(),
     val allApps: List<AppInfo> = emptyList(),
     val favoriteApps: List<AppInfo> = emptyList(),
     val searchQuery: String = "",
@@ -13,7 +19,28 @@ data class LauncherUiState(
     val activeAlphabetLetter: Char? = null,
     val isScrubbingAlphabet: Boolean = false,
     val availableLetters: List<Char> = emptyList(),
+    val themeConfig: LauncherThemeConfig = LauncherThemeConfig(),
+    val isExpandedLayout: Boolean = false,
+    val activeFontFamily: FontFamily = FontFamily.Default,
+    val isSettingsOpen: Boolean = false,
+    val editingLayoutTarget: ThemeLayoutTarget = ThemeLayoutTarget.COMPACT,
+    val editingFontFamily: FontFamily = FontFamily.Default,
+    val installedIconPacks: List<IconPackInfo> = emptyList(),
+    val statusMessage: String? = null,
 ) {
+    val activeTheme: LauncherTheme
+        get() = themeConfig.themeFor(isExpandedLayout)
+
+    val editingTheme: LauncherTheme
+        get() = if (
+            themeConfig.independentCoverAndInnerLayouts &&
+            editingLayoutTarget == ThemeLayoutTarget.EXPANDED
+        ) {
+            themeConfig.expandedTheme
+        } else {
+            themeConfig.compactTheme
+        }
+
     val isSearching: Boolean
         get() = searchQuery.isNotBlank()
 
@@ -26,7 +53,10 @@ data class LauncherUiState(
             for (app in allApps) {
                 when {
                     app.label.startsWith(query, ignoreCase = true) -> prefixMatches.add(app)
-                    app.label.contains(query, ignoreCase = true) -> substringMatches.add(app)
+                    app.label.contains(query, ignoreCase = true) ||
+                        app.originalLabel.contains(query, ignoreCase = true) -> {
+                        substringMatches.add(app)
+                    }
                 }
             }
             return prefixMatches + substringMatches

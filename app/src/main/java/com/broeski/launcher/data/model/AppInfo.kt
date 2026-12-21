@@ -13,7 +13,13 @@ data class AppInfo(
     val userHandle: UserHandle,
     val icon: ImageBitmap?,
     val firstLetter: Char = computeFirstLetter(label),
+    val originalLabel: String = label,
+    val isHidden: Boolean = false,
+    val isPinnedFavorite: Boolean = false,
 ) {
+    val appKey: String
+        get() = componentName.flattenToShortString()
+
     companion object {
         fun computeFirstLetter(label: String): Char {
             val first = label.trim().firstOrNull()?.uppercaseChar() ?: return '#'

@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.broeski.launcher.data.model.ScrollbarSide
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -54,11 +55,23 @@ fun AlphabetWaveScrollbar(
     onLetterSelected: (Char) -> Unit,
     onScrubEnd: () -> Unit,
     modifier: Modifier = Modifier,
+    side: ScrollbarSide = ScrollbarSide.RIGHT,
 ) {
     if (letters.isEmpty()) return
 
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val direction = if (side == ScrollbarSide.RIGHT) -1f else 1f
+    val containerAlignment = if (side == ScrollbarSide.RIGHT) {
+        Alignment.CenterEnd
+    } else {
+        Alignment.CenterStart
+    }
+    val bubbleAlignment = if (side == ScrollbarSide.RIGHT) {
+        Alignment.TopEnd
+    } else {
+        Alignment.TopStart
+    }
     var containerHeightPx by remember { mutableIntStateOf(1) }
     var touchY by remember { mutableFloatStateOf(0f) }
 
@@ -102,7 +115,7 @@ fun AlphabetWaveScrollbar(
                     onDragCancel = onScrubEnd,
                 )
             },
-        contentAlignment = Alignment.CenterEnd,
+        contentAlignment = containerAlignment,
     ) {
         Column(
             modifier = Modifier
@@ -124,7 +137,7 @@ fun AlphabetWaveScrollbar(
                     0f
                 }
 
-                val targetOffsetX = (-28f * waveFactor).dp
+                val targetOffsetX = (direction * 28f * waveFactor).dp
                 val targetScale = 1f + (0.45f * waveFactor)
 
                 val offsetX by animateDpAsState(
@@ -170,13 +183,13 @@ fun AlphabetWaveScrollbar(
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.TopEnd)
+                .align(bubbleAlignment)
                 .offset {
                     val bubbleSizePx = with(density) { 56.dp.toPx() }
                     val maxY = (containerHeightPx - bubbleSizePx).coerceAtLeast(0f)
                     val clampedY = (touchY - bubbleSizePx / 2f).coerceIn(0f, maxY)
                     IntOffset(
-                        x = with(density) { (-72).dp.roundToPx() },
+                        x = with(density) { (direction * 72f).dp.roundToPx() },
                         y = clampedY.roundToInt(),
                     )
                 },

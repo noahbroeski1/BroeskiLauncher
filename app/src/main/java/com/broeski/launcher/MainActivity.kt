@@ -9,11 +9,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
+import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.broeski.launcher.ui.LauncherViewModel
 import com.broeski.launcher.ui.screen.LauncherScreen
+import com.broeski.launcher.ui.screen.SettingsScreen
 import com.broeski.launcher.ui.theme.BroeskiLauncherTheme
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -32,21 +35,66 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val windowSizeClass = calculateWindowSizeClass(this)
+            val isExpandedLayout = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-            BroeskiLauncherTheme {
-                LauncherScreen(
-                    windowSizeClass = windowSizeClass,
-                    uiState = uiState,
-                    onSearchQueryChange = viewModel::onSearchQueryChange,
-                    onClearSearch = viewModel::onClearSearch,
-                    onExpandDrawer = viewModel::onExpandDrawer,
-                    onCollapseDrawer = viewModel::onCollapseDrawer,
-                    onAlphabetScrub = viewModel::onAlphabetScrub,
-                    onAlphabetScrubEnd = viewModel::onAlphabetScrubEnd,
-                    onLaunchApp = viewModel::onLaunchApp,
-                    onSubmitSearch = viewModel::onSubmitSearch,
-                )
+            LaunchedEffect(isExpandedLayout) {
+                viewModel.onWindowSizeClassChanged(isExpandedLayout)
+            }
+
+            BroeskiLauncherTheme(fontFamily = uiState.activeFontFamily) {
+                if (uiState.isSettingsOpen) {
+                    SettingsScreen(
+                        uiState = uiState,
+                        onClose = viewModel::onCloseSettings,
+                        onSelectEditingLayoutTarget = viewModel::onSelectEditingLayoutTarget,
+                        onToggleIndependentLayouts = viewModel::onToggleIndependentLayouts,
+                        onSelectSystemFont = viewModel::onSelectSystemFont,
+                        onImportCustomFont = viewModel::onImportCustomFont,
+                        onUpdateRowSpacing = viewModel::onUpdateRowSpacing,
+                        onSelectTextAlignment = viewModel::onSelectTextAlignment,
+                        onSelectScrollbarSide = viewModel::onSelectScrollbarSide,
+                        onSelectIconStyle = viewModel::onSelectIconStyle,
+                        onSelectIconPack = viewModel::onSelectIconPack,
+                        onRefreshIconPacks = viewModel::refreshIconPacks,
+                        onUpdateAppOverride = { appKey, customLabel, isHidden, isPinnedFavorite ->
+                            viewModel.onUpdateAppOverride(
+                                appKey = appKey,
+                                customLabel = customLabel,
+                                isHidden = isHidden,
+                                isPinnedFavorite = isPinnedFavorite,
+                                useActiveLayout = false,
+                            )
+                        },
+                        onResetCurrentTheme = viewModel::onResetCurrentTheme,
+                        onExportThemeToUri = viewModel::onExportThemeToUri,
+                        onImportThemeFromUri = viewModel::onImportThemeFromUri,
+                        onClearStatusMessage = viewModel::onClearStatusMessage,
+                    )
+                } else {
+                    LauncherScreen(
+                        windowSizeClass = windowSizeClass,
+                        uiState = uiState,
+                        onSearchQueryChange = viewModel::onSearchQueryChange,
+                        onClearSearch = viewModel::onClearSearch,
+                        onExpandDrawer = viewModel::onExpandDrawer,
+                        onCollapseDrawer = viewModel::onCollapseDrawer,
+                        onAlphabetScrub = viewModel::onAlphabetScrub,
+                        onAlphabetScrubEnd = viewModel::onAlphabetScrubEnd,
+                        onLaunchApp = viewModel::onLaunchApp,
+                        onSubmitSearch = viewModel::onSubmitSearch,
+                        onOpenSettings = viewModel::onOpenSettings,
+                        onUpdateAppOverride = { appKey, customLabel, isHidden, isPinnedFavorite ->
+                            viewModel.onUpdateAppOverride(
+                                appKey = appKey,
+                                customLabel = customLabel,
+                                isHidden = isHidden,
+                                isPinnedFavorite = isPinnedFavorite,
+                                useActiveLayout = true,
+                            )
+                        },
+                    )
+                }
             }
         }
     }
@@ -54,6 +102,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            viewModel.onCloseSettings()
             viewModel.onCollapseDrawer()
             viewModel.onClearSearch()
         }

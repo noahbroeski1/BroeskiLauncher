@@ -1,0 +1,187 @@
+package com.broeski.launcher.data.repository
+
+import android.content.Context
+import android.net.Uri
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.broeski.launcher.data.model.LauncherTheme
+import com.broeski.launcher.data.model.LauncherThemeConfig
+import com.broeski.launcher.data.model.ThemeLayoutTarget
+import com.broeski.launcher.di.IoDispatcher
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+
+private val Context.themeDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "launcher_theme_prefs",
+)
+
+@Singleton
+class DataStoreThemeRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+) : ThemeRepository {
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        prettyPrint = true
+        coerceInputValues = true
+    }
+
+    override val themeConfig: Flow<LauncherThemeConfig> = context.themeDataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { prefs ->
+            LauncherThemeConfig(
+                independentCoverAndInnerLayouts = prefs[KEY_INDEPENDENT_LAYOUTS] ?: false,
+                compactTheme = decodeTheme(prefs[KEY_COMPACT_THEME]),
+                expandedTheme = decodeTheme(prefs[KEY_EXPANDED_THEME]),
+            ).sanitized()
+        }
+
+    override suspend fun setIndependentLayouts(enabled: Boolean) {
+        context.themeDataStore.edit { prefs ->
+            prefs[KEY_INDEPENDENT_LAYOUTS] = enabled
+            if (enabled && prefs[KEY_EXPANDED_THEME] == null) {
+                val seedTheme = decodeTheme(prefs[KEY_COMPACT_THEME]).sanitized()
+                prefs[KEY_EXPANDED_THEME] = json.encodeToString(seedTheme)
+            }
+        }
+    }
+
+    override suspend fun updateTheme(
+        target: ThemeLayoutTarget,
+        transform: (LauncherTheme) -> LauncherTheme,
+    ) {
+        context.themeDataStore.edit { prefs ->
+            val useExpanded = target == ThemeLayoutTarget.EXPANDED &&
+                (prefs[KEY_INDEPENDENT_LAYOUTS] == true)
+            val key = if (useExpanded) KEY_EXPANDED_THEME else KEY_COMPACT_THEME
+            val current = decodeTheme(prefs[key])
+            val updated = transform(current).sanitized()
+            prefs[key] = json.encodeToString(updated)
+        }
+    }
+
+    override suspend fun resetTheme(target: ThemeLayoutTarget) {
+        context.themeDataStore.edit { prefs ->
+            val useExpanded = target == ThemeLayoutTarget.EXPANDED &&
+                (prefs[KEY_INDEPENDENT_LAYOUTS] == true)
+            val key = if (useExpanded) KEY_EXPANDED_THEME else KEY_COMPACT_THEME
+            prefs[key] = json.encodeToString(LauncherTheme())
+        }
+    }
+
+    override suspend fun exportThemeJson(): String = withContext(ioDispatcher) {
+        val current = themeConfig.first().sanitized()
+        json.encodeToString(current)
+    }
+
+    override suspend fun importThemeJson(jsonString: String): Result<LauncherThemeConfig> =
+        withContext(ioDispatcher) {
+            runCatching {
+                val trimmed = jsonString.trim()
+                require(trimmed.isNotEmpty()) { "Theme JSON file is empty." }
+
+                val rootObject: JsonObject = json.parseToJsonElement(trimmed).jsonObject
+                val configKeys = setOf(
+                    "schemaVersion",
+                    "independentCoverAndInnerLayouts",
+                    "compactTheme",
+                    "expandedTheme",
+                )
+                val themeKeys = setOf(
+                    "fontChoice",
+                    "rowSpacingDp",
+                    "textAlignment",
+                    "scrollbarSide",
+                    "iconStyle",
+                    "iconPackPackageName",
+                    "appOverrides",
+                )
+
+                val decoded = when {
+                    rootObject.keys.any { it in configKeys } -> {
+                        json.decodeFromString<LauncherThemeConfig>(trimmed)
+                    }
+                    rootObject.keys.any { it in themeKeys } -> {
+                        val theme = json.decodeFromString<LauncherTheme>(trimmed)
+                        LauncherThemeConfig(
+                            compactTheme = theme,
+                            expandedTheme = theme,
+                        )
+                    }
+                    else -> {
+                        throw IllegalArgumentException("Unrecognized theme JSON format.")
+                    }
+                }.sanitized()
+
+                context.themeDataStore.edit { prefs ->
+                    prefs[KEY_INDEPENDENT_LAYOUTS] = decoded.independentCoverAndInnerLayouts
+                    prefs[KEY_COMPACT_THEME] = json.encodeToString(decoded.compactTheme)
+                    prefs[KEY_EXPANDED_THEME] = json.encodeToString(decoded.expandedTheme)
+                }
+
+                decoded
+            }
+        }
+
+    override suspend fun exportThemeToUri(uri: Uri): Result<Unit> = withContext(ioDispatcher) {
+        runCatching {
+            val payload = exportThemeJson()
+            val output = context.contentResolver.openOutputStream(uri)
+                ?: throw IOException("Unable to open destination file for writing.")
+            output.use { stream ->
+                stream.write(payload.toByteArray(Charsets.UTF_8))
+                stream.flush()
+            }
+        }
+    }
+
+    override suspend fun importThemeFromUri(uri: Uri): Result<LauncherThemeConfig> =
+        withContext(ioDispatcher) {
+            runCatching {
+                val input = context.contentResolver.openInputStream(uri)
+                    ?: throw IOException("Unable to open selected theme file.")
+                val payload = input.use { stream ->
+                    stream.bufferedReader(Charsets.UTF_8).readText()
+                }
+                importThemeJson(payload).getOrThrow()
+            }
+        }
+
+    private fun decodeTheme(raw: String?): LauncherTheme {
+        if (raw.isNullOrBlank()) return LauncherTheme()
+        return runCatching {
+            json.decodeFromString<LauncherTheme>(raw).sanitized()
+        }.getOrDefault(LauncherTheme())
+    }
+
+    private companion object {
+        val KEY_INDEPENDENT_LAYOUTS = booleanPreferencesKey("independent_cover_inner_layouts")
+        val KEY_COMPACT_THEME = stringPreferencesKey("compact_theme_json")
+        val KEY_EXPANDED_THEME = stringPreferencesKey("expanded_theme_json")
+    }
+}

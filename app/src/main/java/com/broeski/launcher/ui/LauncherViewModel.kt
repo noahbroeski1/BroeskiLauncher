@@ -1,9 +1,22 @@
 package com.broeski.launcher.ui
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.broeski.launcher.data.font.FontLoader
+import com.broeski.launcher.data.iconpack.IconPackManager
 import com.broeski.launcher.data.model.AppInfo
+import com.broeski.launcher.data.model.AppOverride
+import com.broeski.launcher.data.model.FontChoice
+import com.broeski.launcher.data.model.IconStyle
+import com.broeski.launcher.data.model.LauncherTextAlignment
+import com.broeski.launcher.data.model.LauncherTheme
+import com.broeski.launcher.data.model.LauncherThemeConfig
+import com.broeski.launcher.data.model.ScrollbarSide
+import com.broeski.launcher.data.model.SystemFont
+import com.broeski.launcher.data.model.ThemeLayoutTarget
 import com.broeski.launcher.data.repository.AppRepository
+import com.broeski.launcher.data.repository.ThemeRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,39 +28,143 @@ import kotlinx.coroutines.launch
 @HiltViewModel
 class LauncherViewModel @Inject constructor(
     private val appRepository: AppRepository,
+    private val themeRepository: ThemeRepository,
+    private val iconPackManager: IconPackManager,
+    private val fontLoader: FontLoader,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LauncherUiState())
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
 
+    private var cachedRawSystemApps: List<AppInfo> = emptyList()
+    private var loadedIconPackPackage: String? = null
+    private var hasLoadedAppsOnce: Boolean = false
+
     init {
-        loadApps(forceRefresh = false)
+        viewModelScope.launch {
+            themeRepository.themeConfig.collect { config ->
+                applyThemeConfig(config)
+            }
+        }
         viewModelScope.launch {
             appRepository.observeAppChanges().collect {
-                loadApps(forceRefresh = true)
+                loadApps(
+                    forceRefresh = true,
+                    iconPackPackageName = _uiState.value.activeTheme.iconPackPackageName,
+                )
+                refreshIconPacks()
             }
+        }
+        refreshIconPacks()
+    }
+
+    private suspend fun applyThemeConfig(config: LauncherThemeConfig) {
+        val state = _uiState.value
+        val activeTheme = config.themeFor(state.isExpandedLayout)
+        val effectiveEditingTarget = if (config.independentCoverAndInnerLayouts) {
+            state.editingLayoutTarget
+        } else {
+            ThemeLayoutTarget.COMPACT
+        }
+        val editingTheme = if (
+            config.independentCoverAndInnerLayouts &&
+            effectiveEditingTarget == ThemeLayoutTarget.EXPANDED
+        ) {
+            config.expandedTheme
+        } else {
+            config.compactTheme
+        }
+
+        val activeFontFamily = fontLoader.resolveFontFamily(activeTheme.fontChoice)
+        val editingFontFamily = if (editingTheme.fontChoice == activeTheme.fontChoice) {
+            activeFontFamily
+        } else {
+            fontLoader.resolveFontFamily(editingTheme.fontChoice)
+        }
+
+        _uiState.update { current ->
+            current.copy(
+                themeConfig = config,
+                editingLayoutTarget = effectiveEditingTarget,
+                activeFontFamily = activeFontFamily,
+                editingFontFamily = editingFontFamily,
+            )
+        }
+
+        val targetIconPack = activeTheme.iconPackPackageName
+        if (!hasLoadedAppsOnce || targetIconPack != loadedIconPackPackage) {
+            loadApps(
+                forceRefresh = false,
+                iconPackPackageName = targetIconPack,
+            )
+        } else {
+            reapplyOverrides(activeTheme)
         }
     }
 
-    private fun loadApps(forceRefresh: Boolean) {
+    private fun loadApps(
+        forceRefresh: Boolean,
+        iconPackPackageName: String?,
+    ) {
         viewModelScope.launch {
-            val apps = appRepository.getInstalledApps(forceRefresh = forceRefresh)
-            val favorites = apps.take(DEFAULT_FAVORITES_COUNT)
-            val letters = apps
-                .map { it.firstLetter }
-                .distinct()
-                .sortedWith(
-                    compareBy<Char> { if (it == '#') 1 else 0 }.thenBy { it },
-                )
+            val apps = appRepository.getInstalledApps(
+                forceRefresh = forceRefresh,
+                iconPackPackageName = iconPackPackageName,
+            )
+            cachedRawSystemApps = apps
+            loadedIconPackPackage = iconPackPackageName
+            hasLoadedAppsOnce = true
+            reapplyOverrides(_uiState.value.activeTheme)
+        }
+    }
 
-            _uiState.update { state ->
-                state.copy(
-                    isLoading = false,
-                    allApps = apps,
-                    favoriteApps = favorites,
-                    availableLetters = letters,
-                )
-            }
+    private fun reapplyOverrides(activeTheme: LauncherTheme) {
+        val overrides = activeTheme.appOverrides
+        val transformed = cachedRawSystemApps.map { app ->
+            val override = overrides[app.appKey]
+            val effectiveLabel = override?.customLabel?.trim()?.takeIf { it.isNotEmpty() }
+                ?: app.originalLabel
+            app.copy(
+                label = effectiveLabel,
+                firstLetter = AppInfo.computeFirstLetter(effectiveLabel),
+                isHidden = override?.isHidden ?: false,
+                isPinnedFavorite = override?.isPinnedFavorite ?: false,
+            )
+        }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
+
+        val visibleApps = transformed.filterNot { it.isHidden }
+        val pinnedFavorites = visibleApps.filter { it.isPinnedFavorite }
+        val favorites = if (pinnedFavorites.isNotEmpty()) {
+            pinnedFavorites
+        } else {
+            visibleApps.take(DEFAULT_FAVORITES_COUNT)
+        }
+        val letters = visibleApps
+            .map { it.firstLetter }
+            .distinct()
+            .sortedWith(
+                compareBy<Char> { if (it == '#') 1 else 0 }.thenBy { it },
+            )
+
+        _uiState.update { state ->
+            state.copy(
+                isLoading = false,
+                rawApps = transformed,
+                allApps = visibleApps,
+                favoriteApps = favorites,
+                availableLetters = letters,
+            )
+        }
+    }
+
+    fun onWindowSizeClassChanged(isExpandedLayout: Boolean) {
+        if (_uiState.value.isExpandedLayout == isExpandedLayout) return
+        val config = _uiState.value.themeConfig
+        _uiState.update { state ->
+            state.copy(isExpandedLayout = isExpandedLayout)
+        }
+        viewModelScope.launch {
+            applyThemeConfig(config)
         }
     }
 
@@ -115,6 +232,205 @@ class LauncherViewModel @Inject constructor(
     fun onSubmitSearch() {
         val firstMatch = _uiState.value.filteredApps.firstOrNull() ?: return
         onLaunchApp(firstMatch)
+    }
+
+    fun onOpenSettings() {
+        val state = _uiState.value
+        val initialTarget = if (
+            state.themeConfig.independentCoverAndInnerLayouts &&
+            state.isExpandedLayout
+        ) {
+            ThemeLayoutTarget.EXPANDED
+        } else {
+            ThemeLayoutTarget.COMPACT
+        }
+        _uiState.update { current ->
+            current.copy(
+                isSettingsOpen = true,
+                editingLayoutTarget = initialTarget,
+            )
+        }
+        refreshIconPacks()
+        viewModelScope.launch {
+            applyThemeConfig(_uiState.value.themeConfig)
+        }
+    }
+
+    fun onCloseSettings() {
+        _uiState.update { state ->
+            state.copy(isSettingsOpen = false)
+        }
+    }
+
+    fun onSelectEditingLayoutTarget(target: ThemeLayoutTarget) {
+        val config = _uiState.value.themeConfig
+        val resolvedTarget = if (config.independentCoverAndInnerLayouts) {
+            target
+        } else {
+            ThemeLayoutTarget.COMPACT
+        }
+        _uiState.update { state ->
+            state.copy(editingLayoutTarget = resolvedTarget)
+        }
+        viewModelScope.launch {
+            applyThemeConfig(config)
+        }
+    }
+
+    fun onToggleIndependentLayouts(enabled: Boolean) {
+        viewModelScope.launch {
+            themeRepository.setIndependentLayouts(enabled)
+            if (!enabled) {
+                _uiState.update { it.copy(editingLayoutTarget = ThemeLayoutTarget.COMPACT) }
+            }
+        }
+    }
+
+    fun onSelectSystemFont(systemFont: SystemFont) {
+        updateEditingTheme { theme ->
+            theme.copy(fontChoice = FontChoice.System(systemFont))
+        }
+    }
+
+    fun onImportCustomFont(uri: Uri) {
+        viewModelScope.launch {
+            fontLoader.importFontFromUri(uri)
+                .onSuccess { customFont ->
+                    themeRepository.updateTheme(currentEditingTarget()) { theme ->
+                        theme.copy(fontChoice = customFont)
+                    }
+                    postStatus("Imported font: ${customFont.displayName}")
+                }
+                .onFailure { error ->
+                    postStatus(error.message ?: "Failed to import font.")
+                }
+        }
+    }
+
+    fun onUpdateRowSpacing(spacingDp: Float) {
+        updateEditingTheme { theme ->
+            theme.copy(rowSpacingDp = spacingDp)
+        }
+    }
+
+    fun onSelectTextAlignment(alignment: LauncherTextAlignment) {
+        updateEditingTheme { theme ->
+            theme.copy(textAlignment = alignment)
+        }
+    }
+
+    fun onSelectScrollbarSide(side: ScrollbarSide) {
+        updateEditingTheme { theme ->
+            theme.copy(scrollbarSide = side)
+        }
+    }
+
+    fun onSelectIconStyle(iconStyle: IconStyle) {
+        updateEditingTheme { theme ->
+            theme.copy(iconStyle = iconStyle)
+        }
+    }
+
+    fun onSelectIconPack(packageName: String?) {
+        updateEditingTheme { theme ->
+            theme.copy(iconPackPackageName = packageName)
+        }
+    }
+
+    fun refreshIconPacks() {
+        viewModelScope.launch {
+            val packs = iconPackManager.getInstalledIconPacks()
+            _uiState.update { state ->
+                state.copy(installedIconPacks = packs)
+            }
+        }
+    }
+
+    fun onUpdateAppOverride(
+        appKey: String,
+        customLabel: String?,
+        isHidden: Boolean,
+        isPinnedFavorite: Boolean,
+        useActiveLayout: Boolean = false,
+    ) {
+        val target = if (useActiveLayout) {
+            currentActiveTarget()
+        } else {
+            currentEditingTarget()
+        }
+        viewModelScope.launch {
+            themeRepository.updateTheme(target) { theme ->
+                val updatedOverrides = theme.appOverrides.toMutableMap()
+                val override = AppOverride(
+                    customLabel = customLabel?.trim()?.takeIf { it.isNotEmpty() },
+                    isHidden = isHidden,
+                    isPinnedFavorite = isPinnedFavorite,
+                )
+                if (override.isDefault) {
+                    updatedOverrides.remove(appKey)
+                } else {
+                    updatedOverrides[appKey] = override
+                }
+                theme.copy(appOverrides = updatedOverrides)
+            }
+        }
+    }
+
+    fun onResetCurrentTheme() {
+        viewModelScope.launch {
+            val target = currentEditingTarget()
+            themeRepository.resetTheme(target)
+            postStatus("Reset ${target.displayName} theme to defaults")
+        }
+    }
+
+    fun onExportThemeToUri(uri: Uri) {
+        viewModelScope.launch {
+            themeRepository.exportThemeToUri(uri)
+                .onSuccess { postStatus("Theme exported as JSON") }
+                .onFailure { error -> postStatus(error.message ?: "Failed to export theme.") }
+        }
+    }
+
+    fun onImportThemeFromUri(uri: Uri) {
+        viewModelScope.launch {
+            themeRepository.importThemeFromUri(uri)
+                .onSuccess { postStatus("Theme imported successfully") }
+                .onFailure { error -> postStatus(error.message ?: "Failed to import theme JSON.") }
+        }
+    }
+
+    fun onClearStatusMessage() {
+        _uiState.update { it.copy(statusMessage = null) }
+    }
+
+    private fun updateEditingTheme(transform: (LauncherTheme) -> LauncherTheme) {
+        val target = currentEditingTarget()
+        viewModelScope.launch {
+            themeRepository.updateTheme(target, transform)
+        }
+    }
+
+    private fun currentEditingTarget(): ThemeLayoutTarget {
+        val state = _uiState.value
+        return if (state.themeConfig.independentCoverAndInnerLayouts) {
+            state.editingLayoutTarget
+        } else {
+            ThemeLayoutTarget.COMPACT
+        }
+    }
+
+    private fun currentActiveTarget(): ThemeLayoutTarget {
+        val state = _uiState.value
+        return if (state.themeConfig.independentCoverAndInnerLayouts && state.isExpandedLayout) {
+            ThemeLayoutTarget.EXPANDED
+        } else {
+            ThemeLayoutTarget.COMPACT
+        }
+    }
+
+    private fun postStatus(message: String) {
+        _uiState.update { it.copy(statusMessage = message) }
     }
 
     private companion object {

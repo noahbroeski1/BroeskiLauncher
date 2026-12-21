@@ -1,6 +1,7 @@
 package com.broeski.launcher.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
@@ -51,7 +53,10 @@ fun rememberCurrentTimeMillis(): Long {
 }
 
 @Composable
-fun RightPanePlaceholder(modifier: Modifier = Modifier) {
+fun RightPanePlaceholder(
+    onWallpaperLongPress: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     val nowMillis = rememberCurrentTimeMillis()
     val timeText = remember(nowMillis / 60_000L) {
         SimpleDateFormat("h:mm", Locale.getDefault()).format(Date(nowMillis))
@@ -63,6 +68,9 @@ fun RightPanePlaceholder(modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .fillMaxSize()
+            .pointerInput(onWallpaperLongPress) {
+                detectTapGestures(onLongPress = { onWallpaperLongPress() })
+            }
             .padding(horizontal = 24.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {

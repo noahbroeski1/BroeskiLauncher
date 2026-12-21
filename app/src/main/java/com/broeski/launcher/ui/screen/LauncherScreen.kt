@@ -3,6 +3,7 @@ package com.broeski.launcher.ui.screen
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,15 +30,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.windowsizeclass.WindowSizeClass
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,11 +51,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppInfo
+import com.broeski.launcher.data.model.LauncherTextAlignment
+import com.broeski.launcher.data.model.LauncherTheme
+import com.broeski.launcher.data.model.ScrollbarSide
 import com.broeski.launcher.ui.LauncherUiState
 import com.broeski.launcher.ui.components.AlphabetWaveScrollbar
+import com.broeski.launcher.ui.components.AppOverrideDialog
 import com.broeski.launcher.ui.components.AppRowItem
 import com.broeski.launcher.ui.components.BottomSearchBar
 import com.broeski.launcher.ui.components.RightPanePlaceholder
@@ -75,8 +87,18 @@ fun LauncherScreen(
     onAlphabetScrubEnd: () -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
     onSubmitSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onUpdateAppOverride: (
+        appKey: String,
+        customLabel: String?,
+        isHidden: Boolean,
+        isPinnedFavorite: Boolean,
+    ) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val activeTheme = uiState.activeTheme
+    var selectedAppForOverride by remember { mutableStateOf<AppInfo?>(null) }
+
     BackHandler(enabled = uiState.isDrawerExpanded || uiState.isSearching) {
         if (uiState.isSearching) {
             onClearSearch()
@@ -99,6 +121,9 @@ fun LauncherScreen(
         modifier = modifier
             .fillMaxSize()
             .background(scrimBrush)
+            .pointerInput(onOpenSettings) {
+                detectTapGestures(onLongPress = { onOpenSettings() })
+            }
             .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
             .imePadding(),
     ) {
@@ -106,6 +131,7 @@ fun LauncherScreen(
             WindowWidthSizeClass.Compact -> {
                 LauncherMainPane(
                     uiState = uiState,
+                    activeTheme = activeTheme,
                     showHeaderClock = true,
                     onSearchQueryChange = onSearchQueryChange,
                     onClearSearch = onClearSearch,
@@ -114,7 +140,9 @@ fun LauncherScreen(
                     onAlphabetScrub = onAlphabetScrub,
                     onAlphabetScrubEnd = onAlphabetScrubEnd,
                     onLaunchApp = onLaunchApp,
+                    onAppLongClick = { selectedAppForOverride = it },
                     onSubmitSearch = onSubmitSearch,
+                    onOpenSettings = onOpenSettings,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -130,6 +158,7 @@ fun LauncherScreen(
                 Row(modifier = Modifier.fillMaxSize()) {
                     LauncherMainPane(
                         uiState = uiState,
+                        activeTheme = activeTheme,
                         showHeaderClock = false,
                         onSearchQueryChange = onSearchQueryChange,
                         onClearSearch = onClearSearch,
@@ -138,12 +167,15 @@ fun LauncherScreen(
                         onAlphabetScrub = onAlphabetScrub,
                         onAlphabetScrubEnd = onAlphabetScrubEnd,
                         onLaunchApp = onLaunchApp,
+                        onAppLongClick = { selectedAppForOverride = it },
                         onSubmitSearch = onSubmitSearch,
+                        onOpenSettings = onOpenSettings,
                         modifier = Modifier
                             .weight(leftWeight)
                             .fillMaxHeight(),
                     )
                     RightPanePlaceholder(
+                        onWallpaperLongPress = onOpenSettings,
                         modifier = Modifier
                             .weight(1f - leftWeight)
                             .fillMaxHeight(),
@@ -152,11 +184,26 @@ fun LauncherScreen(
             }
         }
     }
+
+    selectedAppForOverride?.let { app ->
+        val override = activeTheme.appOverrides[app.appKey]
+        AppOverrideDialog(
+            app = app,
+            initialCustomLabel = override?.customLabel,
+            initialHidden = override?.isHidden ?: false,
+            initialPinnedFavorite = override?.isPinnedFavorite ?: false,
+            onDismiss = { selectedAppForOverride = null },
+            onSave = { customLabel, isHidden, isPinnedFavorite ->
+                onUpdateAppOverride(app.appKey, customLabel, isHidden, isPinnedFavorite)
+            },
+        )
+    }
 }
 
 @Composable
 private fun LauncherMainPane(
     uiState: LauncherUiState,
+    activeTheme: LauncherTheme,
     showHeaderClock: Boolean,
     onSearchQueryChange: (String) -> Unit,
     onClearSearch: () -> Unit,
@@ -165,14 +212,26 @@ private fun LauncherMainPane(
     onAlphabetScrub: (Char) -> Unit,
     onAlphabetScrubEnd: () -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
+    onAppLongClick: (AppInfo) -> Unit,
     onSubmitSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scrollbarOnLeft = activeTheme.scrollbarSide == ScrollbarSide.LEFT
+    val listScrollbarPadding = if (scrollbarOnLeft) {
+        Modifier.padding(start = 36.dp)
+    } else {
+        Modifier.padding(end = 36.dp)
+    }
+
     Column(modifier = modifier) {
         Box(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .pointerInput(onOpenSettings) {
+                    detectTapGestures(onLongPress = { onOpenSettings() })
+                },
         ) {
             when {
                 uiState.isLoading -> {
@@ -186,7 +245,9 @@ private fun LauncherMainPane(
                     SearchResultsList(
                         apps = uiState.filteredApps,
                         query = uiState.searchQuery,
+                        activeTheme = activeTheme,
                         onLaunchApp = onLaunchApp,
+                        onAppLongClick = onAppLongClick,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -195,11 +256,14 @@ private fun LauncherMainPane(
                     AllAppsDrawerList(
                         apps = uiState.allApps,
                         activeLetter = uiState.activeAlphabetLetter,
+                        activeTheme = activeTheme,
                         onLaunchApp = onLaunchApp,
+                        onAppLongClick = onAppLongClick,
                         onCollapseDrawer = onCollapseDrawer,
+                        onOpenSettings = onOpenSettings,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(end = 36.dp),
+                            .then(listScrollbarPadding),
                     )
                 }
 
@@ -207,11 +271,14 @@ private fun LauncherMainPane(
                     FavoritesHomeList(
                         favorites = uiState.favoriteApps,
                         showHeaderClock = showHeaderClock,
+                        activeTheme = activeTheme,
                         onLaunchApp = onLaunchApp,
+                        onAppLongClick = onAppLongClick,
                         onExpandDrawer = onExpandDrawer,
+                        onOpenSettings = onOpenSettings,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(end = 36.dp),
+                            .then(listScrollbarPadding),
                     )
                 }
             }
@@ -223,8 +290,11 @@ private fun LauncherMainPane(
                     isScrubbing = uiState.isScrubbingAlphabet,
                     onLetterSelected = onAlphabetScrub,
                     onScrubEnd = onAlphabetScrubEnd,
+                    side = activeTheme.scrollbarSide,
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
+                        .align(
+                            if (scrollbarOnLeft) Alignment.CenterStart else Alignment.CenterEnd,
+                        )
                         .padding(vertical = 12.dp, horizontal = 2.dp),
                 )
             }
@@ -244,8 +314,11 @@ private fun LauncherMainPane(
 private fun FavoritesHomeList(
     favorites: List<AppInfo>,
     showHeaderClock: Boolean,
+    activeTheme: LauncherTheme,
     onLaunchApp: (AppInfo) -> Unit,
+    onAppLongClick: (AppInfo) -> Unit,
     onExpandDrawer: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val nowMillis = rememberCurrentTimeMillis()
@@ -256,14 +329,25 @@ private fun FavoritesHomeList(
         SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(nowMillis))
     }
 
+    val horizontalAlignment = activeTheme.textAlignment.toHorizontalAlignment()
+    val horizontalArrangement = activeTheme.textAlignment.toHorizontalArrangement()
+    val textAlign = activeTheme.textAlignment.toTextAlign()
+
     LazyColumn(
-        modifier = modifier,
+        modifier = modifier.pointerInput(onOpenSettings) {
+            detectTapGestures(onLongPress = { onOpenSettings() })
+        },
         contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 32.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(activeTheme.rowSpacingDp.dp),
     ) {
         if (showHeaderClock) {
             item(key = "header_clock") {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 20.dp),
+                    horizontalAlignment = horizontalAlignment,
+                ) {
                     Text(
                         text = timeText,
                         style = MaterialTheme.typography.displayMedium.copy(
@@ -273,6 +357,7 @@ private fun FavoritesHomeList(
                                 blurRadius = 8f,
                             ),
                         ),
+                        textAlign = textAlign,
                         color = Color.White,
                     )
                     Text(
@@ -284,6 +369,7 @@ private fun FavoritesHomeList(
                                 blurRadius = 6f,
                             ),
                         ),
+                        textAlign = textAlign,
                         color = Color.White.copy(alpha = 0.85f),
                     )
                 }
@@ -293,11 +379,14 @@ private fun FavoritesHomeList(
 
         items(
             items = favorites,
-            key = { "${it.componentName.flattenToShortString()}:${it.userHandle.hashCode()}" },
+            key = { "${it.appKey}:${it.userHandle.hashCode()}" },
         ) { app ->
             AppRowItem(
                 app = app,
+                iconStyle = activeTheme.iconStyle,
+                textAlignment = activeTheme.textAlignment,
                 onClick = { onLaunchApp(app) },
+                onLongClick = { onAppLongClick(app) },
             )
         }
 
@@ -310,6 +399,7 @@ private fun FavoritesHomeList(
                     .clickable(onClick = onExpandDrawer)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = horizontalArrangement,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Menu,
@@ -332,11 +422,15 @@ private fun FavoritesHomeList(
 private fun AllAppsDrawerList(
     apps: List<AppInfo>,
     activeLetter: Char?,
+    activeTheme: LauncherTheme,
     onLaunchApp: (AppInfo) -> Unit,
+    onAppLongClick: (AppInfo) -> Unit,
     onCollapseDrawer: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
+    val textAlign = activeTheme.textAlignment.toTextAlign()
 
     val (drawerItems, letterIndexMap) = remember(apps) {
         val items = mutableListOf<DrawerItem>()
@@ -345,7 +439,7 @@ private fun AllAppsDrawerList(
         for (app in apps) {
             if (app.firstLetter != lastLetter) {
                 lastLetter = app.firstLetter
-                indexMap[app.firstLetter] = items.size + 1 // +1 for back-to-home row
+                indexMap[app.firstLetter] = items.size + 1 // +1 for header row
                 items.add(DrawerItem.Header(app.firstLetter))
             }
             items.add(DrawerItem.App(app))
@@ -364,30 +458,52 @@ private fun AllAppsDrawerList(
 
     LazyColumn(
         state = listState,
-        modifier = modifier,
+        modifier = modifier.pointerInput(onOpenSettings) {
+            detectTapGestures(onLongPress = { onOpenSettings() })
+        },
         contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 16.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(activeTheme.rowSpacingDp.dp),
     ) {
         item(key = "back_to_favorites") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(onClick = onCollapseDrawer)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Home,
-                    contentDescription = "Favorites",
-                    tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = "Favorites",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White.copy(alpha = 0.85f),
-                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(onClick = onCollapseDrawer)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Home,
+                        contentDescription = "Favorites",
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = "Favorites",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White.copy(alpha = 0.85f),
+                    )
+                }
+
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Launcher settings",
+                        tint = Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
 
@@ -396,7 +512,7 @@ private fun AllAppsDrawerList(
             key = { item ->
                 when (item) {
                     is DrawerItem.Header -> "header_${item.letter}"
-                    is DrawerItem.App -> "app_${item.app.componentName.flattenToShortString()}:${item.app.userHandle.hashCode()}"
+                    is DrawerItem.App -> "app_${item.app.appKey}:${item.app.userHandle.hashCode()}"
                 }
             },
         ) { item ->
@@ -407,18 +523,25 @@ private fun AllAppsDrawerList(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(
-                            start = 20.dp,
-                            top = 14.dp,
-                            bottom = 4.dp,
-                        ),
+                        textAlign = textAlign,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = 20.dp,
+                                end = 20.dp,
+                                top = 10.dp,
+                                bottom = 2.dp,
+                            ),
                     )
                 }
 
                 is DrawerItem.App -> {
                     AppRowItem(
                         app = item.app,
+                        iconStyle = activeTheme.iconStyle,
+                        textAlignment = activeTheme.textAlignment,
                         onClick = { onLaunchApp(item.app) },
+                        onLongClick = { onAppLongClick(item.app) },
                     )
                 }
             }
@@ -430,7 +553,9 @@ private fun AllAppsDrawerList(
 private fun SearchResultsList(
     apps: List<AppInfo>,
     query: String,
+    activeTheme: LauncherTheme,
     onLaunchApp: (AppInfo) -> Unit,
+    onAppLongClick: (AppInfo) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (apps.isEmpty()) {
@@ -450,16 +575,37 @@ private fun SearchResultsList(
     LazyColumn(
         modifier = modifier,
         contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 24.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(activeTheme.rowSpacingDp.dp),
     ) {
         items(
             items = apps,
-            key = { "search_${it.componentName.flattenToShortString()}:${it.userHandle.hashCode()}" },
+            key = { "search_${it.appKey}:${it.userHandle.hashCode()}" },
         ) { app ->
             AppRowItem(
                 app = app,
+                iconStyle = activeTheme.iconStyle,
+                textAlignment = activeTheme.textAlignment,
                 onClick = { onLaunchApp(app) },
+                onLongClick = { onAppLongClick(app) },
             )
         }
     }
+}
+
+private fun LauncherTextAlignment.toHorizontalAlignment(): Alignment.Horizontal = when (this) {
+    LauncherTextAlignment.LEFT -> Alignment.Start
+    LauncherTextAlignment.CENTER -> Alignment.CenterHorizontally
+    LauncherTextAlignment.RIGHT -> Alignment.End
+}
+
+private fun LauncherTextAlignment.toHorizontalArrangement(): Arrangement.Horizontal = when (this) {
+    LauncherTextAlignment.LEFT -> Arrangement.Start
+    LauncherTextAlignment.CENTER -> Arrangement.Center
+    LauncherTextAlignment.RIGHT -> Arrangement.End
+}
+
+private fun LauncherTextAlignment.toTextAlign(): TextAlign = when (this) {
+    LauncherTextAlignment.LEFT -> TextAlign.Start
+    LauncherTextAlignment.CENTER -> TextAlign.Center
+    LauncherTextAlignment.RIGHT -> TextAlign.End
 }

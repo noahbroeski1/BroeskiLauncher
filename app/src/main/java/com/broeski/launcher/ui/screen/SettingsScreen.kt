@@ -1,0 +1,939 @@
+package com.broeski.launcher.ui.screen
+
+import android.content.ComponentName
+import android.net.Uri
+import android.os.Process
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.broeski.launcher.data.model.AppInfo
+import com.broeski.launcher.data.model.FontChoice
+import com.broeski.launcher.data.model.IconPackInfo
+import com.broeski.launcher.data.model.IconStyle
+import com.broeski.launcher.data.model.LauncherTextAlignment
+import com.broeski.launcher.data.model.LauncherTheme
+import com.broeski.launcher.data.model.ScrollbarSide
+import com.broeski.launcher.data.model.SystemFont
+import com.broeski.launcher.data.model.ThemeLayoutTarget
+import com.broeski.launcher.ui.LauncherUiState
+import com.broeski.launcher.ui.components.AppOverrideDialog
+import com.broeski.launcher.ui.components.AppRowItem
+import com.broeski.launcher.ui.theme.BroeskiLauncherTheme
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SettingsScreen(
+    uiState: LauncherUiState,
+    onClose: () -> Unit,
+    onSelectEditingLayoutTarget: (ThemeLayoutTarget) -> Unit,
+    onToggleIndependentLayouts: (Boolean) -> Unit,
+    onSelectSystemFont: (SystemFont) -> Unit,
+    onImportCustomFont: (Uri) -> Unit,
+    onUpdateRowSpacing: (Float) -> Unit,
+    onSelectTextAlignment: (LauncherTextAlignment) -> Unit,
+    onSelectScrollbarSide: (ScrollbarSide) -> Unit,
+    onSelectIconStyle: (IconStyle) -> Unit,
+    onSelectIconPack: (String?) -> Unit,
+    onRefreshIconPacks: () -> Unit,
+    onUpdateAppOverride: (
+        appKey: String,
+        customLabel: String?,
+        isHidden: Boolean,
+        isPinnedFavorite: Boolean,
+    ) -> Unit,
+    onResetCurrentTheme: () -> Unit,
+    onExportThemeToUri: (Uri) -> Unit,
+    onImportThemeFromUri: (Uri) -> Unit,
+    onClearStatusMessage: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BackHandler(onBack = onClose)
+
+    val editingTheme = uiState.editingTheme
+    val snackbarHostState = remember { SnackbarHostState() }
+    var appFilterQuery by remember { mutableStateOf("") }
+    var editingApp by remember { mutableStateOf<AppInfo?>(null) }
+
+    val fontPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            onImportCustomFont(uri)
+        }
+    }
+
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            onExportThemeToUri(uri)
+        }
+    }
+
+    val importJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            onImportThemeFromUri(uri)
+        }
+    }
+
+    LaunchedEffect(uiState.statusMessage) {
+        val message = uiState.statusMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        onClearStatusMessage()
+    }
+
+    val filteredApps = remember(uiState.rawApps, appFilterQuery) {
+        val query = appFilterQuery.trim()
+        if (query.isEmpty()) {
+            uiState.rawApps
+        } else {
+            uiState.rawApps.filter {
+                it.label.contains(query, ignoreCase = true) ||
+                    it.originalLabel.contains(query, ignoreCase = true) ||
+                    it.packageName.contains(query, ignoreCase = true)
+            }
+        }
+    }
+
+    val previewApps = remember(uiState.rawApps, editingTheme.appOverrides) {
+        val source = uiState.rawApps.takeIf { it.isNotEmpty() }
+            ?: listOf("Camera", "Messages", "Music", "Settings").mapIndexed { index, name ->
+                AppInfo(
+                    label = name,
+                    packageName = "com.example.${name.lowercase()}",
+                    componentName = ComponentName("com.example.${name.lowercase()}", ".Main$index"),
+                    userHandle = Process.myUserHandle(),
+                    icon = null,
+                    originalLabel = name,
+                )
+            }
+        source.take(4).map { app ->
+            val override = editingTheme.appOverrides[app.appKey]
+            val label = override?.customLabel?.trim()?.takeIf { it.isNotEmpty() }
+                ?: app.originalLabel
+            app.copy(
+                label = label,
+                firstLetter = AppInfo.computeFirstLetter(label),
+                isHidden = override?.isHidden ?: false,
+                isPinnedFavorite = override?.isPinnedFavorite ?: false,
+            )
+        }
+    }
+
+    Scaffold(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xF2121318))
+            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
+        containerColor = Color(0xF2121318),
+        contentColor = Color.White,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    titleContentColor = Color.White,
+                    navigationIconContentColor = Color.White,
+                    actionIconContentColor = Color.White,
+                ),
+                navigationIcon = {
+                    IconButton(onClick = onClose) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                        )
+                    }
+                },
+                title = {
+                    Column {
+                        Text(
+                            text = "Settings",
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                        val activeLabel = if (uiState.themeConfig.independentCoverAndInnerLayouts) {
+                            "Editing ${uiState.editingLayoutTarget.displayName}"
+                        } else {
+                            "Shared Cover & Inner layout"
+                        }
+                        Text(
+                            text = activeLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.65f),
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onResetCurrentTheme) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Reset current theme",
+                        )
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // 1. Independent Cover & Inner Layouts
+            item(key = "section_foldable_layouts") {
+                SettingsSectionCard(title = "Foldable Layouts") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Independent Cover & Inner Layouts",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White,
+                            )
+                            Text(
+                                text = "Store separate themes for compact and expanded screens.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.7f),
+                            )
+                        }
+                        Switch(
+                            checked = uiState.themeConfig.independentCoverAndInnerLayouts,
+                            onCheckedChange = onToggleIndependentLayouts,
+                        )
+                    }
+
+                    if (uiState.themeConfig.independentCoverAndInnerLayouts) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        val currentDeviceLabel = if (uiState.isExpandedLayout) {
+                            "Inner (Expanded)"
+                        } else {
+                            "Cover (Compact)"
+                        }
+                        Text(
+                            text = "Currently active on this screen: $currentDeviceLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ThemeLayoutTarget.entries.forEach { target ->
+                                FilterChip(
+                                    selected = uiState.editingLayoutTarget == target,
+                                    onClick = { onSelectEditingLayoutTarget(target) },
+                                    label = { Text(target.displayName) },
+                                    leadingIcon = if (uiState.editingLayoutTarget == target) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Live Preview
+            item(key = "section_live_preview") {
+                SettingsSectionCard(title = "Live Preview") {
+                    BroeskiLauncherTheme(fontFamily = uiState.editingFontFamily) {
+                        LiveThemePreviewCard(
+                            theme = editingTheme,
+                            previewApps = previewApps,
+                        )
+                    }
+                }
+            }
+
+            // 3. Font choice
+            item(key = "section_font") {
+                SettingsSectionCard(title = "Font") {
+                    val currentSystemFont = (editingTheme.fontChoice as? FontChoice.System)?.family
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SystemFont.entries.forEach { systemFont ->
+                            FilterChip(
+                                selected = currentSystemFont == systemFont,
+                                onClick = { onSelectSystemFont(systemFont) },
+                                label = { Text(systemFont.displayName) },
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    val customFont = editingTheme.fontChoice as? FontChoice.Custom
+                    if (customFont != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Active Custom Font",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(
+                                        text = customFont.displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onSelectSystemFont(SystemFont.DEFAULT) },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear custom font",
+                                        tint = Color.White.copy(alpha = 0.8f),
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+
+                    OutlinedButton(
+                        onClick = { fontPickerLauncher.launch(arrayOf("*/*")) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Import .ttf / .otf Font")
+                    }
+                }
+            }
+
+            // 4. Layout & Alignment
+            item(key = "section_layout") {
+                SettingsSectionCard(title = "Layout & Alignment") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Row spacing",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = "${editingTheme.rowSpacingDp.roundToInt()} dp",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Slider(
+                        value = editingTheme.rowSpacingDp,
+                        onValueChange = onUpdateRowSpacing,
+                        valueRange = LauncherTheme.MIN_ROW_SPACING_DP..LauncherTheme.MAX_ROW_SPACING_DP,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Text alignment",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LauncherTextAlignment.entries.forEach { alignment ->
+                            FilterChip(
+                                selected = editingTheme.textAlignment == alignment,
+                                onClick = { onSelectTextAlignment(alignment) },
+                                label = { Text(alignment.displayName) },
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "Wave scrollbar side",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ScrollbarSide.entries.forEach { side ->
+                            FilterChip(
+                                selected = editingTheme.scrollbarSide == side,
+                                onClick = { onSelectScrollbarSide(side) },
+                                label = { Text(side.displayName) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 5. Icon Style & Third-Party Icon Packs
+            item(key = "section_icons") {
+                SettingsSectionCard(title = "Icons & Icon Packs") {
+                    Text(
+                        text = "Icon style",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        IconStyle.entries.forEach { style ->
+                            FilterChip(
+                                selected = editingTheme.iconStyle == style,
+                                onClick = { onSelectIconStyle(style) },
+                                label = { Text(style.displayName) },
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Icon pack (ADW)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White,
+                            )
+                            Text(
+                                text = "Queries org.adw.launcher.THEMES packs",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.65f),
+                            )
+                        }
+                        IconButton(onClick = onRefreshIconPacks) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh icon packs",
+                                tint = Color.White.copy(alpha = 0.8f),
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    IconPackRow(
+                        label = "System Default",
+                        packageName = null,
+                        iconPack = null,
+                        selected = editingTheme.iconPackPackageName == null,
+                        onClick = { onSelectIconPack(null) },
+                    )
+
+                    if (uiState.installedIconPacks.isEmpty()) {
+                        Text(
+                            text = "No third-party icon packs detected on this device.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.6f),
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    } else {
+                        uiState.installedIconPacks.forEach { pack ->
+                            IconPackRow(
+                                label = pack.label,
+                                packageName = pack.packageName,
+                                iconPack = pack,
+                                selected = editingTheme.iconPackPackageName == pack.packageName,
+                                onClick = { onSelectIconPack(pack.packageName) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 6. Backup & Restore (JSON)
+            item(key = "section_json") {
+                SettingsSectionCard(title = "Backup & Restore (JSON)") {
+                    Text(
+                        text = "Export or import your full launcher customization config as a JSON file.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.7f),
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { exportJsonLauncher.launch("broeski-launcher-theme.json") },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Export JSON")
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                importJsonLauncher.launch(
+                                    arrayOf("application/json", "text/plain", "*/*"),
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Import JSON")
+                        }
+                    }
+                }
+            }
+
+            // 7. Per-App Overrides Header & Search
+            item(key = "section_overrides_header") {
+                SettingsSectionCard(title = "Per-App Overrides") {
+                    Text(
+                        text = "Tap an app below (or long-press it on the home screen) to rename, hide, or pin as a favorite.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.7f),
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = appFilterQuery,
+                        onValueChange = { appFilterQuery = it },
+                        singleLine = true,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                            )
+                        },
+                        trailingIcon = if (appFilterQuery.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { appFilterQuery = "" }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear filter",
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                        placeholder = { Text("Filter apps...") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            items(
+                items = filteredApps,
+                key = { "override_${it.appKey}:${it.userHandle.hashCode()}" },
+            ) { app ->
+                val override = editingTheme.appOverrides[app.appKey]
+                val effectiveLabel = override?.customLabel?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: app.originalLabel
+                val badges = buildList {
+                    if (override?.isPinnedFavorite == true) add("Pinned")
+                    if (override?.isHidden == true) add("Hidden")
+                    if (!override?.customLabel.isNullOrBlank()) add("Renamed")
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White.copy(alpha = 0.06f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { editingApp = app },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (app.icon != null) {
+                            Image(
+                                bitmap = app.icon,
+                                contentDescription = effectiveLabel,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(8.dp)),
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.White.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = app.firstLetter.toString(),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color.White,
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = effectiveLabel,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (badges.isEmpty()) {
+                                    app.packageName
+                                } else {
+                                    "${badges.joinToString(" • ")} • ${app.originalLabel}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (badges.isEmpty()) {
+                                    Color.White.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Edit override",
+                            tint = Color.White.copy(alpha = 0.65f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            item(key = "bottom_spacer") {
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+        }
+    }
+
+    editingApp?.let { app ->
+        val override = editingTheme.appOverrides[app.appKey]
+        AppOverrideDialog(
+            app = app,
+            initialCustomLabel = override?.customLabel,
+            initialHidden = override?.isHidden ?: false,
+            initialPinnedFavorite = override?.isPinnedFavorite ?: false,
+            onDismiss = { editingApp = null },
+            onSave = { customLabel, isHidden, isPinnedFavorite ->
+                onUpdateAppOverride(app.appKey, customLabel, isHidden, isPinnedFavorite)
+            },
+        )
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = Color.White.copy(alpha = 0.06f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun LiveThemePreviewCard(
+    theme: LauncherTheme,
+    previewApps: List<AppInfo>,
+) {
+    val previewBrush = remember {
+        Brush.linearGradient(
+            colors = listOf(
+                Color(0xFF1F2235),
+                Color(0xFF2B2444),
+                Color(0xFF171A24),
+            ),
+        )
+    }
+    val scrollbarOnLeft = theme.scrollbarSide == ScrollbarSide.LEFT
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(previewBrush)
+            .padding(vertical = 12.dp, horizontal = 8.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = if (scrollbarOnLeft) 24.dp else 0.dp,
+                    end = if (scrollbarOnLeft) 0.dp else 24.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(theme.rowSpacingDp.dp),
+        ) {
+            previewApps.forEach { app ->
+                AppRowItem(
+                    app = app,
+                    iconStyle = theme.iconStyle,
+                    textAlignment = theme.textAlignment,
+                    onClick = {},
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(if (scrollbarOnLeft) Alignment.CenterStart else Alignment.CenterEnd)
+                .fillMaxHeight()
+                .padding(horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            listOf('A', 'F', 'M', 'S', 'Z').forEachIndexed { index, letter ->
+                val isSelected = index == 2
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = if (isSelected) {
+                        Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+                    } else {
+                        Modifier
+                    },
+                ) {
+                    Text(
+                        text = letter.toString(),
+                        fontSize = 9.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            Color.White.copy(alpha = 0.65f)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IconPackRow(
+    label: String,
+    packageName: String?,
+    iconPack: IconPackInfo?,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+        } else {
+            Color.Transparent
+        },
+        border = if (selected) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+        } else {
+            BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (iconPack?.icon != null) {
+                Image(
+                    bitmap = iconPack.icon,
+                    contentDescription = label,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(6.dp)),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.White.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label.firstOrNull()?.uppercase() ?: "S",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!packageName.isNullOrBlank()) {
+                    Text(
+                        text = packageName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.55f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Selected",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}

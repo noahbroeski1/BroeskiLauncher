@@ -16,6 +16,8 @@ import android.util.DisplayMetrics
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
+import com.broeski.launcher.data.iconpack.IconPackManager
+import com.broeski.launcher.data.iconpack.LoadedIconPack
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.di.IoDispatcher
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -33,6 +35,7 @@ import kotlinx.coroutines.withContext
 class AndroidAppRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+    private val iconPackManager: IconPackManager,
 ) : AppRepository {
 
     private val iconCache = ConcurrentHashMap<String, ImageBitmap>()
@@ -45,19 +48,40 @@ class AndroidAppRepository @Inject constructor(
     private val iconSizePx: Int =
         (48f * context.resources.displayMetrics.density).roundToInt().coerceIn(72, 192)
 
-    override suspend fun getInstalledApps(forceRefresh: Boolean): List<AppInfo> =
+    override suspend fun getInstalledApps(
+        forceRefresh: Boolean,
+        iconPackPackageName: String?,
+    ): List<AppInfo> =
         withContext(ioDispatcher) {
             if (forceRefresh) {
                 iconCache.clear()
+                iconPackManager.clearCache()
             }
+
+            val iconPack = iconPackPackageName
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { iconPackManager.loadIconPack(it) }
 
             val ownPackage = context.packageName
             val seenKeys = HashSet<Pair<ComponentName, UserHandle>>()
             val apps = ArrayList<AppInfo>()
 
-            val loadedFromLauncherApps = loadViaLauncherApps(ownPackage, seenKeys, apps)
+            val loadedFromLauncherApps = loadViaLauncherApps(
+                ownPackage = ownPackage,
+                iconPack = iconPack,
+                iconPackPackageName = iconPackPackageName,
+                seenKeys = seenKeys,
+                out = apps,
+            )
             if (!loadedFromLauncherApps) {
-                loadViaPackageManager(ownPackage, seenKeys, apps)
+                loadViaPackageManager(
+                    ownPackage = ownPackage,
+                    iconPack = iconPack,
+                    iconPackPackageName = iconPackPackageName,
+                    seenKeys = seenKeys,
+                    out = apps,
+                )
             }
 
             apps.sortWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
@@ -66,6 +90,8 @@ class AndroidAppRepository @Inject constructor(
 
     private fun loadViaLauncherApps(
         ownPackage: String,
+        iconPack: LoadedIconPack?,
+        iconPackPackageName: String?,
         seenKeys: MutableSet<Pair<ComponentName, UserHandle>>,
         out: MutableList<AppInfo>,
     ): Boolean {
@@ -86,10 +112,11 @@ class AndroidAppRepository @Inject constructor(
                 if (!seenKeys.add(key)) continue
 
                 val label = info.label?.toString()?.trim().takeUnless { it.isNullOrEmpty() } ?: pkg
-                val cacheKey = iconCacheKey(component, info.user)
-                val icon = iconCache[cacheKey] ?: rasterizeIcon {
-                    info.getBadgedIcon(DisplayMetrics.DENSITY_DEFAULT)
-                }?.also { iconCache[cacheKey] = it }
+                val cacheKey = iconCacheKey(iconPackPackageName, component, info.user)
+                val icon = iconCache[cacheKey] ?: (
+                    iconPack?.let { iconPackManager.loadIcon(it, component, iconSizePx) }
+                        ?: rasterizeIcon { info.getBadgedIcon(DisplayMetrics.DENSITY_DEFAULT) }
+                    )?.also { iconCache[cacheKey] = it }
 
                 out.add(
                     AppInfo(
@@ -98,6 +125,7 @@ class AndroidAppRepository @Inject constructor(
                         componentName = component,
                         userHandle = info.user,
                         icon = icon,
+                        originalLabel = label,
                     ),
                 )
             }
@@ -107,6 +135,8 @@ class AndroidAppRepository @Inject constructor(
 
     private fun loadViaPackageManager(
         ownPackage: String,
+        iconPack: LoadedIconPack?,
+        iconPackPackageName: String?,
         seenKeys: MutableSet<Pair<ComponentName, UserHandle>>,
         out: MutableList<AppInfo>,
     ) {
@@ -135,10 +165,11 @@ class AndroidAppRepository @Inject constructor(
 
             val label = resolveInfo.loadLabel(packageManager)?.toString()?.trim()
                 .takeUnless { it.isNullOrEmpty() } ?: pkg
-            val cacheKey = iconCacheKey(component, currentUser)
-            val icon = iconCache[cacheKey] ?: rasterizeIcon {
-                resolveInfo.loadIcon(packageManager)
-            }?.also { iconCache[cacheKey] = it }
+            val cacheKey = iconCacheKey(iconPackPackageName, component, currentUser)
+            val icon = iconCache[cacheKey] ?: (
+                iconPack?.let { iconPackManager.loadIcon(it, component, iconSizePx) }
+                    ?: rasterizeIcon { resolveInfo.loadIcon(packageManager) }
+                )?.also { iconCache[cacheKey] = it }
 
             out.add(
                 AppInfo(
@@ -147,6 +178,7 @@ class AndroidAppRepository @Inject constructor(
                     componentName = component,
                     userHandle = currentUser,
                     icon = icon,
+                    originalLabel = label,
                 ),
             )
         }
@@ -158,13 +190,16 @@ class AndroidAppRepository @Inject constructor(
             ?.asImageBitmap()
     }.getOrNull()
 
-    private fun iconCacheKey(componentName: ComponentName, userHandle: UserHandle): String =
-        "${componentName.flattenToShortString()}:${userHandle.hashCode()}"
+    private fun iconCacheKey(
+        iconPackPackageName: String?,
+        componentName: ComponentName,
+        userHandle: UserHandle,
+    ): String = "${iconPackPackageName.orEmpty()}|${componentName.flattenToShortString()}:${userHandle.hashCode()}"
 
     private fun evictPackageIcons(packageName: String, userHandle: UserHandle) {
-        val prefix = "$packageName/"
+        val needle = "|$packageName/"
         val suffix = ":${userHandle.hashCode()}"
-        iconCache.keys.removeAll { key -> key.startsWith(prefix) && key.endsWith(suffix) }
+        iconCache.keys.removeAll { key -> key.contains(needle) && key.endsWith(suffix) }
     }
 
     override fun observeAppChanges(): Flow<Unit> = callbackFlow {
@@ -177,16 +212,19 @@ class AndroidAppRepository @Inject constructor(
         val callback = object : LauncherApps.Callback() {
             override fun onPackageRemoved(packageName: String, user: UserHandle) {
                 evictPackageIcons(packageName, user)
+                iconPackManager.clearCache()
                 trySend(Unit)
             }
 
             override fun onPackageAdded(packageName: String, user: UserHandle) {
                 evictPackageIcons(packageName, user)
+                iconPackManager.clearCache()
                 trySend(Unit)
             }
 
             override fun onPackageChanged(packageName: String, user: UserHandle) {
                 evictPackageIcons(packageName, user)
+                iconPackManager.clearCache()
                 trySend(Unit)
             }
 
@@ -196,6 +234,7 @@ class AndroidAppRepository @Inject constructor(
                 replacing: Boolean,
             ) {
                 packageNames.forEach { evictPackageIcons(it, user) }
+                iconPackManager.clearCache()
                 trySend(Unit)
             }
 
@@ -205,6 +244,7 @@ class AndroidAppRepository @Inject constructor(
                 replacing: Boolean,
             ) {
                 packageNames.forEach { evictPackageIcons(it, user) }
+                iconPackManager.clearCache()
                 trySend(Unit)
             }
         }

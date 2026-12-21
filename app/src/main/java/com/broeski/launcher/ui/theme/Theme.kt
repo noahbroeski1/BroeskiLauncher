@@ -9,9 +9,11 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
@@ -37,32 +39,58 @@ private val LightColorScheme = lightColorScheme(
     outline = Color(0x40FFFFFF),
 )
 
-private val LauncherTypography = Typography(
+private fun launcherTypography(fontFamily: FontFamily): Typography = Typography(
     displayMedium = TextStyle(
+        fontFamily = fontFamily,
         fontSize = 44.sp,
         fontWeight = FontWeight.Light,
         letterSpacing = (-1).sp,
     ),
     titleLarge = TextStyle(
+        fontFamily = fontFamily,
         fontSize = 20.sp,
         fontWeight = FontWeight.Medium,
     ),
     titleMedium = TextStyle(
+        fontFamily = fontFamily,
         fontSize = 17.sp,
         fontWeight = FontWeight.Normal,
     ),
+    titleSmall = TextStyle(
+        fontFamily = fontFamily,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Medium,
+    ),
     bodyLarge = TextStyle(
+        fontFamily = fontFamily,
         fontSize = 16.sp,
         fontWeight = FontWeight.Normal,
     ),
     bodyMedium = TextStyle(
+        fontFamily = fontFamily,
         fontSize = 14.sp,
         fontWeight = FontWeight.Normal,
     ),
+    bodySmall = TextStyle(
+        fontFamily = fontFamily,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Normal,
+    ),
+    labelLarge = TextStyle(
+        fontFamily = fontFamily,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Medium,
+    ),
     labelMedium = TextStyle(
+        fontFamily = fontFamily,
         fontSize = 12.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.6.sp,
+    ),
+    labelSmall = TextStyle(
+        fontFamily = fontFamily,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Medium,
     ),
 )
 
@@ -70,6 +98,7 @@ private val LauncherTypography = Typography(
 fun BroeskiLauncherTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = true,
+    fontFamily: FontFamily = FontFamily.Default,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -80,10 +109,11 @@ fun BroeskiLauncherTheme(
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
     }
+    val typography = remember(fontFamily) { launcherTypography(fontFamily) }
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = LauncherTypography,
+        typography = typography,
         content = content,
     )
 }
