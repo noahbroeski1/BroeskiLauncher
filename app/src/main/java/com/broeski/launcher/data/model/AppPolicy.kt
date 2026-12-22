@@ -18,7 +18,7 @@ enum class ChallengeType(
     ),
     MATH_QUIZ(
         displayName = "Math Quiz",
-        description = "Solve two randomized 2-digit problems.",
+        description = "Solve two quick mental math problems.",
     ),
     TYPING_INTENTION(
         displayName = "Intention",
@@ -30,6 +30,24 @@ enum class ChallengeType(
     ),
 }
 
+enum class ChallengeDifficulty(
+    val displayName: String,
+    val description: String,
+) {
+    EASY(
+        displayName = "Easy",
+        description = "Quick single & two-digit addition or subtraction.",
+    ),
+    MEDIUM(
+        displayName = "Medium",
+        description = "Single-digit multiplication or two-digit addition/subtraction.",
+    ),
+    HARD(
+        displayName = "Hard",
+        description = "Two-digit multiplication and multi-step mental math.",
+    ),
+}
+
 @Immutable
 @Entity(tableName = "app_policies")
 data class AppPolicy(
@@ -37,6 +55,7 @@ data class AppPolicy(
     val packageName: String,
     val isRestricted: Boolean = false,
     val challengeType: ChallengeType = ChallengeType.NONE,
+    val difficulty: ChallengeDifficulty = ChallengeDifficulty.EASY,
     val delaySeconds: Int = DEFAULT_DELAY_SECONDS,
     val dailyLimitMinutes: Int = DEFAULT_DAILY_LIMIT_MINUTES,
     val cooldownMinutes: Int = DEFAULT_COOLDOWN_MINUTES,

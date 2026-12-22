@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.ChallengeType
 import com.broeski.launcher.data.model.CustomIconPackConfig
 import com.broeski.launcher.data.model.CustomIconPackPreset
 import com.broeski.launcher.data.model.DockBackgroundStyle
@@ -1590,8 +1591,13 @@ fun SettingsScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
+                                        val policyLabel = if (policy.challengeType == ChallengeType.MATH_QUIZ) {
+                                            "${policy.challengeType.displayName} (${policy.difficulty.displayName})"
+                                        } else {
+                                            policy.challengeType.displayName
+                                        }
                                         Text(
-                                            text = "${policy.challengeType.displayName} • ${policy.cooldownMinutes}m cooldown",
+                                            text = "$policyLabel • ${policy.cooldownMinutes}m cooldown",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary,
                                         )

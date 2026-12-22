@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.ChallengeDifficulty
 import com.broeski.launcher.data.model.ChallengeType
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -64,6 +65,9 @@ fun AppOverrideDialog(
     }
     var challengeType by remember(app.policyKey, initialPolicy) {
         mutableStateOf(existingPolicy.challengeType)
+    }
+    var difficulty by remember(app.policyKey, initialPolicy) {
+        mutableStateOf(existingPolicy.difficulty)
     }
     var delaySeconds by remember(app.policyKey, initialPolicy) {
         mutableIntStateOf(
@@ -171,6 +175,8 @@ fun AppOverrideDialog(
                         },
                         challengeType = challengeType,
                         onChallengeTypeChange = { challengeType = it },
+                        difficulty = difficulty,
+                        onDifficultyChange = { difficulty = it },
                         delaySeconds = delaySeconds,
                         onDelaySecondsChange = { delaySeconds = it },
                         cooldownMinutes = cooldownMinutes,
@@ -232,6 +238,7 @@ fun AppOverrideDialog(
                                 packageName = app.policyKey,
                                 isRestricted = isRestricted,
                                 challengeType = effectiveChallenge,
+                                difficulty = difficulty,
                                 delaySeconds = delaySeconds,
                                 dailyLimitMinutes = dailyLimitMinutes,
                                 cooldownMinutes = cooldownMinutes,
@@ -266,6 +273,9 @@ fun AppPolicyConfigDialog(
     }
     var challengeType by remember(app.policyKey, initialPolicy) {
         mutableStateOf(existingPolicy.challengeType)
+    }
+    var difficulty by remember(app.policyKey, initialPolicy) {
+        mutableStateOf(existingPolicy.difficulty)
     }
     var delaySeconds by remember(app.policyKey, initialPolicy) {
         mutableIntStateOf(
@@ -317,6 +327,8 @@ fun AppPolicyConfigDialog(
                     },
                     challengeType = challengeType,
                     onChallengeTypeChange = { challengeType = it },
+                    difficulty = difficulty,
+                    onDifficultyChange = { difficulty = it },
                     delaySeconds = delaySeconds,
                     onDelaySecondsChange = { delaySeconds = it },
                     cooldownMinutes = cooldownMinutes,
@@ -375,6 +387,7 @@ fun AppPolicyConfigDialog(
                             packageName = app.policyKey,
                             isRestricted = isRestricted,
                             challengeType = effectiveChallenge,
+                            difficulty = difficulty,
                             delaySeconds = delaySeconds,
                             dailyLimitMinutes = dailyLimitMinutes,
                             cooldownMinutes = cooldownMinutes,
@@ -401,6 +414,8 @@ private fun AppPolicyConfigSection(
     onIsRestrictedChange: (Boolean) -> Unit,
     challengeType: ChallengeType,
     onChallengeTypeChange: (ChallengeType) -> Unit,
+    difficulty: ChallengeDifficulty,
+    onDifficultyChange: (ChallengeDifficulty) -> Unit,
     delaySeconds: Int,
     onDelaySecondsChange: (Int) -> Unit,
     cooldownMinutes: Int,
@@ -475,6 +490,34 @@ private fun AppPolicyConfigSection(
                     onValueChange = { onDelaySecondsChange(it.roundToInt()) },
                     valueRange = AppPolicy.MIN_DELAY_SECONDS.toFloat()..
                         AppPolicy.MAX_DELAY_SECONDS.toFloat(),
+                )
+            }
+        }
+
+        if (challengeType == ChallengeType.MATH_QUIZ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "Math difficulty",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ChallengeDifficulty.entries.forEach { level ->
+                        FilterChip(
+                            selected = difficulty == level,
+                            onClick = { onDifficultyChange(level) },
+                            label = { Text(level.displayName) },
+                        )
+                    }
+                }
+                Text(
+                    text = difficulty.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

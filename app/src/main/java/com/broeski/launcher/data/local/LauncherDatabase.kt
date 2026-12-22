@@ -27,7 +27,7 @@ import com.broeski.launcher.data.model.WidgetStackEntity
         DrawerFolderAppCrossRef::class,
         DrawerAppOrderEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 @TypeConverters(PolicyTypeConverters::class, WidgetTypeConverters::class)
@@ -204,6 +204,14 @@ abstract class LauncherDatabase : RoomDatabase() {
                         PRIMARY KEY(`packageName`)
                     )
                     """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `app_policies` ADD COLUMN `difficulty` TEXT NOT NULL DEFAULT 'EASY'",
                 )
             }
         }

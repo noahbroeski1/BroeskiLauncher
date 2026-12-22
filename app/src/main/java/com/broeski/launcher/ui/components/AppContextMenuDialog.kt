@@ -59,6 +59,7 @@ import androidx.compose.ui.window.Dialog
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.AppShortcutItem
+import com.broeski.launcher.data.model.ChallengeType
 import com.broeski.launcher.data.model.HomePageConfig
 import com.broeski.launcher.data.model.IconStyle
 import com.broeski.launcher.ui.AppContextMenuState
@@ -336,10 +337,15 @@ fun AppContextMenuDialog(
                     val challengeSubtitle = activePolicy
                         ?.takeIf { it.isActivePolicy }
                         ?.let { policy ->
-                            if (policy.cooldownMinutes == 0) {
-                                "${policy.challengeType.displayName} • Every launch"
+                            val label = if (policy.challengeType == ChallengeType.MATH_QUIZ) {
+                                "${policy.challengeType.displayName} (${policy.difficulty.displayName})"
                             } else {
-                                "${policy.challengeType.displayName} • ${policy.cooldownMinutes}m cooldown"
+                                policy.challengeType.displayName
+                            }
+                            if (policy.cooldownMinutes == 0) {
+                                "$label • Every launch"
+                            } else {
+                                "$label • ${policy.cooldownMinutes}m cooldown"
                             }
                         }
                     ContextMenuActionRow(

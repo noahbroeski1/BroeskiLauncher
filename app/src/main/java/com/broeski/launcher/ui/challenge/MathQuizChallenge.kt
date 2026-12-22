@@ -15,15 +15,22 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.ChallengeDifficulty
 import com.broeski.launcher.data.model.ChallengeType
 import javax.inject.Inject
 import kotlin.random.Random
@@ -33,13 +40,15 @@ private data class MathProblem(
     val expectedAnswer: Int,
 )
 
-class MathQuizChallenge : LaunchChallenge {
+class MathQuizChallenge(
+    private val difficulty: ChallengeDifficulty = ChallengeDifficulty.EASY,
+) : LaunchChallenge {
 
     override val type: ChallengeType = ChallengeType.MATH_QUIZ
     override val title: String = "Quick Math Check"
     override val subtitle: String = "Solve both problems to continue."
 
-    private val problems: List<MathProblem> = generateProblems()
+    private val problems: List<MathProblem> = generateProblems(difficulty)
 
     private var answer1 by mutableStateOf("")
     private var answer2 by mutableStateOf("")
@@ -67,6 +76,23 @@ class MathQuizChallenge : LaunchChallenge {
         onSuccess: () -> Unit,
         onCancel: () -> Unit,
     ) {
+        val firstFieldFocusRequester = remember { FocusRequester() }
+        val secondFieldFocusRequester = remember { FocusRequester() }
+        val keyboardController = LocalSoftwareKeyboardController.current
+
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            runCatching { firstFieldFocusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+
+        val submitWithKeyboardDismiss: () -> Unit = {
+            verifyAndSubmit {
+                keyboardController?.hide()
+                onSuccess()
+            }
+        }
+
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -91,8 +117,13 @@ class MathQuizChallenge : LaunchChallenge {
                     keyboardType = KeyboardType.Number,
                     imeAction = ImeAction.Next,
                 ),
+                keyboardActions = KeyboardActions(
+                    onNext = { secondFieldFocusRequester.requestFocus() },
+                ),
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(firstFieldFocusRequester),
             )
 
             OutlinedTextField(
@@ -116,10 +147,12 @@ class MathQuizChallenge : LaunchChallenge {
                     imeAction = ImeAction.Done,
                 ),
                 keyboardActions = KeyboardActions(
-                    onDone = { verifyAndSubmit(onSuccess) },
+                    onDone = { submitWithKeyboardDismiss() },
                 ),
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(secondFieldFocusRequester),
             )
 
             errorMessage?.let { message ->
@@ -137,14 +170,17 @@ class MathQuizChallenge : LaunchChallenge {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 OutlinedButton(
-                    onClick = onCancel,
+                    onClick = {
+                        keyboardController?.hide()
+                        onCancel()
+                    },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f),
                 ) {
                     Text("Cancel")
                 }
                 Button(
-                    onClick = { verifyAndSubmit(onSuccess) },
+                    onClick = submitWithKeyboardDismiss,
                     enabled = answer1.isNotBlank() && answer2.isNotBlank(),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f),
@@ -156,14 +192,62 @@ class MathQuizChallenge : LaunchChallenge {
     }
 
     private companion object {
-        fun generateProblems(): List<MathProblem> {
-            val addA = Random.nextInt(12, 90)
-            val addB = Random.nextInt(12, 90)
+        fun generateProblems(difficulty: ChallengeDifficulty): List<MathProblem> =
+            when (difficulty) {
+                ChallengeDifficulty.EASY -> generateEasyProblems()
+                ChallengeDifficulty.MEDIUM -> generateMediumProblems()
+                ChallengeDifficulty.HARD -> generateHardProblems()
+            }.shuffled()
+
+        private fun generateEasyProblems(): List<MathProblem> {
+            val addA = Random.nextInt(10, 36)
+            val addB = Random.nextInt(3, 10)
             val addition = MathProblem(
                 prompt = "$addA + $addB = ?",
                 expectedAnswer = addA + addB,
             )
 
+            val subA = Random.nextInt(12, 36)
+            val subB = Random.nextInt(3, 10)
+            val subtraction = MathProblem(
+                prompt = "$subA - $subB = ?",
+                expectedAnswer = subA - subB,
+            )
+
+            return listOf(addition, subtraction)
+        }
+
+        private fun generateMediumProblems(): List<MathProblem> {
+            var mulA = Random.nextInt(3, 10)
+            var mulB = Random.nextInt(3, 7)
+            if (mulA == 3 && mulB == 3) {
+                mulB = 4
+            }
+            val multiplication = MathProblem(
+                prompt = "$mulA × $mulB = ?",
+                expectedAnswer = mulA * mulB,
+            )
+
+            val addOrSub = if (Random.nextBoolean()) {
+                val a = Random.nextInt(12, 56)
+                val b = Random.nextInt(11, 46)
+                MathProblem(
+                    prompt = "$a + $b = ?",
+                    expectedAnswer = a + b,
+                )
+            } else {
+                val a = Random.nextInt(30, 90)
+                val b = Random.nextInt(11, a - 4)
+                MathProblem(
+                    prompt = "$a - $b = ?",
+                    expectedAnswer = a - b,
+                )
+            }
+
+            return listOf(multiplication, addOrSub)
+        }
+
+        private fun generateHardProblems(): List<MathProblem> {
             val mulA = Random.nextInt(11, 26)
             val mulB = Random.nextInt(11, 20)
             val multiplication = MathProblem(
@@ -171,12 +255,30 @@ class MathQuizChallenge : LaunchChallenge {
                 expectedAnswer = mulA * mulB,
             )
 
-            return listOf(addition, multiplication).shuffled()
+            val m1 = Random.nextInt(6, 15)
+            val m2 = Random.nextInt(3, 10)
+            val product = m1 * m2
+            val multiStep = if (Random.nextBoolean()) {
+                val c = Random.nextInt(11, 40)
+                MathProblem(
+                    prompt = "$m1 × $m2 + $c = ?",
+                    expectedAnswer = product + c,
+                )
+            } else {
+                val c = Random.nextInt(5, (product - 1).coerceAtMost(40))
+                MathProblem(
+                    prompt = "$m1 × $m2 - $c = ?",
+                    expectedAnswer = product - c,
+                )
+            }
+
+            return listOf(multiplication, multiStep)
         }
     }
 }
 
 class MathQuizChallengePlugin @Inject constructor() : LaunchChallengePlugin {
     override val type: ChallengeType = ChallengeType.MATH_QUIZ
-    override fun create(policy: AppPolicy): LaunchChallenge = MathQuizChallenge()
+    override fun create(policy: AppPolicy): LaunchChallenge =
+        MathQuizChallenge(difficulty = policy.difficulty)
 }

@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.broeski.launcher.data.model.ChallengeType
 
 @Composable
 fun ChallengeGateOverlay(
@@ -185,8 +186,13 @@ private fun ChallengeHeaderPanel(
                     modifier = Modifier.size(14.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
+                val challengeBadgeLabel = if (session.policy.challengeType == ChallengeType.MATH_QUIZ) {
+                    "${session.policy.challengeType.displayName} (${session.policy.difficulty.displayName})"
+                } else {
+                    session.policy.challengeType.displayName
+                }
                 Text(
-                    text = "Challenge Gate • ${session.policy.challengeType.displayName}",
+                    text = "Challenge Gate • $challengeBadgeLabel",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
