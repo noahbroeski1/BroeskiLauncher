@@ -94,9 +94,10 @@ data class HomeGridSpec(
         fun forPage(
             isMainHub: Boolean,
             isWideLayout: Boolean,
+            density: HomeGridDensity = HomeGridDensity.COMFORTABLE,
         ): HomeGridSpec = HomeGridSpec(
-            columns = if (isWideLayout) 6 else 4,
-            rows = if (isMainHub) 5 else 6,
+            columns = if (isWideLayout) density.expandedColumns else density.compactColumns,
+            rows = if (isMainHub) density.mainHubRows else density.secondaryRows,
         )
     }
 }

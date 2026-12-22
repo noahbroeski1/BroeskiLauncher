@@ -87,6 +87,8 @@ import com.broeski.launcher.data.model.DockConfig
 import com.broeski.launcher.data.model.DrawerFolderUi
 import com.broeski.launcher.data.model.DrawerSortMode
 import com.broeski.launcher.data.model.FontChoice
+import com.broeski.launcher.data.model.HeaderWidgetConfig
+import com.broeski.launcher.data.model.HomeGridDensity
 import com.broeski.launcher.data.model.IconStyle
 import com.broeski.launcher.data.model.LauncherTextAlignment
 import com.broeski.launcher.data.model.ScrollbarSide
@@ -102,10 +104,10 @@ import com.broeski.launcher.ui.screen.settings.BackupRestoreSubScreen
 import com.broeski.launcher.ui.screen.settings.BottomBarSubScreen
 import com.broeski.launcher.ui.screen.settings.CustomIconStudioSubScreen
 import com.broeski.launcher.ui.screen.settings.DailyUsageBadgesSubScreen
-import com.broeski.launcher.ui.screen.settings.DateClockActionsSubScreen
 import com.broeski.launcher.ui.screen.settings.DrawerSortFoldersSubScreen
 import com.broeski.launcher.ui.screen.settings.EditingLayoutTargetBar
 import com.broeski.launcher.ui.screen.settings.FoldableLayoutsSubScreen
+import com.broeski.launcher.ui.screen.settings.HeaderWidgetSubScreen
 import com.broeski.launcher.ui.screen.settings.PageManagerSubScreen
 import com.broeski.launcher.ui.screen.settings.PermissionsStatusSubScreen
 import com.broeski.launcher.ui.screen.settings.PromoDetectorSubScreen
@@ -130,9 +132,12 @@ fun SettingsScreen(
     onUpdateRowSpacing: (Float) -> Unit,
     onSelectTextAlignment: (LauncherTextAlignment) -> Unit,
     onSelectScrollbarSide: (ScrollbarSide) -> Unit,
+    onSelectHomeGridDensity: (HomeGridDensity) -> Unit,
     onSelectIconStyle: (IconStyle) -> Unit,
     onSelectIconPack: (String?) -> Unit,
     onRefreshIconPacks: () -> Unit,
+    onUpdateHeaderWidgetConfig: ((HeaderWidgetConfig) -> HeaderWidgetConfig) -> Unit,
+    onImportHeaderCustomFont: (Uri) -> Unit,
     onUpdateCustomIconPack: ((CustomIconPackConfig) -> CustomIconPackConfig) -> Unit,
     onPullIconColorsFromWallpaper: () -> Unit,
     onApplyCustomIconPackPreset: (CustomIconPackPreset) -> Unit,
@@ -205,6 +210,14 @@ fun SettingsScreen(
     ) { uri ->
         if (uri != null) {
             onImportCustomFont(uri)
+        }
+    }
+
+    val headerFontPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            onImportHeaderCustomFont(uri)
         }
     }
 
@@ -296,6 +309,17 @@ fun SettingsScreen(
         uiState.rawApps.firstOrNull { !it.isPinnedShortcut && it.packageName == pkg }?.label ?: pkg
     } ?: "System Default"
 
+    val headerWidget = editingTheme.headerWidget
+    val headerWidgetSubtitle = if (headerWidget.isEnabled) {
+        buildString {
+            append("On • ")
+            append(headerWidget.style.displayName)
+            if (headerWidget.showBattery) append(" • Battery")
+        }
+    } else {
+        "Hidden"
+    }
+
     val hubItems = listOf(
         // Appearance & Customization
         SettingsHubItem(
@@ -304,8 +328,17 @@ fun SettingsScreen(
             icon = Icons.Rounded.Edit,
             title = "Theme & Typography",
             subtitle = "$fontLabel • ${editingTheme.iconStyle.displayName}",
-            keywords = "font custom ttf otf alignment spacing scrollbar icons adw pack preview",
+            keywords = "font custom ttf otf alignment spacing scrollbar grid density icons adw pack preview",
             onClick = { currentDestination = SettingsDestination.THEME_TYPOGRAPHY },
+        ),
+        SettingsHubItem(
+            id = "header_widget",
+            category = SettingsCategory.APPEARANCE,
+            icon = Icons.Rounded.DateRange,
+            title = "Clock & Header Widget",
+            subtitle = headerWidgetSubtitle,
+            keywords = "clock calendar battery header widget style preset font alignment date tap app alarm time",
+            onClick = { currentDestination = SettingsDestination.HEADER_WIDGET },
         ),
         SettingsHubItem(
             id = "custom_icon_studio",
@@ -364,15 +397,6 @@ fun SettingsScreen(
             subtitle = "Sorted: ${editingTheme.drawerSortMode.displayName} • ${uiState.drawerFolders.size} ${if (uiState.drawerFolders.size == 1) "folder" else "folders"}",
             keywords = "drawer sorting alphabetical recently used most used custom order folders overrides",
             onClick = { currentDestination = SettingsDestination.DRAWER_SORT_FOLDERS },
-        ),
-        SettingsHubItem(
-            id = "date_clock_actions",
-            category = SettingsCategory.LAYOUT_PAGES,
-            icon = Icons.Rounded.DateRange,
-            title = "Date & Clock Tap Apps",
-            subtitle = "Date: $dateTapLabel • Clock: $clockTapLabel",
-            keywords = "date tap app clock tap app calendar alarm time header functionality layout",
-            onClick = { currentDestination = SettingsDestination.DATE_CLOCK_ACTIONS },
         ),
         // Focus & Anti-Doomscrolling
         SettingsHubItem(
@@ -627,6 +651,7 @@ fun SettingsScreen(
                         onUpdateRowSpacing = onUpdateRowSpacing,
                         onSelectTextAlignment = onSelectTextAlignment,
                         onSelectScrollbarSide = onSelectScrollbarSide,
+                        onSelectHomeGridDensity = onSelectHomeGridDensity,
                         onSelectIconStyle = onSelectIconStyle,
                         onSelectIconPack = onSelectIconPack,
                         onRefreshIconPacks = onRefreshIconPacks,
@@ -700,9 +725,12 @@ fun SettingsScreen(
                     )
                 }
 
-                SettingsDestination.DATE_CLOCK_ACTIONS -> {
-                    DateClockActionsSubScreen(
+                SettingsDestination.HEADER_WIDGET -> {
+                    HeaderWidgetSubScreen(
                         uiState = uiState,
+                        onSelectEditingLayoutTarget = onSelectEditingLayoutTarget,
+                        onUpdateHeaderWidgetConfig = onUpdateHeaderWidgetConfig,
+                        onLaunchHeaderFontPicker = { headerFontPickerLauncher.launch(arrayOf("*/*")) },
                         onSetCalendarPackageOverride = onSetCalendarPackageOverride,
                         onSetClockPackageOverride = onSetClockPackageOverride,
                     )

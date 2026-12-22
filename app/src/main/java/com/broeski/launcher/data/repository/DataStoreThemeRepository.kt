@@ -191,6 +191,8 @@ class DataStoreThemeRepository @Inject constructor(
                     "customIconPack",
                     "defaultHomePageIndex",
                     "showDailyUsageBadges",
+                    "headerWidget",
+                    "homeGridDensity",
                 )
 
                 val isConfigPayload = rootObject.keys.any { it in configKeys }

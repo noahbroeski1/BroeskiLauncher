@@ -21,9 +21,12 @@ import com.broeski.launcher.data.model.DrawerFolderUi
 import com.broeski.launcher.data.model.DrawerFolderWithApps
 import com.broeski.launcher.data.model.DrawerSortMode
 import com.broeski.launcher.data.model.FontChoice
+import com.broeski.launcher.data.model.HeaderWidgetConfig
+import com.broeski.launcher.data.model.HeaderWidgetFont
 import com.broeski.launcher.data.model.HomeFolderItemUi
 import com.broeski.launcher.data.model.HomeFolderUi
 import com.broeski.launcher.data.model.HomeFolderWithItems
+import com.broeski.launcher.data.model.HomeGridDensity
 import com.broeski.launcher.data.model.HomeGridItem
 import com.broeski.launcher.data.model.HomeGridItemType
 import com.broeski.launcher.data.model.HomeGridItemUi
@@ -301,6 +304,21 @@ class LauncherViewModel @Inject constructor(
         } else {
             fontLoader.resolveFontFamily(editingTheme.fontChoice)
         }
+        val activeHeaderFontFamily = fontLoader.resolveHeaderFontFamily(
+            headerConfig = activeTheme.headerWidget,
+            themeFontChoice = activeTheme.fontChoice,
+        )
+        val editingHeaderFontFamily = if (
+            editingTheme.headerWidget == activeTheme.headerWidget &&
+            editingTheme.fontChoice == activeTheme.fontChoice
+        ) {
+            activeHeaderFontFamily
+        } else {
+            fontLoader.resolveHeaderFontFamily(
+                headerConfig = editingTheme.headerWidget,
+                themeFontChoice = editingTheme.fontChoice,
+            )
+        }
 
         val resolvedCustomSpec = if (activeTheme.customIconPack.isEnabled) {
             iconComposer.resolveSpec(activeTheme.customIconPack)
@@ -314,7 +332,9 @@ class LauncherViewModel @Inject constructor(
                 isThemeLoaded = true,
                 editingLayoutTarget = effectiveEditingTarget,
                 activeFontFamily = activeFontFamily,
+                activeHeaderFontFamily = activeHeaderFontFamily,
                 editingFontFamily = editingFontFamily,
+                editingHeaderFontFamily = editingHeaderFontFamily,
                 customIconBackgroundArgb = resolvedCustomSpec?.backgroundArgb,
                 customIconForegroundArgb = resolvedCustomSpec?.foregroundArgb,
             )
@@ -1230,9 +1250,15 @@ class LauncherViewModel @Inject constructor(
         }
     }
 
-    fun onUpdateCustomIconPack(transform: (CustomIconPackConfig) -> CustomIconPackConfig) {
-        updateEditingTheme { theme ->
-            theme.copy(customIconPack = transform(theme.customIconPack).sanitized())
+    fun onUpdateCustomIconPack(
+        useActiveLayout: Boolean = false,
+        transform: (CustomIconPackConfig) -> CustomIconPackConfig,
+    ) {
+        val target = if (useActiveLayout) currentActiveTarget() else currentEditingTarget()
+        viewModelScope.launch {
+            themeRepository.updateTheme(target) { theme ->
+                theme.copy(customIconPack = transform(theme.customIconPack).sanitized())
+            }
         }
     }
 
@@ -1265,16 +1291,23 @@ class LauncherViewModel @Inject constructor(
         _uiState.update { it.copy(wallpaperIconPalette = palette) }
     }
 
-    fun onPullIconColorsFromWallpaper() {
+    fun onPullIconColorsFromWallpaper(
+        useActiveLayout: Boolean = false,
+        enableCustomIconPack: Boolean = false,
+    ) {
         val palette = iconComposer.extractWallpaperPalette()
         _uiState.update { it.copy(wallpaperIconPalette = palette) }
-        updateEditingTheme { theme ->
-            theme.copy(
-                customIconPack = theme.customIconPack.copy(
-                    foregroundColorHex = palette.suggestedForegroundHex,
-                    backgroundColorHex = palette.suggestedBackgroundHex,
-                ).sanitized(),
-            )
+        val target = if (useActiveLayout) currentActiveTarget() else currentEditingTarget()
+        viewModelScope.launch {
+            themeRepository.updateTheme(target) { theme ->
+                theme.copy(
+                    customIconPack = theme.customIconPack.copy(
+                        isEnabled = if (enableCustomIconPack) true else theme.customIconPack.isEnabled,
+                        foregroundColorHex = palette.suggestedForegroundHex,
+                        backgroundColorHex = palette.suggestedBackgroundHex,
+                    ).sanitized(),
+                )
+            }
         }
         postStatus("Pulled Material You colors from wallpaper")
     }
@@ -1434,6 +1467,62 @@ class LauncherViewModel @Inject constructor(
         }
         if (!appRepository.launchClockApp(overridePkg)) {
             postStatus("No clock app found")
+        }
+    }
+
+    fun onBatteryClick() {
+        if (_uiState.value.activeChallenge != null) return
+        if (!appRepository.openBatterySettings()) {
+            postStatus("Unable to open battery settings")
+        }
+    }
+
+    fun onUpdateHeaderWidgetConfig(
+        useActiveLayout: Boolean = false,
+        transform: (HeaderWidgetConfig) -> HeaderWidgetConfig,
+    ) {
+        val target = if (useActiveLayout) currentActiveTarget() else currentEditingTarget()
+        viewModelScope.launch {
+            themeRepository.updateTheme(target) { theme ->
+                theme.copy(headerWidget = transform(theme.headerWidget).sanitized())
+            }
+        }
+    }
+
+    fun onImportHeaderCustomFont(
+        uri: Uri,
+        useActiveLayout: Boolean = false,
+    ) {
+        val target = if (useActiveLayout) currentActiveTarget() else currentEditingTarget()
+        viewModelScope.launch {
+            fontLoader.importFontFromUri(uri)
+                .onSuccess { customFont ->
+                    themeRepository.updateTheme(target) { theme ->
+                        theme.copy(
+                            headerWidget = theme.headerWidget.copy(
+                                font = HeaderWidgetFont.CUSTOM,
+                                customFontUri = customFont.uri,
+                                customFontDisplayName = customFont.displayName,
+                            ).sanitized(),
+                        )
+                    }
+                    postStatus("Header font set: ${customFont.displayName}")
+                }
+                .onFailure { error ->
+                    postStatus(error.message ?: "Failed to import font.")
+                }
+        }
+    }
+
+    fun onSelectHomeGridDensity(
+        density: HomeGridDensity,
+        useActiveLayout: Boolean = false,
+    ) {
+        val target = if (useActiveLayout) currentActiveTarget() else currentEditingTarget()
+        viewModelScope.launch {
+            themeRepository.updateTheme(target) { theme ->
+                theme.copy(homeGridDensity = density)
+            }
         }
     }
 
@@ -2229,6 +2318,7 @@ class LauncherViewModel @Inject constructor(
         return HomeGridSpec.forPage(
             isMainHub = isMainHub,
             isWideLayout = state.isExpandedLayout,
+            density = state.activeTheme.homeGridDensity,
         )
     }
 

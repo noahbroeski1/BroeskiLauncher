@@ -43,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,10 +60,15 @@ import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.DrawerFolderUi
 import com.broeski.launcher.data.model.DrawerSortMode
+import com.broeski.launcher.data.model.HeaderWidgetConfig
+import com.broeski.launcher.data.model.HeaderWidgetFont
+import com.broeski.launcher.data.model.HeaderWidgetStyle
 import com.broeski.launcher.data.model.LauncherPageType
+import com.broeski.launcher.data.model.LauncherTextAlignment
 import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.ThemeLayoutTarget
 import com.broeski.launcher.ui.LauncherUiState
+import com.broeski.launcher.ui.components.HomeHeaderWidget
 
 @Composable
 fun PageManagerSubScreen(
@@ -573,13 +579,19 @@ private enum class HeaderTapTarget {
     CLOCK,
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DateClockActionsSubScreen(
+fun HeaderWidgetSubScreen(
     uiState: LauncherUiState,
+    onSelectEditingLayoutTarget: (ThemeLayoutTarget) -> Unit,
+    onUpdateHeaderWidgetConfig: ((HeaderWidgetConfig) -> HeaderWidgetConfig) -> Unit,
+    onLaunchHeaderFontPicker: () -> Unit,
     onSetCalendarPackageOverride: (String?) -> Unit,
     onSetClockPackageOverride: (String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val editingTheme = uiState.editingTheme
+    val headerConfig = editingTheme.headerWidget
     val installedApps = remember(uiState.rawApps) {
         uiState.rawApps
             .filterNot { it.isPinnedShortcut }
@@ -602,10 +614,212 @@ fun DateClockActionsSubScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        if (uiState.themeConfig.independentCoverAndInnerLayouts) {
+            item(key = "header_layout_target_bar") {
+                EditingLayoutTargetBar(
+                    editingLayoutTarget = uiState.editingLayoutTarget,
+                    isExpandedLayout = uiState.isExpandedLayout,
+                    onSelectEditingLayoutTarget = onSelectEditingLayoutTarget,
+                )
+            }
+        }
+
+        item(key = "section_header_preview") {
+            SettingsSectionCard(title = "Live Preview") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            androidx.compose.ui.graphics.Brush.linearGradient(
+                                colors = listOf(Color(0xFF1D2234), Color(0xFF2B2244), Color(0xFF151822)),
+                            ),
+                        )
+                        .padding(horizontal = 16.dp, vertical = 18.dp),
+                ) {
+                    if (headerConfig.isEnabled) {
+                        HomeHeaderWidget(
+                            config = headerConfig,
+                            fontFamily = uiState.editingHeaderFontFamily,
+                            interactive = false,
+                        )
+                    } else {
+                        Text(
+                            text = "Built-in header widget is hidden.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.62f),
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "section_header_controls") {
+            SettingsSectionCard(title = "Header Widget Options") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Show Built-In Header Widget",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = "Turn off for a blank Home canvas or a third-party clock widget.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.68f),
+                        )
+                    }
+                    Switch(
+                        checked = headerConfig.isEnabled,
+                        onCheckedChange = { enabled ->
+                            onUpdateHeaderWidgetConfig { it.copy(isEnabled = enabled) }
+                        },
+                    )
+                }
+
+                if (headerConfig.isEnabled) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Show Live Battery",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White,
+                            )
+                            Text(
+                                text = "Displays live percentage and charging indicator.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.68f),
+                            )
+                        }
+                        Switch(
+                            checked = headerConfig.showBattery,
+                            onCheckedChange = { show ->
+                                onUpdateHeaderWidgetConfig { it.copy(showBattery = show) }
+                            },
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "Design Preset",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        HeaderWidgetStyle.entries.forEach { preset ->
+                            FilterChip(
+                                selected = headerConfig.style == preset,
+                                onClick = {
+                                    onUpdateHeaderWidgetConfig { current ->
+                                        if (preset == HeaderWidgetStyle.EDITORIAL_SERIF) {
+                                            current.copy(
+                                                style = preset,
+                                                font = HeaderWidgetFont.SERIF,
+                                            )
+                                        } else {
+                                            current.copy(style = preset)
+                                        }
+                                    }
+                                },
+                                label = { Text(preset.displayName) },
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "Font Family",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        HeaderWidgetFont.entries.forEach { fontOption ->
+                            val label = if (fontOption == HeaderWidgetFont.CUSTOM &&
+                                !headerConfig.customFontDisplayName.isNullOrBlank()
+                            ) {
+                                headerConfig.customFontDisplayName
+                            } else {
+                                fontOption.displayName
+                            }
+                            FilterChip(
+                                selected = headerConfig.font == fontOption,
+                                onClick = {
+                                    if (fontOption == HeaderWidgetFont.CUSTOM &&
+                                        headerConfig.customFontUri.isNullOrBlank()
+                                    ) {
+                                        onLaunchHeaderFontPicker()
+                                    } else {
+                                        onUpdateHeaderWidgetConfig { it.copy(font = fontOption) }
+                                    }
+                                },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onLaunchHeaderFontPicker,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Import .ttf / .otf Header Font")
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "Alignment",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LauncherTextAlignment.entries.forEach { alignment ->
+                            FilterChip(
+                                selected = headerConfig.alignment == alignment,
+                                onClick = {
+                                    onUpdateHeaderWidgetConfig { it.copy(alignment = alignment) }
+                                },
+                                label = { Text(alignment.displayName) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         item(key = "section_date_clock_targets") {
-            SettingsSectionCard(title = "Date & Clock Tap Apps") {
+            SettingsSectionCard(title = "Tap Actions") {
                 Text(
-                    text = "Choose which apps open when you tap the date or clock on the Home header.",
+                    text = "Choose which apps open when you tap the date, clock, or battery on the Home header.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.65f),
                 )
@@ -628,6 +842,28 @@ fun DateClockActionsSubScreen(
                     onClick = { pickingTarget = HeaderTapTarget.CLOCK },
                     onClear = { onSetClockPackageOverride(null) },
                 )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White.copy(alpha = 0.04f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        Text(
+                            text = "Battery tap action",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = "Opens System Battery Usage",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.62f),
+                        )
+                    }
+                }
             }
         }
 

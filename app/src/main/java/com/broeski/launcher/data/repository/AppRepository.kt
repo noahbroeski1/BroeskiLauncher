@@ -21,4 +21,5 @@ interface AppRepository {
     fun requestUninstallApp(app: AppInfo): Boolean
     fun launchCalendarApp(overridePackage: String?): Boolean
     fun launchClockApp(overridePackage: String?): Boolean
+    fun openBatterySettings(): Boolean
 }

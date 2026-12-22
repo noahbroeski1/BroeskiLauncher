@@ -5,8 +5,13 @@ import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.compose.ui.text.font.DeviceFontFamilyName
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import com.broeski.launcher.data.model.FontChoice
+import com.broeski.launcher.data.model.HeaderWidgetConfig
+import com.broeski.launcher.data.model.HeaderWidgetFont
 import com.broeski.launcher.data.model.SystemFont
 import com.broeski.launcher.di.IoDispatcher
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -88,6 +93,34 @@ class FontLoader @Inject constructor(
                 is FontChoice.Custom -> resolveCustomFont(fontChoice.uri)
             }
         }
+
+    suspend fun resolveHeaderFontFamily(
+        headerConfig: HeaderWidgetConfig,
+        themeFontChoice: FontChoice,
+    ): FontFamily = withContext(ioDispatcher) {
+        when (headerConfig.font) {
+            HeaderWidgetFont.SYSTEM_SANS -> FontFamily.SansSerif
+            HeaderWidgetFont.SERIF -> FontFamily.Serif
+            HeaderWidgetFont.MONOSPACE -> FontFamily.Monospace
+            HeaderWidgetFont.ROUNDED -> resolveRoundedFontFamily()
+            HeaderWidgetFont.CUSTOM -> {
+                val uri = headerConfig.customFontUri
+                    ?: (themeFontChoice as? FontChoice.Custom)?.uri
+                if (uri != null) resolveCustomFont(uri) else FontFamily.Default
+            }
+        }
+    }
+
+    private fun resolveRoundedFontFamily(): FontFamily = runCatching {
+        val roundedName = DeviceFontFamilyName("sans-serif-rounded")
+        FontFamily(
+            Font(familyName = roundedName, weight = FontWeight.Light),
+            Font(familyName = roundedName, weight = FontWeight.Normal),
+            Font(familyName = roundedName, weight = FontWeight.Medium),
+            Font(familyName = roundedName, weight = FontWeight.SemiBold),
+            Font(familyName = roundedName, weight = FontWeight.Bold),
+        )
+    }.getOrDefault(FontFamily.SansSerif)
 
     private fun resolveCustomFont(uriString: String): FontFamily {
         cache[uriString]?.let { return it }

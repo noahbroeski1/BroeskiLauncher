@@ -52,6 +52,7 @@ import com.broeski.launcher.data.model.CustomIconPackPreset
 import com.broeski.launcher.data.model.DockBackgroundStyle
 import com.broeski.launcher.data.model.DockConfig
 import com.broeski.launcher.data.model.FontChoice
+import com.broeski.launcher.data.model.HomeGridDensity
 import com.broeski.launcher.data.model.IconStyle
 import com.broeski.launcher.data.model.LauncherTextAlignment
 import com.broeski.launcher.data.model.LauncherTheme
@@ -75,6 +76,7 @@ fun ThemeTypographySubScreen(
     onUpdateRowSpacing: (Float) -> Unit,
     onSelectTextAlignment: (LauncherTextAlignment) -> Unit,
     onSelectScrollbarSide: (ScrollbarSide) -> Unit,
+    onSelectHomeGridDensity: (HomeGridDensity) -> Unit,
     onSelectIconStyle: (IconStyle) -> Unit,
     onSelectIconPack: (String?) -> Unit,
     onRefreshIconPacks: () -> Unit,
@@ -246,6 +248,26 @@ fun ThemeTypographySubScreen(
                             selected = editingTheme.scrollbarSide == side,
                             onClick = { onSelectScrollbarSide(side) },
                             label = { Text(side.displayName) },
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Home grid density",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    HomeGridDensity.entries.forEach { density ->
+                        FilterChip(
+                            selected = editingTheme.homeGridDensity == density,
+                            onClick = { onSelectHomeGridDensity(density) },
+                            label = { Text(density.displayName) },
                         )
                     }
                 }

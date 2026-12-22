@@ -98,6 +98,59 @@ enum class DockBackgroundStyle(val displayName: String) {
     SOLID_SURFACE("Solid Surface"),
 }
 
+@Serializable
+enum class HeaderWidgetStyle(
+    val displayName: String,
+    val shortDescription: String,
+) {
+    MINIMAL_STACK("Minimal Stack", "Vertical time, date & battery"),
+    SPLIT_BAR("Split Bar", "Time left, date & battery pill right"),
+    EDITORIAL_SERIF("Editorial Serif", "Large expressive serif clock"),
+    COMPACT_PILL("Compact Pill", "Single-line status pill"),
+}
+
+@Serializable
+enum class HeaderWidgetFont(val displayName: String) {
+    SYSTEM_SANS("System Sans"),
+    SERIF("Serif"),
+    MONOSPACE("Monospace"),
+    ROUNDED("Rounded"),
+    CUSTOM("Custom Font"),
+}
+
+@Immutable
+@Serializable
+data class HeaderWidgetConfig(
+    val isEnabled: Boolean = true,
+    val style: HeaderWidgetStyle = HeaderWidgetStyle.MINIMAL_STACK,
+    val font: HeaderWidgetFont = HeaderWidgetFont.SYSTEM_SANS,
+    val alignment: LauncherTextAlignment = LauncherTextAlignment.LEFT,
+    val showBattery: Boolean = true,
+    val customFontUri: String? = null,
+    val customFontDisplayName: String? = null,
+) {
+    fun sanitized(): HeaderWidgetConfig = copy(
+        customFontUri = customFontUri?.trim()?.takeIf { it.isNotEmpty() },
+        customFontDisplayName = customFontDisplayName?.trim()?.takeIf { it.isNotEmpty() },
+    )
+}
+
+@Serializable
+enum class HomeGridDensity(
+    val displayName: String,
+    val compactColumns: Int,
+    val expandedColumns: Int,
+    val mainHubRows: Int,
+    val secondaryRows: Int,
+) {
+    COMFORTABLE("4×5 Cozy", compactColumns = 4, expandedColumns = 6, mainHubRows = 5, secondaryRows = 6),
+    BALANCED("5×5 Balanced", compactColumns = 5, expandedColumns = 7, mainHubRows = 5, secondaryRows = 6),
+    COMPACT("5×6 Dense", compactColumns = 5, expandedColumns = 8, mainHubRows = 6, secondaryRows = 7);
+
+    fun labelForLayout(isExpanded: Boolean): String =
+        if (isExpanded) "${expandedColumns}×$mainHubRows" else "${compactColumns}×$mainHubRows"
+}
+
 @Immutable
 @Serializable
 data class DockConfig(
@@ -150,6 +203,8 @@ data class LauncherTheme(
     val customIconPack: CustomIconPackConfig = CustomIconPackConfig(),
     val homePageId: String = MAIN_HUB_PAGE_ID,
     val showDailyUsageBadges: Boolean = true,
+    val headerWidget: HeaderWidgetConfig = HeaderWidgetConfig(),
+    val homeGridDensity: HomeGridDensity = HomeGridDensity.COMFORTABLE,
 ) {
     val widgetHubPages: List<LauncherPage>
         get() = pages.filter { it.pageType == LauncherPageType.WIDGET_HUB }
@@ -278,6 +333,7 @@ data class LauncherTheme(
             showHomeDock = cleanedDockConfig.isEnabled,
             customIconPack = customIconPack.sanitized(),
             homePageId = normalizedHomePageId,
+            headerWidget = headerWidget.sanitized(),
         )
     }
 

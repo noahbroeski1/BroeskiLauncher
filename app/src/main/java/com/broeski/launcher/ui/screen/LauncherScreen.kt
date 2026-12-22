@@ -1,5 +1,6 @@
 package com.broeski.launcher.ui.screen
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -85,10 +86,13 @@ import com.broeski.launcher.data.model.AppIconOverrideMode
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.AppShortcutItem
+import com.broeski.launcher.data.model.CustomIconPackConfig
 import com.broeski.launcher.data.model.DrawerFolderUi
 import com.broeski.launcher.data.model.GridDropPreview
 import com.broeski.launcher.data.model.GridDropStatus
+import com.broeski.launcher.data.model.HeaderWidgetConfig
 import com.broeski.launcher.data.model.HomeFolderUi
+import com.broeski.launcher.data.model.HomeGridDensity
 import com.broeski.launcher.data.model.HomeGridItemType
 import com.broeski.launcher.data.model.HomeGridItemUi
 import com.broeski.launcher.data.model.HomeGridLayoutEngine
@@ -155,6 +159,14 @@ fun LauncherScreen(
     onOpenSettings: () -> Unit,
     onDateClick: () -> Unit,
     onClockClick: () -> Unit,
+    onBatteryClick: () -> Unit,
+    onUpdateHeaderWidget: ((HeaderWidgetConfig) -> HeaderWidgetConfig) -> Unit,
+    onImportHeaderCustomFont: (Uri) -> Unit,
+    onUpdateCustomIconPack: ((CustomIconPackConfig) -> CustomIconPackConfig) -> Unit,
+    onPullIconColorsFromWallpaper: () -> Unit,
+    onSelectGridDensity: (HomeGridDensity) -> Unit,
+    onToggleDockEnabled: (Boolean) -> Unit,
+    resolveCustomColorArgb: (colorSpec: String, fallbackArgb: Int) -> Int,
     onExpandNotificationShade: () -> Unit,
     onTurnOffPromoChannel: (PromoOffenderItem) -> Unit,
     onKeepPromoChannel: (PromoOffenderItem) -> Unit,
@@ -699,15 +711,13 @@ fun LauncherScreen(
                                 if (page.pageId == primaryHubPageId) {
                                     HomeHubPage(
                                         pageId = page.pageId,
-                                        favoriteApps = uiState.favoriteApps,
                                         promoOffenders = uiState.promoOffenders,
                                         gridItems = pageItems,
                                         appPolicies = uiState.appPolicies,
                                         widgetHost = widgetHost,
                                         activeTheme = activeTheme,
+                                        activeHeaderFontFamily = uiState.activeHeaderFontFamily,
                                         isWideLayout = true,
-                                        showAppListShortcut = false,
-                                        totalAppCount = uiState.allApps.size,
                                         resizingGridItemId = uiState.resizingGridItemId,
                                         movingGridItem = uiState.movingGridItem,
                                         activeGridDrag = activeGridDrag,
@@ -727,7 +737,6 @@ fun LauncherScreen(
                                         },
                                         onLaunchApp = onLaunchApp,
                                         onOpenHomeFolder = { item -> openHomeFolderGridItemId = item.id },
-                                        onAppLongClick = { app -> onOpenAppContextMenu(app, null, null, false, null) },
                                         onOpenAppGridContextMenu = { item, app ->
                                             onOpenAppContextMenu(app, item.id, item.pageId, false, null)
                                         },
@@ -740,15 +749,13 @@ fun LauncherScreen(
                                         onMoveModeTapCell = { cx, cy -> handleMoveModeTapCell(page.pageId, cx, cy) },
                                         onResizeItem = onResizeHomeGridItem,
                                         onFinishResize = onFinishResizeGridItem,
-                                        onOpenAppList = {},
-                                        onOpenSettings = onOpenSettings,
                                         onEmptySpaceLongPress = { openHomeSpaceMenu(page.pageId) },
                                         onDateClick = onDateClick,
                                         onClockClick = onClockClick,
+                                        onBatteryClick = onBatteryClick,
                                         onSwipeDown = onExpandNotificationShade,
                                         onTurnOffPromoChannel = onTurnOffPromoChannel,
                                         onKeepPromoChannel = onKeepPromoChannel,
-                                        onAddWidget = { onAddWidget(null, page.pageId, null) },
                                         resolveUsageBadge = uiState::restrictedUsageBadgeFor,
                                     )
                                 } else {
@@ -791,10 +798,8 @@ fun LauncherScreen(
                                         onMoveModeTapCell = { cx, cy -> handleMoveModeTapCell(page.pageId, cx, cy) },
                                         onResizeItem = onResizeHomeGridItem,
                                         onFinishResize = onFinishResizeGridItem,
-                                        onOpenSettings = onOpenSettings,
                                         onEmptySpaceLongPress = { openHomeSpaceMenu(page.pageId) },
                                         onSwipeDown = onExpandNotificationShade,
-                                        onAddWidget = { onAddWidget(null, page.pageId, null) },
                                         resolveUsageBadge = uiState::restrictedUsageBadgeFor,
                                     )
                                 }
@@ -1152,15 +1157,13 @@ fun LauncherScreen(
                                     if (page.pageId == primaryHubPageId) {
                                         HomeHubPage(
                                             pageId = page.pageId,
-                                            favoriteApps = uiState.favoriteApps,
                                             promoOffenders = uiState.promoOffenders,
                                             gridItems = pageItems,
                                             appPolicies = uiState.appPolicies,
                                             widgetHost = widgetHost,
                                             activeTheme = activeTheme,
+                                            activeHeaderFontFamily = uiState.activeHeaderFontFamily,
                                             isWideLayout = isMedium,
-                                            showAppListShortcut = true,
-                                            totalAppCount = uiState.allApps.size,
                                             resizingGridItemId = uiState.resizingGridItemId,
                                             movingGridItem = uiState.movingGridItem,
                                             activeGridDrag = activeGridDrag,
@@ -1180,7 +1183,6 @@ fun LauncherScreen(
                                             },
                                             onLaunchApp = onLaunchApp,
                                             onOpenHomeFolder = { item -> openHomeFolderGridItemId = item.id },
-                                            onAppLongClick = { app -> onOpenAppContextMenu(app, null, null, false, null) },
                                             onOpenAppGridContextMenu = { item, app ->
                                                 onOpenAppContextMenu(app, item.id, item.pageId, false, null)
                                             },
@@ -1193,19 +1195,13 @@ fun LauncherScreen(
                                             onMoveModeTapCell = { cx, cy -> handleMoveModeTapCell(page.pageId, cx, cy) },
                                             onResizeItem = onResizeHomeGridItem,
                                             onFinishResize = onFinishResizeGridItem,
-                                            onOpenAppList = {
-                                                coroutineScope.launch {
-                                                    pagerState.animateScrollToPage(appListPageIndex)
-                                                }
-                                            },
-                                            onOpenSettings = onOpenSettings,
                                             onEmptySpaceLongPress = { openHomeSpaceMenu(page.pageId) },
                                             onDateClick = onDateClick,
                                             onClockClick = onClockClick,
+                                            onBatteryClick = onBatteryClick,
                                             onSwipeDown = onExpandNotificationShade,
                                             onTurnOffPromoChannel = onTurnOffPromoChannel,
                                             onKeepPromoChannel = onKeepPromoChannel,
-                                            onAddWidget = { onAddWidget(null, page.pageId, null) },
                                             resolveUsageBadge = uiState::restrictedUsageBadgeFor,
                                             modifier = pageModifier,
                                         )
@@ -1249,10 +1245,8 @@ fun LauncherScreen(
                                             onMoveModeTapCell = { cx, cy -> handleMoveModeTapCell(page.pageId, cx, cy) },
                                             onResizeItem = onResizeHomeGridItem,
                                             onFinishResize = onFinishResizeGridItem,
-                                            onOpenSettings = onOpenSettings,
                                             onEmptySpaceLongPress = { openHomeSpaceMenu(page.pageId) },
                                             onSwipeDown = onExpandNotificationShade,
-                                            onAddWidget = { onAddWidget(null, page.pageId, null) },
                                             resolveUsageBadge = uiState::restrictedUsageBadgeFor,
                                             modifier = pageModifier,
                                         )
@@ -1990,6 +1984,10 @@ fun LauncherScreen(
         val pageTitle = pages.firstOrNull { it.pageId == targetPageId }?.title ?: "Home"
         HomeSpaceActionSheet(
             pageTitle = pageTitle,
+            activeTheme = activeTheme,
+            activeHeaderFontFamily = uiState.activeHeaderFontFamily,
+            isExpandedLayout = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact,
+            resolveCustomColorArgb = resolveCustomColorArgb,
             onAddApp = {
                 homeActionMenuPageId = null
                 appPickerTargetPageId = targetPageId
@@ -2002,6 +2000,12 @@ fun LauncherScreen(
                 homeActionMenuPageId = null
                 onOpenSettings()
             },
+            onUpdateHeaderWidget = onUpdateHeaderWidget,
+            onImportHeaderCustomFont = onImportHeaderCustomFont,
+            onUpdateCustomIconPack = onUpdateCustomIconPack,
+            onPullIconColorsFromWallpaper = onPullIconColorsFromWallpaper,
+            onSelectGridDensity = onSelectGridDensity,
+            onToggleDockEnabled = onToggleDockEnabled,
             onDismiss = { homeActionMenuPageId = null },
         )
     }
@@ -2012,6 +2016,7 @@ fun LauncherScreen(
             pageTitle = pageTitle,
             apps = uiState.allApps,
             isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
+            isExpandedLayout = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact,
             onSelectApp = { app ->
                 onAddAppToHomePage(app, targetPageId, null, null)
                 appPickerTargetPageId = null

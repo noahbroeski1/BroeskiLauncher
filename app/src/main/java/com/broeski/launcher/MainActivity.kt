@@ -128,11 +128,36 @@ class MainActivity : ComponentActivity() {
                                 onUpdateRowSpacing = viewModel::onUpdateRowSpacing,
                                 onSelectTextAlignment = viewModel::onSelectTextAlignment,
                                 onSelectScrollbarSide = viewModel::onSelectScrollbarSide,
+                                onSelectHomeGridDensity = { density ->
+                                    viewModel.onSelectHomeGridDensity(density, useActiveLayout = false)
+                                },
                                 onSelectIconStyle = viewModel::onSelectIconStyle,
                                 onSelectIconPack = viewModel::onSelectIconPack,
                                 onRefreshIconPacks = viewModel::refreshIconPacks,
-                                onUpdateCustomIconPack = viewModel::onUpdateCustomIconPack,
-                                onPullIconColorsFromWallpaper = viewModel::onPullIconColorsFromWallpaper,
+                                onUpdateHeaderWidgetConfig = { transform ->
+                                    viewModel.onUpdateHeaderWidgetConfig(
+                                        useActiveLayout = false,
+                                        transform = transform,
+                                    )
+                                },
+                                onImportHeaderCustomFont = { uri ->
+                                    viewModel.onImportHeaderCustomFont(
+                                        uri = uri,
+                                        useActiveLayout = false,
+                                    )
+                                },
+                                onUpdateCustomIconPack = { transform ->
+                                    viewModel.onUpdateCustomIconPack(
+                                        useActiveLayout = false,
+                                        transform = transform,
+                                    )
+                                },
+                                onPullIconColorsFromWallpaper = {
+                                    viewModel.onPullIconColorsFromWallpaper(
+                                        useActiveLayout = false,
+                                        enableCustomIconPack = false,
+                                    )
+                                },
                                 onApplyCustomIconPackPreset = viewModel::onApplyCustomIconPackPreset,
                                 onSaveCustomIconPackPreset = viewModel::onSaveCustomIconPackPreset,
                                 onDeleteCustomIconPackPreset = viewModel::onDeleteCustomIconPackPreset,
@@ -235,6 +260,43 @@ class MainActivity : ComponentActivity() {
                             onOpenSettings = viewModel::onOpenSettings,
                             onDateClick = viewModel::onDateClick,
                             onClockClick = viewModel::onClockClick,
+                            onBatteryClick = viewModel::onBatteryClick,
+                            onUpdateHeaderWidget = { transform ->
+                                viewModel.onUpdateHeaderWidgetConfig(
+                                    useActiveLayout = true,
+                                    transform = transform,
+                                )
+                            },
+                            onImportHeaderCustomFont = { uri ->
+                                viewModel.onImportHeaderCustomFont(
+                                    uri = uri,
+                                    useActiveLayout = true,
+                                )
+                            },
+                            onUpdateCustomIconPack = { transform ->
+                                viewModel.onUpdateCustomIconPack(
+                                    useActiveLayout = true,
+                                    transform = transform,
+                                )
+                            },
+                            onPullIconColorsFromWallpaper = {
+                                viewModel.onPullIconColorsFromWallpaper(
+                                    useActiveLayout = true,
+                                    enableCustomIconPack = true,
+                                )
+                            },
+                            onSelectGridDensity = { density ->
+                                viewModel.onSelectHomeGridDensity(
+                                    density = density,
+                                    useActiveLayout = true,
+                                )
+                            },
+                            onToggleDockEnabled = { enabled ->
+                                viewModel.onUpdateDockConfig(useActiveLayout = true) { config ->
+                                    config.copy(isEnabled = enabled)
+                                }
+                            },
+                            resolveCustomColorArgb = viewModel::resolveCustomColorArgb,
                             onExpandNotificationShade = viewModel::onExpandNotificationShade,
                             onTurnOffPromoChannel = viewModel::onTurnOffPromoChannel,
                             onKeepPromoChannel = viewModel::onKeepPromoChannel,
@@ -324,6 +386,7 @@ class MainActivity : ComponentActivity() {
                         val spec = HomeGridSpec.forPage(
                             isMainHub = pendingPageId == uiState.activeTheme.primaryHubPageId,
                             isWideLayout = isExpandedLayout,
+                            density = uiState.activeTheme.homeGridDensity,
                         )
                         GroupedWidgetPickerSheet(
                             widgetHost = launcherWidgetHost,

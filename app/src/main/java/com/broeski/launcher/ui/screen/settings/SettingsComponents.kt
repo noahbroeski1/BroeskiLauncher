@@ -62,7 +62,7 @@ enum class SettingsDestination(val title: String) {
     FOLDABLE_LAYOUTS("Cover & Inner Layouts"),
     PAGE_MANAGER("Page Manager"),
     DRAWER_SORT_FOLDERS("App List & Folders"),
-    DATE_CLOCK_ACTIONS("Date & Clock Tap Apps"),
+    HEADER_WIDGET("Clock & Header Widget"),
     APP_RULES_CHALLENGES("App Rules & Challenges"),
     PROMO_DETECTOR("Promo Notification Detector"),
     DAILY_USAGE_BADGES("Daily Usage Badges"),

@@ -489,6 +489,13 @@ class AndroidAppRepository @Inject constructor(
         return false
     }
 
+    override fun openBatterySettings(): Boolean {
+        if (tryStartActivity(Intent(Intent.ACTION_POWER_USAGE_SUMMARY))) {
+            return true
+        }
+        return tryStartActivity(Intent(Settings.ACTION_SETTINGS))
+    }
+
     private fun tryStartActivity(intent: Intent?): Boolean {
         if (intent == null) return false
         return runCatching {
