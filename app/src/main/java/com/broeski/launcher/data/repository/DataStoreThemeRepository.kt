@@ -67,6 +67,8 @@ class DataStoreThemeRepository @Inject constructor(
                 compactTheme = decodeTheme(prefs[KEY_COMPACT_THEME]),
                 expandedTheme = decodeTheme(prefs[KEY_EXPANDED_THEME]),
                 savedIconPackPresets = decodePresets(prefs[KEY_SAVED_ICON_PRESETS]),
+                calendarPackageOverride = prefs[KEY_CALENDAR_PACKAGE_OVERRIDE],
+                clockPackageOverride = prefs[KEY_CLOCK_PACKAGE_OVERRIDE],
             ).sanitized()
         }
 
@@ -129,6 +131,28 @@ class DataStoreThemeRepository @Inject constructor(
         }
     }
 
+    override suspend fun setCalendarPackageOverride(packageName: String?) {
+        val cleaned = packageName?.trim()?.takeIf { it.isNotEmpty() }
+        context.themeDataStore.edit { prefs ->
+            if (cleaned != null) {
+                prefs[KEY_CALENDAR_PACKAGE_OVERRIDE] = cleaned
+            } else {
+                prefs.remove(KEY_CALENDAR_PACKAGE_OVERRIDE)
+            }
+        }
+    }
+
+    override suspend fun setClockPackageOverride(packageName: String?) {
+        val cleaned = packageName?.trim()?.takeIf { it.isNotEmpty() }
+        context.themeDataStore.edit { prefs ->
+            if (cleaned != null) {
+                prefs[KEY_CLOCK_PACKAGE_OVERRIDE] = cleaned
+            } else {
+                prefs.remove(KEY_CLOCK_PACKAGE_OVERRIDE)
+            }
+        }
+    }
+
     override suspend fun exportThemeJson(): String = withContext(ioDispatcher) {
         val current = themeConfig.first().sanitized()
         json.encodeToString(current)
@@ -147,6 +171,8 @@ class DataStoreThemeRepository @Inject constructor(
                     "compactTheme",
                     "expandedTheme",
                     "savedIconPackPresets",
+                    "calendarPackageOverride",
+                    "clockPackageOverride",
                 )
                 val themeKeys = setOf(
                     "fontChoice",
@@ -203,6 +229,18 @@ class DataStoreThemeRepository @Inject constructor(
                     prefs[KEY_EXPANDED_THEME] = json.encodeToString(decoded.expandedTheme)
                     if (isConfigPayload) {
                         prefs[KEY_SAVED_ICON_PRESETS] = json.encodeToString(decoded.savedIconPackPresets)
+                        val calendarOverride = decoded.calendarPackageOverride
+                        if (calendarOverride != null) {
+                            prefs[KEY_CALENDAR_PACKAGE_OVERRIDE] = calendarOverride
+                        } else {
+                            prefs.remove(KEY_CALENDAR_PACKAGE_OVERRIDE)
+                        }
+                        val clockOverride = decoded.clockPackageOverride
+                        if (clockOverride != null) {
+                            prefs[KEY_CLOCK_PACKAGE_OVERRIDE] = clockOverride
+                        } else {
+                            prefs.remove(KEY_CLOCK_PACKAGE_OVERRIDE)
+                        }
                     }
                 }
 
@@ -338,5 +376,7 @@ class DataStoreThemeRepository @Inject constructor(
         val KEY_COMPACT_THEME = stringPreferencesKey("compact_theme_json")
         val KEY_EXPANDED_THEME = stringPreferencesKey("expanded_theme_json")
         val KEY_SAVED_ICON_PRESETS = stringPreferencesKey("saved_icon_pack_presets_json")
+        val KEY_CALENDAR_PACKAGE_OVERRIDE = stringPreferencesKey("calendar_package_override")
+        val KEY_CLOCK_PACKAGE_OVERRIDE = stringPreferencesKey("clock_package_override")
     }
 }

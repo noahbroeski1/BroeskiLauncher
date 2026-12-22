@@ -195,6 +195,8 @@ class MainActivity : ComponentActivity() {
                                 onExportThemeToUri = viewModel::onExportThemeToUri,
                                 onImportThemeFromUri = viewModel::onImportThemeFromUri,
                                 onClearStatusMessage = viewModel::onClearStatusMessage,
+                                onSetCalendarPackageOverride = viewModel::onSetCalendarPackageOverride,
+                                onSetClockPackageOverride = viewModel::onSetClockPackageOverride,
                             )
                         }
 
@@ -216,6 +218,8 @@ class MainActivity : ComponentActivity() {
                             onRemovePinnedShortcut = viewModel::onRemovePinnedShortcut,
                             onSubmitSearch = viewModel::onSubmitSearch,
                             onOpenSettings = viewModel::onOpenSettings,
+                            onDateClick = viewModel::onDateClick,
+                            onClockClick = viewModel::onClockClick,
                             onExpandNotificationShade = viewModel::onExpandNotificationShade,
                             onTurnOffPromoChannel = viewModel::onTurnOffPromoChannel,
                             onKeepPromoChannel = viewModel::onKeepPromoChannel,

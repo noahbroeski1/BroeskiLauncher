@@ -14,6 +14,8 @@ import android.os.Looper
 import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
+import android.provider.AlarmClock
+import android.provider.CalendarContract
 import android.provider.Settings
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -440,7 +442,69 @@ class AndroidAppRepository @Inject constructor(
         true
     }.getOrDefault(false)
 
+    override fun launchCalendarApp(overridePackage: String?): Boolean {
+        val cleanedOverride = overridePackage?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanedOverride != null) {
+            if (tryStartActivity(packageManager.getLaunchIntentForPackage(cleanedOverride))) {
+                return true
+            }
+        }
+        if (tryStartActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR))) {
+            return true
+        }
+        if (tryStartActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR))) {
+            return true
+        }
+        val timeUri = CalendarContract.CONTENT_URI.buildUpon()
+            .appendPath("time")
+            .appendPath(System.currentTimeMillis().toString())
+            .build()
+        if (tryStartActivity(Intent(Intent.ACTION_VIEW, timeUri))) {
+            return true
+        }
+        return tryStartActivity(Intent(Intent.ACTION_VIEW, CalendarContract.CONTENT_URI))
+    }
+
+    override fun launchClockApp(overridePackage: String?): Boolean {
+        val cleanedOverride = overridePackage?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanedOverride != null) {
+            if (tryStartActivity(packageManager.getLaunchIntentForPackage(cleanedOverride))) {
+                return true
+            }
+        }
+        if (tryStartActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS))) {
+            return true
+        }
+        if (tryStartActivity(Intent(Intent.ACTION_MAIN).addCategory(CATEGORY_APP_CLOCK))) {
+            return true
+        }
+        if (tryStartActivity(Intent(AlarmClock.ACTION_SHOW_TIMERS))) {
+            return true
+        }
+        for (pkg in FALLBACK_CLOCK_PACKAGES) {
+            if (tryStartActivity(packageManager.getLaunchIntentForPackage(pkg))) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun tryStartActivity(intent: Intent?): Boolean {
+        if (intent == null) return false
+        return runCatching {
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
+    }
+
     private companion object {
         const val MAX_CONTEXT_SHORTCUTS = 6
+        const val CATEGORY_APP_CLOCK = "android.intent.category.APP_CLOCK"
+        val FALLBACK_CLOCK_PACKAGES = listOf(
+            "com.google.android.deskclock",
+            "com.sec.android.app.clockpackage",
+            "com.android.deskclock",
+            "com.oneplus.deskclock",
+        )
     }
 }

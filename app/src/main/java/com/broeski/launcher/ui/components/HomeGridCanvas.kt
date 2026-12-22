@@ -126,6 +126,7 @@ fun HomeGridCanvas(
 
     val showGuides = isResizingThisPage || isDraggingExternalApp || movingItemId != null
     val currentOnGridMetricsChanged by rememberUpdatedState(onGridMetricsChanged)
+    val currentOnBackgroundLongPress by rememberUpdatedState(onBackgroundLongPress)
     val gesturesEnabled = !isResizingThisPage && !isDraggingExternalApp && movingItemId == null
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -160,8 +161,10 @@ fun HomeGridCanvas(
                                 detectTapGestures(onTap = { onFinishResize() })
                             }
                         } else {
-                            Modifier.pointerInput(onBackgroundLongPress) {
-                                detectTapGestures(onLongPress = { onBackgroundLongPress() })
+                            Modifier.pointerInput(gesturesEnabled) {
+                                if (gesturesEnabled) {
+                                    detectTapGestures(onLongPress = { currentOnBackgroundLongPress() })
+                                }
                             }
                         },
                     ),

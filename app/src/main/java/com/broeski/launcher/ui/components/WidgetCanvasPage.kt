@@ -1,7 +1,9 @@
 package com.broeski.launcher.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -60,6 +62,7 @@ fun WidgetCanvasPage(
     onMoveItem: (gridItemId: String, cellX: Int, cellY: Int) -> Unit,
     onFinishResize: () -> Unit,
     onOpenSettings: () -> Unit,
+    onEmptySpaceLongPress: () -> Unit,
     onSwipeDown: () -> Unit,
     onAddWidget: () -> Unit,
     modifier: Modifier = Modifier,
@@ -74,9 +77,9 @@ fun WidgetCanvasPage(
         modifier = modifier
             .fillMaxSize()
             .swipeDownNotificationGesture(enabled = gesturesEnabled, onTrigger = onSwipeDown)
-            .pointerInput(onOpenSettings, gesturesEnabled) {
+            .pointerInput(onEmptySpaceLongPress, gesturesEnabled) {
                 if (gesturesEnabled) {
-                    detectTapGestures(onLongPress = { onOpenSettings() })
+                    detectTapGestures(onLongPress = { onEmptySpaceLongPress() })
                 }
             }
             .padding(horizontal = 20.dp, vertical = 20.dp),
@@ -166,7 +169,7 @@ fun WidgetCanvasPage(
                 onMoveItem = onMoveItem,
                 onFinishResize = onFinishResize,
                 onSwipeDown = onSwipeDown,
-                onBackgroundLongPress = onOpenSettings,
+                onBackgroundLongPress = onEmptySpaceLongPress,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -176,6 +179,7 @@ fun WidgetCanvasPage(
                 title = "Empty Home Grid",
                 subtitle = "Tap to add a widget, or drag any app from the app list onto this page",
                 onClick = onAddWidget,
+                onLongClick = { if (gesturesEnabled) onEmptySpaceLongPress() },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -184,17 +188,22 @@ fun WidgetCanvasPage(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WidgetSlotCard(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
         modifier = modifier
             .clip(RoundedCornerShape(24.dp))
-            .clickable(onClick = onClick),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
         shape = RoundedCornerShape(24.dp),
         color = Color.Black.copy(alpha = 0.18f),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),

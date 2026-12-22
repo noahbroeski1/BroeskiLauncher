@@ -107,6 +107,7 @@ data class DockConfig(
     val backgroundStyle: DockBackgroundStyle = DockBackgroundStyle.FROSTED_GLASS,
     val cornerRadiusDp: Float = DEFAULT_CORNER_RADIUS_DP,
     val pinnedEntries: List<String> = emptyList(),
+    val useCustomPinnedEntries: Boolean = false,
 ) {
     fun sanitized(): DockConfig {
         val cleanedEntries = pinnedEntries
@@ -118,6 +119,7 @@ data class DockConfig(
             maxItems = maxItems.coerceIn(MIN_ITEMS, MAX_ITEMS),
             cornerRadiusDp = cornerRadiusDp.coerceIn(MIN_CORNER_RADIUS_DP, MAX_CORNER_RADIUS_DP),
             pinnedEntries = cleanedEntries,
+            useCustomPinnedEntries = useCustomPinnedEntries || cleanedEntries.isNotEmpty(),
         )
     }
 
@@ -311,6 +313,8 @@ data class LauncherThemeConfig(
     val compactTheme: LauncherTheme = LauncherTheme(),
     val expandedTheme: LauncherTheme = LauncherTheme(),
     val savedIconPackPresets: List<CustomIconPackPreset> = emptyList(),
+    val calendarPackageOverride: String? = null,
+    val clockPackageOverride: String? = null,
 ) {
     fun themeFor(isExpandedLayout: Boolean): LauncherTheme =
         if (independentCoverAndInnerLayouts && isExpandedLayout) expandedTheme else compactTheme
@@ -324,6 +328,8 @@ data class LauncherThemeConfig(
             compactTheme = compactTheme.sanitized(),
             expandedTheme = expandedTheme.sanitized(),
             savedIconPackPresets = cleanedPresets,
+            calendarPackageOverride = calendarPackageOverride?.trim()?.takeIf { it.isNotEmpty() },
+            clockPackageOverride = clockPackageOverride?.trim()?.takeIf { it.isNotEmpty() },
         )
     }
 }

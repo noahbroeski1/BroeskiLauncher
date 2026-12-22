@@ -27,6 +27,10 @@ interface ThemeRepository {
 
     suspend fun deleteCustomIconPackPreset(presetId: String)
 
+    suspend fun setCalendarPackageOverride(packageName: String?)
+
+    suspend fun setClockPackageOverride(packageName: String?)
+
     suspend fun exportThemeJson(): String
 
     suspend fun importThemeJson(jsonString: String): Result<LauncherThemeConfig>

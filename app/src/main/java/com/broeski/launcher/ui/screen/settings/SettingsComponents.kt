@@ -49,7 +49,7 @@ import com.broeski.launcher.ui.components.AppRowItem
 
 enum class SettingsCategory(val title: String) {
     APPEARANCE("Appearance & Customization"),
-    LAYOUT_PAGES("Layout & Pages"),
+    LAYOUT_PAGES("Functionality & Layout"),
     FOCUS("Focus & Anti-Doomscrolling"),
     DATA_SYSTEM("Data & System"),
 }
@@ -62,6 +62,7 @@ enum class SettingsDestination(val title: String) {
     FOLDABLE_LAYOUTS("Cover & Inner Layouts"),
     PAGE_MANAGER("Page Manager"),
     DRAWER_SORT_FOLDERS("App List & Folders"),
+    DATE_CLOCK_ACTIONS("Date & Clock Tap Apps"),
     APP_RULES_CHALLENGES("App Rules & Challenges"),
     PROMO_DETECTOR("Promo Notification Detector"),
     DAILY_USAGE_BADGES("Daily Usage Badges"),

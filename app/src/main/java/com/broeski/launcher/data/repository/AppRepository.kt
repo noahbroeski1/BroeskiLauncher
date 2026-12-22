@@ -19,4 +19,6 @@ interface AppRepository {
     fun launchShortcut(shortcut: AppShortcutItem): Boolean
     fun openAppInfo(app: AppInfo): Boolean
     fun requestUninstallApp(app: AppInfo): Boolean
+    fun launchCalendarApp(overridePackage: String?): Boolean
+    fun launchClockApp(overridePackage: String?): Boolean
 }

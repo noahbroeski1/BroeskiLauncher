@@ -471,19 +471,28 @@ fun BottomBarSubScreen(
                                 ),
                             )
                             .padding(horizontal = 12.dp, vertical = 14.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        HomeDockBar(
-                            dockApps = uiState.dockApps.ifEmpty { previewApps },
-                            dockConfig = dockConfig,
-                            iconStyle = editingTheme.iconStyle,
-                            showAppListShortcut = !uiState.isExpandedLayout,
-                            resolveUsageBadge = { null },
-                            onLaunchApp = {},
-                            onDockAppLongClick = { _, _ -> },
-                            onOpenAppList = {},
-                            isCustomIconPackEnabled = editingTheme.customIconPack.isEnabled,
-                            applyNavigationBarsPadding = false,
-                        )
+                        if (dockConfig.useCustomPinnedEntries && uiState.dockApps.isEmpty()) {
+                            Text(
+                                text = "Dock collapsed (0 apps pinned)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.65f),
+                            )
+                        } else {
+                            HomeDockBar(
+                                dockApps = uiState.dockApps.ifEmpty { previewApps },
+                                dockConfig = dockConfig,
+                                iconStyle = editingTheme.iconStyle,
+                                showAppListShortcut = !uiState.isExpandedLayout,
+                                resolveUsageBadge = { null },
+                                onLaunchApp = {},
+                                onDockAppLongClick = { _, _ -> },
+                                onOpenAppList = {},
+                                isCustomIconPackEnabled = editingTheme.customIconPack.isEnabled,
+                                applyNavigationBarsPadding = false,
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -589,10 +598,15 @@ fun BottomBarSubScreen(
                             style = MaterialTheme.typography.titleSmall,
                             color = Color.White,
                         )
-                        if (dockConfig.pinnedEntries.isNotEmpty()) {
+                        if (dockConfig.useCustomPinnedEntries || dockConfig.pinnedEntries.isNotEmpty()) {
                             TextButton(
                                 onClick = {
-                                    onUpdateDockConfig { it.copy(pinnedEntries = emptyList()) }
+                                    onUpdateDockConfig {
+                                        it.copy(
+                                            pinnedEntries = emptyList(),
+                                            useCustomPinnedEntries = false,
+                                        )
+                                    }
                                 },
                             ) {
                                 Text("Use favorites")

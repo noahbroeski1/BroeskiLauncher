@@ -102,6 +102,7 @@ import com.broeski.launcher.ui.screen.settings.BackupRestoreSubScreen
 import com.broeski.launcher.ui.screen.settings.BottomBarSubScreen
 import com.broeski.launcher.ui.screen.settings.CustomIconStudioSubScreen
 import com.broeski.launcher.ui.screen.settings.DailyUsageBadgesSubScreen
+import com.broeski.launcher.ui.screen.settings.DateClockActionsSubScreen
 import com.broeski.launcher.ui.screen.settings.DrawerSortFoldersSubScreen
 import com.broeski.launcher.ui.screen.settings.EditingLayoutTargetBar
 import com.broeski.launcher.ui.screen.settings.FoldableLayoutsSubScreen
@@ -172,6 +173,8 @@ fun SettingsScreen(
     onExportThemeToUri: (Uri) -> Unit,
     onImportThemeFromUri: (Uri) -> Unit,
     onClearStatusMessage: () -> Unit,
+    onSetCalendarPackageOverride: (String?) -> Unit,
+    onSetClockPackageOverride: (String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var currentDestination by rememberSaveable { mutableStateOf(SettingsDestination.HUB) }
@@ -286,6 +289,12 @@ fun SettingsScreen(
         .firstOrNull { it.pageId == editingTheme.homePageId }
         ?.title ?: "Home"
     val totalPageCount = editingTheme.pages.size
+    val dateTapLabel = uiState.themeConfig.calendarPackageOverride?.let { pkg ->
+        uiState.rawApps.firstOrNull { !it.isPinnedShortcut && it.packageName == pkg }?.label ?: pkg
+    } ?: "System Default"
+    val clockTapLabel = uiState.themeConfig.clockPackageOverride?.let { pkg ->
+        uiState.rawApps.firstOrNull { !it.isPinnedShortcut && it.packageName == pkg }?.label ?: pkg
+    } ?: "System Default"
 
     val hubItems = listOf(
         // Appearance & Customization
@@ -355,6 +364,15 @@ fun SettingsScreen(
             subtitle = "Sorted: ${editingTheme.drawerSortMode.displayName} • ${uiState.drawerFolders.size} ${if (uiState.drawerFolders.size == 1) "folder" else "folders"}",
             keywords = "drawer sorting alphabetical recently used most used custom order folders overrides",
             onClick = { currentDestination = SettingsDestination.DRAWER_SORT_FOLDERS },
+        ),
+        SettingsHubItem(
+            id = "date_clock_actions",
+            category = SettingsCategory.LAYOUT_PAGES,
+            icon = Icons.Rounded.DateRange,
+            title = "Date & Clock Tap Apps",
+            subtitle = "Date: $dateTapLabel • Clock: $clockTapLabel",
+            keywords = "date tap app clock tap app calendar alarm time header functionality layout",
+            onClick = { currentDestination = SettingsDestination.DATE_CLOCK_ACTIONS },
         ),
         // Focus & Anti-Doomscrolling
         SettingsHubItem(
@@ -679,6 +697,14 @@ fun SettingsScreen(
                         onOpenAllAppsRules = {
                             currentDestination = SettingsDestination.APP_RULES_CHALLENGES
                         },
+                    )
+                }
+
+                SettingsDestination.DATE_CLOCK_ACTIONS -> {
+                    DateClockActionsSubScreen(
+                        uiState = uiState,
+                        onSetCalendarPackageOverride = onSetCalendarPackageOverride,
+                        onSetClockPackageOverride = onSetClockPackageOverride,
                     )
                 }
 

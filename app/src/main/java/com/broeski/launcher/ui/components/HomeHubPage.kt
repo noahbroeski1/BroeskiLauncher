@@ -7,6 +7,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,6 +99,7 @@ private fun rememberBatteryPercent(): Int? {
     return batteryPercent
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeHubPage(
     pageId: String,
@@ -123,6 +125,9 @@ fun HomeHubPage(
     onFinishResize: () -> Unit,
     onOpenAppList: () -> Unit,
     onOpenSettings: () -> Unit,
+    onEmptySpaceLongPress: () -> Unit,
+    onDateClick: () -> Unit,
+    onClockClick: () -> Unit,
     onSwipeDown: () -> Unit,
     onTurnOffPromoChannel: (PromoOffenderItem) -> Unit,
     onKeepPromoChannel: (PromoOffenderItem) -> Unit,
@@ -159,9 +164,9 @@ fun HomeHubPage(
         modifier = modifier
             .fillMaxSize()
             .swipeDownNotificationGesture(enabled = gesturesEnabled, onTrigger = onSwipeDown)
-            .pointerInput(onOpenSettings, gesturesEnabled) {
+            .pointerInput(onEmptySpaceLongPress, gesturesEnabled) {
                 if (gesturesEnabled) {
-                    detectTapGestures(onLongPress = { onOpenSettings() })
+                    detectTapGestures(onLongPress = { onEmptySpaceLongPress() })
                 }
             }
             .padding(horizontal = 20.dp, vertical = 20.dp),
@@ -185,6 +190,14 @@ fun HomeHubPage(
                 ),
                 textAlign = textAlign,
                 color = Color.White,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .combinedClickable(
+                        enabled = gesturesEnabled,
+                        onClick = onClockClick,
+                        onLongClick = onEmptySpaceLongPress,
+                    )
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
@@ -198,6 +211,14 @@ fun HomeHubPage(
                 ),
                 textAlign = textAlign,
                 color = Color.White.copy(alpha = 0.86f),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .combinedClickable(
+                        enabled = gesturesEnabled,
+                        onClick = onDateClick,
+                        onLongClick = onEmptySpaceLongPress,
+                    )
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
             )
             Spacer(modifier = Modifier.height(8.dp))
             Surface(
@@ -255,7 +276,7 @@ fun HomeHubPage(
                     onMoveItem = onMoveItem,
                     onFinishResize = onFinishResize,
                     onSwipeDown = onSwipeDown,
-                    onBackgroundLongPress = onOpenSettings,
+                    onBackgroundLongPress = onEmptySpaceLongPress,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),

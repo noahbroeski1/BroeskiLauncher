@@ -1,5 +1,8 @@
 package com.broeski.launcher.ui.components
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -8,16 +11,24 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,7 +77,7 @@ fun HomeDockBar(
     val visibleApps = remember(dockApps, dockConfig.maxItems) {
         dockApps.take(dockConfig.maxItems.coerceIn(DockConfig.MIN_ITEMS, DockConfig.MAX_ITEMS))
     }
-    if (visibleApps.isEmpty() && !showAppListShortcut) return
+    if (visibleApps.isEmpty()) return
 
     val monochromeFilter = remember {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
@@ -101,19 +112,52 @@ fun HomeDockBar(
         )
     }
 
-    val outerModifier = modifier
-        .fillMaxWidth()
-        .then(
-            if (applyNavigationBarsPadding) {
-                Modifier.windowInsetsPadding(WindowInsets.navigationBars)
-            } else {
-                Modifier
-            },
-        )
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(
+                WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                    .union(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal)),
+            )
+            .then(
+                if (applyNavigationBarsPadding) {
+                    Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val maxDockWidth = maxWidth
+        val totalSlots = visibleApps.size + if (showAppListShortcut) 1 else 0
+        val pillHorizontalPadding = 12.dp
+        val itemSpacing = 6.dp
+        val availableForSlots = (maxDockWidth - pillHorizontalPadding * 2 - itemSpacing * (totalSlots - 1).coerceAtLeast(0))
+            .coerceAtLeast(0.dp)
+        val idealSlotWidth = if (dockConfig.showLabels) 60.dp else 50.dp
+        val slotWidth = if (totalSlots > 0) {
+            minOf(idealSlotWidth, availableForSlots / totalSlots).coerceAtLeast(34.dp)
+        } else {
+            idealSlotWidth
+        }
+        val iconSize = minOf(42.dp, (slotWidth - 6.dp).coerceAtLeast(26.dp))
+        val maxTextChipWidth = if (totalSlots > 0) {
+            (availableForSlots / totalSlots).coerceAtLeast(48.dp)
+        } else {
+            120.dp
+        }
 
-    Box(modifier = outerModifier) {
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .wrapContentWidth()
+                .widthIn(max = maxDockWidth)
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                ),
             shape = shape,
             color = containerColor,
             border = border,
@@ -121,7 +165,7 @@ fun HomeDockBar(
         ) {
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .wrapContentWidth()
                     .then(
                         if (dockConfig.backgroundStyle == DockBackgroundStyle.FROSTED_GLASS) {
                             Modifier.background(frostedBrush, shape = shape)
@@ -129,9 +173,9 @@ fun HomeDockBar(
                             Modifier
                         },
                     )
-                    .padding(horizontal = 10.dp, vertical = if (dockConfig.showLabels) 8.dp else 10.dp),
+                    .padding(horizontal = pillHorizontalPadding, vertical = if (dockConfig.showLabels) 8.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                horizontalArrangement = Arrangement.spacedBy(itemSpacing, Alignment.CenterHorizontally),
             ) {
                 visibleApps.forEachIndexed { index, app ->
                     val usageBadge = resolveUsageBadge(app)
@@ -141,8 +185,7 @@ fun HomeDockBar(
                                 shape = RoundedCornerShape(16.dp),
                                 color = Color.White.copy(alpha = 0.08f),
                                 modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .padding(horizontal = 3.dp)
+                                    .widthIn(max = maxTextChipWidth)
                                     .clip(RoundedCornerShape(16.dp))
                                     .combinedClickable(
                                         onClick = { onLaunchApp(app) },
@@ -172,7 +215,6 @@ fun HomeDockBar(
                                         color = Color.White,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
                                     )
                                     if (usageBadge != null) {
                                         ScreenTimeBadge(label = usageBadge, compact = true)
@@ -188,7 +230,7 @@ fun HomeDockBar(
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .width(slotWidth)
                                     .clip(RoundedCornerShape(14.dp))
                                     .combinedClickable(
                                         onClick = { onLaunchApp(app) },
@@ -198,7 +240,7 @@ fun HomeDockBar(
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
-                                    modifier = Modifier.size(44.dp),
+                                    modifier = Modifier.size(iconSize + 2.dp),
                                 ) {
                                     if (app.icon != null) {
                                         Image(
@@ -207,7 +249,7 @@ fun HomeDockBar(
                                             contentScale = ContentScale.Fit,
                                             colorFilter = filter,
                                             modifier = Modifier
-                                                .size(42.dp)
+                                                .size(iconSize)
                                                 .then(
                                                     if (isCustomIconPackEnabled) {
                                                         Modifier
@@ -219,7 +261,7 @@ fun HomeDockBar(
                                     } else {
                                         Box(
                                             modifier = Modifier
-                                                .size(42.dp)
+                                                .size(iconSize)
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .background(Color.White.copy(alpha = 0.22f)),
                                             contentAlignment = Alignment.Center,
@@ -268,6 +310,7 @@ fun HomeDockBar(
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
+                            .width(slotWidth)
                             .clip(RoundedCornerShape(14.dp))
                             .clickable(onClick = {
                                 if (onRequestSearch != null) {
@@ -276,12 +319,12 @@ fun HomeDockBar(
                                     onOpenAppList()
                                 }
                             })
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                            .padding(horizontal = 2.dp, vertical = 4.dp),
                     ) {
                         Surface(
                             shape = CircleShape,
                             color = Color.White.copy(alpha = 0.14f),
-                            modifier = Modifier.size(42.dp),
+                            modifier = Modifier.size(iconSize),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(

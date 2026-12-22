@@ -4,6 +4,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -56,11 +60,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,9 +92,11 @@ import com.broeski.launcher.ui.components.CreateOrEditFolderDialog
 import com.broeski.launcher.ui.components.CustomAppOrderDialog
 import com.broeski.launcher.ui.components.DrawerFolderSheet
 import com.broeski.launcher.ui.components.EditWidgetStackDialog
+import com.broeski.launcher.ui.components.HomeAddAppPickerSheet
 import com.broeski.launcher.ui.components.HomeDockBar
 import com.broeski.launcher.ui.components.HomeGridDropMetrics
 import com.broeski.launcher.ui.components.HomeHubPage
+import com.broeski.launcher.ui.components.HomeSpaceActionSheet
 import com.broeski.launcher.ui.components.HomeWidgetContextMenuDialog
 import com.broeski.launcher.ui.components.MoveToFolderDialog
 import com.broeski.launcher.ui.components.RenameAppDialog
@@ -125,6 +133,8 @@ fun LauncherScreen(
     onRemovePinnedShortcut: (AppInfo) -> Unit,
     onSubmitSearch: () -> Unit,
     onOpenSettings: () -> Unit,
+    onDateClick: () -> Unit,
+    onClockClick: () -> Unit,
     onExpandNotificationShade: () -> Unit,
     onTurnOffPromoChannel: (PromoOffenderItem) -> Unit,
     onKeepPromoChannel: (PromoOffenderItem) -> Unit,
@@ -175,6 +185,7 @@ fun LauncherScreen(
     val primaryHubPageId = activeTheme.primaryHubPageId
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    val haptic = LocalHapticFeedback.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val isLightWallpaper = rememberIsLightWallpaper()
     val density = LocalDensity.current
@@ -190,6 +201,8 @@ fun LauncherScreen(
     var editingFolder by remember { mutableStateOf<DrawerFolderUi?>(null) }
     var isCustomOrderDialogOpen by remember { mutableStateOf(false) }
     var gridItemForMovePage by remember { mutableStateOf<HomeGridItemUi?>(null) }
+    var homeActionMenuPageId by remember { mutableStateOf<String?>(null) }
+    var appPickerTargetPageId by remember { mutableStateOf<String?>(null) }
     var searchFocusNonce by remember { mutableIntStateOf(0) }
 
     var draggedApp by remember { mutableStateOf<AppInfo?>(null) }
@@ -198,6 +211,19 @@ fun LauncherScreen(
 
     val isExternalDragActive = draggedApp != null
     val isGlobalGestureBlocked = uiState.resizingGridItemId != null || isExternalDragActive
+
+    LaunchedEffect(uiState.homeResetNonce) {
+        if (uiState.homeResetNonce > 0) {
+            homeActionMenuPageId = null
+            appPickerTargetPageId = null
+        }
+    }
+
+    fun openHomeSpaceMenu(pageId: String) {
+        if (isGlobalGestureBlocked) return
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        homeActionMenuPageId = pageId
+    }
 
     fun computeDropCell(pageId: String, rootPos: Offset): Pair<Int, Int>? {
         val metrics = gridMetricsByPage[pageId] ?: return null
@@ -356,6 +382,9 @@ fun LauncherScreen(
                                         onFinishResize = onFinishResizeGridItem,
                                         onOpenAppList = {},
                                         onOpenSettings = onOpenSettings,
+                                        onEmptySpaceLongPress = { openHomeSpaceMenu(page.pageId) },
+                                        onDateClick = onDateClick,
+                                        onClockClick = onClockClick,
                                         onSwipeDown = onExpandNotificationShade,
                                         onTurnOffPromoChannel = onTurnOffPromoChannel,
                                         onKeepPromoChannel = onKeepPromoChannel,
@@ -386,6 +415,7 @@ fun LauncherScreen(
                                         onMoveItem = onMoveHomeGridItem,
                                         onFinishResize = onFinishResizeGridItem,
                                         onOpenSettings = onOpenSettings,
+                                        onEmptySpaceLongPress = { openHomeSpaceMenu(page.pageId) },
                                         onSwipeDown = onExpandNotificationShade,
                                         onAddWidget = { onAddWidget(null, page.pageId, null) },
                                         resolveUsageBadge = uiState::restrictedUsageBadgeFor,
@@ -393,12 +423,13 @@ fun LauncherScreen(
                                 }
                             }
 
+                            val showExpandedDock = activeTheme.dockConfig.isEnabled && uiState.dockApps.isNotEmpty()
                             if (widgetHubPages.size > 1) {
                                 PagerIndicatorBar(
                                     pageCount = widgetHubPages.size,
                                     currentPage = pagerState.currentPage,
                                     appListPageIndex = null,
-                                    applyNavigationBarsPadding = false,
+                                    applyNavigationBarsPadding = !showExpandedDock,
                                     onSelectPage = { target ->
                                         coroutineScope.launch { pagerState.animateScrollToPage(target) }
                                     },
@@ -406,24 +437,39 @@ fun LauncherScreen(
                                 )
                             }
 
-                            if (activeTheme.dockConfig.isEnabled && uiState.dockApps.isNotEmpty()) {
-                                HomeDockBar(
-                                    dockApps = uiState.dockApps,
-                                    dockConfig = activeTheme.dockConfig,
-                                    iconStyle = activeTheme.iconStyle,
-                                    showAppListShortcut = false,
-                                    resolveUsageBadge = uiState::restrictedUsageBadgeFor,
-                                    onLaunchApp = onLaunchApp,
-                                    onDockAppLongClick = { app, idx ->
-                                        onOpenAppContextMenu(app, null, null, true, idx)
-                                    },
-                                    onOpenAppList = {},
-                                    isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
-                                    applyNavigationBarsPadding = true,
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                            AnimatedVisibility(
+                                visible = showExpandedDock,
+                                enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
+                                exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    HomeDockBar(
+                                        dockApps = uiState.dockApps,
+                                        dockConfig = activeTheme.dockConfig,
+                                        iconStyle = activeTheme.iconStyle,
+                                        showAppListShortcut = false,
+                                        resolveUsageBadge = uiState::restrictedUsageBadgeFor,
+                                        onLaunchApp = onLaunchApp,
+                                        onDockAppLongClick = { app, idx ->
+                                            onOpenAppContextMenu(app, null, null, true, idx)
+                                        },
+                                        onOpenAppList = {},
+                                        isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
+                                        applyNavigationBarsPadding = true,
+                                    )
+                                }
+                            }
+                            if (!showExpandedDock && widgetHubPages.size <= 1) {
+                                Spacer(
+                                    modifier = Modifier.windowInsetsPadding(
+                                        WindowInsets.navigationBars.only(WindowInsetsSides.Bottom),
+                                    ),
                                 )
-                            } else {
-                                Spacer(modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars))
                             }
                         }
 
@@ -611,13 +657,23 @@ fun LauncherScreen(
                     ) { pageIndex ->
                         val page = pages[pageIndex]
                         Box(
-                            modifier = if (isMedium) {
+                            modifier = (if (isMedium) {
                                 Modifier
                                     .fillMaxSize()
                                     .padding(horizontal = 24.dp)
                             } else {
                                 Modifier.fillMaxSize()
-                            },
+                            }).then(
+                                if (page.pageType == LauncherPageType.WIDGET_HUB) {
+                                    Modifier.pointerInput(page.pageId, isGlobalGestureBlocked) {
+                                        if (!isGlobalGestureBlocked) {
+                                            detectTapGestures(onLongPress = { openHomeSpaceMenu(page.pageId) })
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                             contentAlignment = Alignment.TopCenter,
                         ) {
                             val pageModifier = if (isMedium) {
@@ -668,6 +724,9 @@ fun LauncherScreen(
                                                 }
                                             },
                                             onOpenSettings = onOpenSettings,
+                                            onEmptySpaceLongPress = { openHomeSpaceMenu(page.pageId) },
+                                            onDateClick = onDateClick,
+                                            onClockClick = onClockClick,
                                             onSwipeDown = onExpandNotificationShade,
                                             onTurnOffPromoChannel = onTurnOffPromoChannel,
                                             onKeepPromoChannel = onKeepPromoChannel,
@@ -699,6 +758,7 @@ fun LauncherScreen(
                                             onMoveItem = onMoveHomeGridItem,
                                             onFinishResize = onFinishResizeGridItem,
                                             onOpenSettings = onOpenSettings,
+                                            onEmptySpaceLongPress = { openHomeSpaceMenu(page.pageId) },
                                             onSwipeDown = onExpandNotificationShade,
                                             onAddWidget = { onAddWidget(null, page.pageId, null) },
                                             resolveUsageBadge = uiState::restrictedUsageBadgeFor,
@@ -769,7 +829,7 @@ fun LauncherScreen(
                     }
 
                     val isOnWidgetHubPage = currentPage?.pageType == LauncherPageType.WIDGET_HUB
-                    val showDock = isOnWidgetHubPage && activeTheme.dockConfig.isEnabled
+                    val showDock = isOnWidgetHubPage && activeTheme.dockConfig.isEnabled && uiState.dockApps.isNotEmpty()
 
                     PagerIndicatorBar(
                         pageCount = totalPages,
@@ -782,15 +842,15 @@ fun LauncherScreen(
                         onSwipeDown = onExpandNotificationShade,
                     )
 
-                    AnimatedVisibility(visible = showDock) {
+                    AnimatedVisibility(
+                        visible = showDock,
+                        enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
+                        exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom),
+                    ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(
-                                    start = if (isMedium) 24.dp else 16.dp,
-                                    end = if (isMedium) 24.dp else 16.dp,
-                                    bottom = 8.dp,
-                                ),
+                                .padding(bottom = 8.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             HomeDockBar(
@@ -1137,6 +1197,40 @@ fun LauncherScreen(
             onRemoveItem = {
                 onRemoveHomeGridItem(item.id)
             },
+        )
+    }
+
+    homeActionMenuPageId?.let { targetPageId ->
+        val pageTitle = pages.firstOrNull { it.pageId == targetPageId }?.title ?: "Home"
+        HomeSpaceActionSheet(
+            pageTitle = pageTitle,
+            onAddApp = {
+                homeActionMenuPageId = null
+                appPickerTargetPageId = targetPageId
+            },
+            onAddWidget = {
+                homeActionMenuPageId = null
+                onAddWidget(null, targetPageId, null)
+            },
+            onOpenSettings = {
+                homeActionMenuPageId = null
+                onOpenSettings()
+            },
+            onDismiss = { homeActionMenuPageId = null },
+        )
+    }
+
+    appPickerTargetPageId?.let { targetPageId ->
+        val pageTitle = pages.firstOrNull { it.pageId == targetPageId }?.title ?: "Home"
+        HomeAddAppPickerSheet(
+            pageTitle = pageTitle,
+            apps = uiState.allApps,
+            isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
+            onSelectApp = { app ->
+                onAddAppToHomePage(app, targetPageId, null, null)
+                appPickerTargetPageId = null
+            },
+            onDismiss = { appPickerTargetPageId = null },
         )
     }
 

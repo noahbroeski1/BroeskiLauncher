@@ -415,7 +415,7 @@ class LauncherViewModel @Inject constructor(
         }
 
         val dockConfig = activeTheme.dockConfig
-        val resolvedDockApps = if (dockConfig.pinnedEntries.isNotEmpty()) {
+        val resolvedDockApps = if (dockConfig.useCustomPinnedEntries || dockConfig.pinnedEntries.isNotEmpty()) {
             dockConfig.pinnedEntries
                 .mapNotNull { entry ->
                     appsByKey[entry] ?: appsByPackage[entry]
@@ -1303,11 +1303,57 @@ class LauncherViewModel @Inject constructor(
         }
     }
 
+    fun onDateClick() {
+        if (_uiState.value.activeChallenge != null) return
+        val overridePkg = _uiState.value.themeConfig.calendarPackageOverride
+        if (!overridePkg.isNullOrBlank()) {
+            val matchedApp = _uiState.value.rawApps.firstOrNull {
+                !it.isPinnedShortcut && it.packageName == overridePkg
+            }
+            if (matchedApp != null) {
+                onLaunchApp(matchedApp)
+                return
+            }
+        }
+        if (!appRepository.launchCalendarApp(overridePkg)) {
+            postStatus("No calendar app found")
+        }
+    }
+
+    fun onClockClick() {
+        if (_uiState.value.activeChallenge != null) return
+        val overridePkg = _uiState.value.themeConfig.clockPackageOverride
+        if (!overridePkg.isNullOrBlank()) {
+            val matchedApp = _uiState.value.rawApps.firstOrNull {
+                !it.isPinnedShortcut && it.packageName == overridePkg
+            }
+            if (matchedApp != null) {
+                onLaunchApp(matchedApp)
+                return
+            }
+        }
+        if (!appRepository.launchClockApp(overridePkg)) {
+            postStatus("No clock app found")
+        }
+    }
+
+    fun onSetCalendarPackageOverride(packageName: String?) {
+        viewModelScope.launch {
+            themeRepository.setCalendarPackageOverride(packageName)
+        }
+    }
+
+    fun onSetClockPackageOverride(packageName: String?) {
+        viewModelScope.launch {
+            themeRepository.setClockPackageOverride(packageName)
+        }
+    }
+
     fun onAddAppToDock(app: AppInfo, useActiveLayout: Boolean = true) {
         val state = _uiState.value
         val theme = if (useActiveLayout) state.activeTheme else state.editingTheme
         val config = theme.dockConfig
-        val currentEntries = if (config.pinnedEntries.isNotEmpty()) {
+        val currentEntries = if (config.useCustomPinnedEntries || config.pinnedEntries.isNotEmpty()) {
             config.pinnedEntries.toMutableList()
         } else {
             state.dockApps.map { it.appKey }.toMutableList()
@@ -1322,7 +1368,10 @@ class LauncherViewModel @Inject constructor(
         }
         currentEntries.add(app.appKey)
         onUpdateDockConfig(useActiveLayout = useActiveLayout) { current ->
-            current.copy(pinnedEntries = currentEntries)
+            current.copy(
+                pinnedEntries = currentEntries,
+                useCustomPinnedEntries = true,
+            )
         }
         postStatus("Added \"${app.label}\" to Dock")
     }
@@ -1331,7 +1380,7 @@ class LauncherViewModel @Inject constructor(
         val state = _uiState.value
         val theme = if (useActiveLayout) state.activeTheme else state.editingTheme
         val config = theme.dockConfig
-        val baseEntries = if (config.pinnedEntries.isNotEmpty()) {
+        val baseEntries = if (config.useCustomPinnedEntries || config.pinnedEntries.isNotEmpty()) {
             config.pinnedEntries
         } else {
             state.dockApps.map { it.appKey }
@@ -1340,7 +1389,10 @@ class LauncherViewModel @Inject constructor(
             entry == app.appKey || (!app.isPinnedShortcut && entry == app.packageName)
         }
         onUpdateDockConfig(useActiveLayout = useActiveLayout) { current ->
-            current.copy(pinnedEntries = updatedEntries)
+            current.copy(
+                pinnedEntries = updatedEntries,
+                useCustomPinnedEntries = true,
+            )
         }
         postStatus("Removed \"${app.label}\" from Dock")
     }
@@ -1353,7 +1405,7 @@ class LauncherViewModel @Inject constructor(
         val state = _uiState.value
         val theme = if (useActiveLayout) state.activeTheme else state.editingTheme
         val config = theme.dockConfig
-        val entries = (if (config.pinnedEntries.isNotEmpty()) {
+        val entries = (if (config.useCustomPinnedEntries || config.pinnedEntries.isNotEmpty()) {
             config.pinnedEntries
         } else {
             state.dockApps.map { it.appKey }
@@ -1366,13 +1418,19 @@ class LauncherViewModel @Inject constructor(
         entries[index] = entries[targetIndex]
         entries[targetIndex] = tmp
         onUpdateDockConfig(useActiveLayout = useActiveLayout) { current ->
-            current.copy(pinnedEntries = entries)
+            current.copy(
+                pinnedEntries = entries,
+                useCustomPinnedEntries = true,
+            )
         }
     }
 
     fun onReorderDockEntries(orderedKeys: List<String>, useActiveLayout: Boolean = false) {
         onUpdateDockConfig(useActiveLayout = useActiveLayout) { current ->
-            current.copy(pinnedEntries = orderedKeys)
+            current.copy(
+                pinnedEntries = orderedKeys,
+                useCustomPinnedEntries = true,
+            )
         }
     }
 
