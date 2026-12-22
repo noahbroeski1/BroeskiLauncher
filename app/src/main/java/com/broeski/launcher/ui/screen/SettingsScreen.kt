@@ -308,7 +308,7 @@ fun SettingsScreen(
             } else {
                 "Off • $presetCount ${if (presetCount == 1) "preset" else "presets"}"
             },
-            keywords = "material 3 monochrome icon pack creator shape palette wallpaper color preset",
+            keywords = "material 3 monochrome icon pack creator shape palette wallpaper color preset smart extract fallback contrast logo",
             onClick = { currentDestination = SettingsDestination.CUSTOM_ICON_STUDIO },
         ),
         SettingsHubItem(

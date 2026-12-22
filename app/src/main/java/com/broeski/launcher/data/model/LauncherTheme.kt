@@ -74,9 +74,13 @@ data class AppOverride(
     val customLabel: String? = null,
     val isHidden: Boolean = false,
     val isPinnedFavorite: Boolean = false,
+    val iconOverrideMode: AppIconOverrideMode = AppIconOverrideMode.AUTO,
 ) {
     val isDefault: Boolean
-        get() = customLabel.isNullOrBlank() && !isHidden && !isPinnedFavorite
+        get() = customLabel.isNullOrBlank() &&
+            !isHidden &&
+            !isPinnedFavorite &&
+            iconOverrideMode == AppIconOverrideMode.AUTO
 }
 
 @Serializable

@@ -17,6 +17,7 @@ import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
+import com.broeski.launcher.data.model.AppIconOverrideMode
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.CustomIconPackConfig
 import com.broeski.launcher.data.model.CustomIconShape
@@ -38,7 +40,10 @@ import com.broeski.launcher.di.IoDispatcher
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -65,15 +70,23 @@ data class ResolvedIconPackSpec(
     val iconShape: CustomIconShape,
     val foregroundScale: Float,
     val fallbackForLegacyIcons: LegacyIconFallback,
+    val extractionContrast: Float = CustomIconPackConfig.DEFAULT_EXTRACTION_CONTRAST,
+    val perAppOverride: AppIconOverrideMode = AppIconOverrideMode.AUTO,
 ) {
-    val configHash: Int = run {
+    val baseConfigHash: Int = run {
         var result = foregroundArgb
         result = 31 * result + backgroundArgb
         result = 31 * result + iconShape.ordinal
         result = 31 * result + (foregroundScale * 1000f).roundToInt()
         result = 31 * result + fallbackForLegacyIcons.ordinal
+        result = 31 * result + (extractionContrast * 1000f).roundToInt()
         result
     }
+
+    val configHash: Int = 31 * baseConfigHash + perAppOverride.ordinal
+
+    fun withAppOverride(mode: AppIconOverrideMode): ResolvedIconPackSpec =
+        if (perAppOverride == mode) this else copy(perAppOverride = mode)
 }
 
 @Singleton
@@ -105,6 +118,7 @@ class IconComposer @Inject constructor(
             iconShape = sanitized.iconShape,
             foregroundScale = sanitized.foregroundScale,
             fallbackForLegacyIcons = sanitized.fallbackForLegacyIcons,
+            extractionContrast = sanitized.extractionContrast,
         )
     }
 
@@ -303,14 +317,18 @@ class IconComposer @Inject constructor(
     suspend fun composePreviewIcons(
         apps: List<AppInfo>,
         config: CustomIconPackConfig,
+        appIconOverrides: Map<String, AppIconOverrideMode> = emptyMap(),
         sizePx: Int = previewIconSizePx(),
     ): Map<String, ImageBitmap> = withContext(ioDispatcher) {
-        val spec = resolveSpec(config)
+        val baseSpec = resolveSpec(config)
         val result = LinkedHashMap<String, ImageBitmap>(apps.size)
         for (app in apps) {
+            val overrideMode = appIconOverrides[app.appKey]
+                ?: appIconOverrides[app.packageName]
+                ?: AppIconOverrideMode.AUTO
             val bitmap = composeIconBlocking(
                 packageName = app.packageName,
-                spec = spec,
+                spec = baseSpec.withAppOverride(overrideMode),
                 componentName = app.componentName,
                 userHandle = app.userHandle,
                 sizePx = sizePx,
@@ -322,13 +340,16 @@ class IconComposer @Inject constructor(
         result
     }
 
-    fun invalidateOtherConfigs(activeConfigHash: Int) {
-        if (lastCommittedConfigHash == activeConfigHash) return
+    fun invalidateOtherConfigs(activeBaseConfigHash: Int) {
+        if (lastCommittedConfigHash == activeBaseConfigHash) return
+        val allowedHashes = AppIconOverrideMode.entries.map { mode ->
+            31 * activeBaseConfigHash + mode.ordinal
+        }.toSet()
         synchronized(cacheLock) {
-            lastCommittedConfigHash = activeConfigHash
+            lastCommittedConfigHash = activeBaseConfigHash
             val snapshot = bitmapCache.snapshot()
             for (key in snapshot.keys) {
-                if (key.configHash != activeConfigHash) {
+                if (key.configHash !in allowedHashes) {
                     bitmapCache.remove(key)
                 }
             }
@@ -392,6 +413,22 @@ class IconComposer @Inject constructor(
         val sizeF = sizePx.toFloat()
         val shapePath = buildShapePath(spec.iconShape, sizeF)
 
+        // Per-app explicit override takes precedence
+        when (spec.perAppOverride) {
+            AppIconOverrideMode.ORIGINAL -> {
+                renderKeepOriginal(canvas, rawDrawable, shapePath, sizePx, sizeF)
+                return output
+            }
+
+            AppIconOverrideMode.SMART_EXTRACT -> {
+                renderSmartExtract(canvas, rawDrawable, spec, shapePath, sizePx, sizeF)
+                return output
+            }
+
+            AppIconOverrideMode.AUTO -> Unit
+        }
+
+        // Tier 1: Native Android 13+ adaptive monochrome layer
         val monochromeLayer: Drawable? =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 rawDrawable is AdaptiveIconDrawable
@@ -403,14 +440,13 @@ class IconComposer @Inject constructor(
 
         when {
             monochromeLayer != null -> {
-                // Branch 1: Native Android 13+ adaptive monochrome layer
                 val layerCount = canvas.saveLayer(0f, 0f, sizeF, sizeF, null)
                 drawBackgroundFill(canvas, shapePath, spec.backgroundArgb)
 
                 canvas.save()
                 canvas.clipPath(shapePath)
                 val fgDrawable = cloneDrawable(monochromeLayer)
-                fgDrawable.colorFilter = BlendModeColorFilter(spec.foregroundArgb, BlendMode.SRC_IN)
+                fgDrawable.colorFilter = createSrcInColorFilter(spec.foregroundArgb)
                 val layerSize = (sizeF * spec.foregroundScale * ADAPTIVE_BLEED_COMPENSATION).roundToInt()
                 drawCenteredSquare(canvas, fgDrawable, sizePx, layerSize)
                 canvas.restore()
@@ -419,82 +455,511 @@ class IconComposer @Inject constructor(
                 canvas.restoreToCount(layerCount)
             }
 
+            spec.fallbackForLegacyIcons == LegacyIconFallback.SMART_EXTRACT -> {
+                // Tier 2 (Adaptive foreground only) / Tier 3 (Legacy flat bitmap extraction)
+                renderSmartExtract(canvas, rawDrawable, spec, shapePath, sizePx, sizeF)
+            }
+
             spec.fallbackForLegacyIcons == LegacyIconFallback.GRAYSCALE_TINT -> {
-                // Branch 2: Fallback desaturate + clean foreground tint
-                val layerCount = canvas.saveLayer(0f, 0f, sizeF, sizeF, null)
-                drawBackgroundFill(canvas, shapePath, spec.backgroundArgb)
-
-                canvas.save()
-                canvas.clipPath(shapePath)
-                val isAdaptiveForeground =
-                    rawDrawable is AdaptiveIconDrawable && rawDrawable.foreground != null
-                val sourceDrawable = cloneDrawable(
-                    if (rawDrawable is AdaptiveIconDrawable && rawDrawable.foreground != null) {
-                        rawDrawable.foreground
-                    } else {
-                        rawDrawable
-                    },
-                )
-
-                val grayscalePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    colorFilter = ColorMatrixColorFilter(
-                        ColorMatrix().apply { setSaturation(0f) },
-                    )
-                }
-                val fgLayer = canvas.saveLayer(0f, 0f, sizeF, sizeF, grayscalePaint)
-                if (isAdaptiveForeground) {
-                    val layerSize =
-                        (sizeF * spec.foregroundScale * ADAPTIVE_BLEED_COMPENSATION).roundToInt()
-                    drawCenteredSquare(canvas, sourceDrawable, sizePx, layerSize)
-                } else {
-                    val boxSize = (sizeF * spec.foregroundScale).roundToInt()
-                    drawCenteredAspectFit(canvas, sourceDrawable, sizePx, boxSize)
-                }
-
-                val tintedArgb = ColorUtils.setAlphaComponent(spec.foregroundArgb, FALLBACK_TINT_ALPHA)
-                val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    colorFilter = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        BlendModeColorFilter(tintedArgb, BlendMode.SRC_ATOP)
-                    } else {
-                        @Suppress("DEPRECATION")
-                        PorterDuffColorFilter(tintedArgb, PorterDuff.Mode.SRC_ATOP)
-                    }
-                    color = tintedArgb
-                    xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
-                }
-                canvas.drawRect(0f, 0f, sizeF, sizeF, tintPaint)
-                canvas.restoreToCount(fgLayer)
-                canvas.restore()
-
-                applyAntiAliasedShapeMask(canvas, shapePath)
-                canvas.restoreToCount(layerCount)
+                renderGrayscaleTint(canvas, rawDrawable, spec, shapePath, sizePx, sizeF)
             }
 
             else -> {
-                // Branch 3: Keep original icon colors
-                if (rawDrawable is AdaptiveIconDrawable) {
-                    val layerCount = canvas.saveLayer(0f, 0f, sizeF, sizeF, null)
-                    canvas.save()
-                    canvas.clipPath(shapePath)
-                    val layerSize = (sizeF * ADAPTIVE_BLEED_COMPENSATION).roundToInt()
-                    rawDrawable.background?.let { bg ->
-                        drawCenteredSquare(canvas, cloneDrawable(bg), sizePx, layerSize)
-                    }
-                    rawDrawable.foreground?.let { fg ->
-                        drawCenteredSquare(canvas, cloneDrawable(fg), sizePx, layerSize)
-                    }
-                    canvas.restore()
-
-                    applyAntiAliasedShapeMask(canvas, shapePath)
-                    canvas.restoreToCount(layerCount)
-                } else {
-                    val cloned = cloneDrawable(rawDrawable)
-                    drawCenteredAspectFit(canvas, cloned, sizePx, sizePx)
-                }
+                renderKeepOriginal(canvas, rawDrawable, shapePath, sizePx, sizeF)
             }
         }
 
         return output
+    }
+
+    private fun renderSmartExtract(
+        canvas: Canvas,
+        rawDrawable: Drawable,
+        spec: ResolvedIconPackSpec,
+        shapePath: Path,
+        sizePx: Int,
+        sizeF: Float,
+    ) {
+        val adaptiveForeground: Drawable? =
+            if (rawDrawable is AdaptiveIconDrawable) rawDrawable.foreground else null
+        val isTier2 = adaptiveForeground != null
+
+        val workBitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val workCanvas = Canvas(workBitmap)
+        if (isTier2) {
+            // Tier 2: Render ONLY adaptiveIcon.foreground onto a transparent bitmap,
+            // compensating for the 108dp/72dp adaptive bleed so the safe zone fills 0..sizePx.
+            val fg = cloneDrawable(adaptiveForeground!!)
+            val layerSize = (sizeF * ADAPTIVE_BLEED_COMPENSATION).roundToInt()
+            drawCenteredSquare(workCanvas, fg, sizePx, layerSize)
+        } else {
+            // Tier 3: Render legacy flat icon onto a transparent bitmap.
+            val legacy = cloneDrawable(rawDrawable)
+            drawCenteredAspectFit(workCanvas, legacy, sizePx, sizePx)
+        }
+
+        val pixels = IntArray(sizePx * sizePx)
+        workBitmap.getPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
+
+        val bgTolerance = computeBackgroundTolerance(spec.extractionContrast)
+        val stripped = stripUniformSolidFill(
+            pixels = pixels,
+            width = sizePx,
+            height = sizePx,
+            tolerance = bgTolerance,
+            checkInsetCorners = !isTier2,
+        )
+        val hasTransparentBorder = stripped || !hasOpaqueCorners(pixels, sizePx, sizePx)
+
+        convertToHighContrastAlphaMask(
+            pixels = pixels,
+            width = sizePx,
+            height = sizePx,
+            contrast = spec.extractionContrast,
+            hasTransparentBorder = hasTransparentBorder,
+        )
+
+        workBitmap.setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
+
+        val layerCount = canvas.saveLayer(0f, 0f, sizeF, sizeF, null)
+        drawBackgroundFill(canvas, shapePath, spec.backgroundArgb)
+
+        canvas.save()
+        canvas.clipPath(shapePath)
+
+        val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = createSrcInColorFilter(spec.foregroundArgb)
+        }
+
+        if (stripped) {
+            val contentBounds = findNonTransparentBounds(pixels, sizePx, sizePx)
+            if (contentBounds != null) {
+                val targetBox = (sizeF * spec.foregroundScale * EXTRACTED_LOGO_FIT_RATIO).roundToInt()
+                    .coerceAtLeast(1)
+                val bw = contentBounds.width().toFloat()
+                val bh = contentBounds.height().toFloat()
+                val scale = min(targetBox / bw, targetBox / bh)
+                val drawW = bw * scale
+                val drawH = bh * scale
+                val left = (sizeF - drawW) / 2f
+                val top = (sizeF - drawH) / 2f
+                val dstRect = RectF(left, top, left + drawW, top + drawH)
+                canvas.drawBitmap(workBitmap, contentBounds, dstRect, tintPaint)
+            } else {
+                val targetBox = sizeF * spec.foregroundScale
+                val offset = (sizeF - targetBox) / 2f
+                val dstRect = RectF(offset, offset, offset + targetBox, offset + targetBox)
+                canvas.drawBitmap(workBitmap, null, dstRect, tintPaint)
+            }
+        } else {
+            val targetBox = sizeF * spec.foregroundScale
+            val offset = (sizeF - targetBox) / 2f
+            val dstRect = RectF(offset, offset, offset + targetBox, offset + targetBox)
+            canvas.drawBitmap(workBitmap, null, dstRect, tintPaint)
+        }
+
+        canvas.restore()
+        applyAntiAliasedShapeMask(canvas, shapePath)
+        canvas.restoreToCount(layerCount)
+
+        workBitmap.recycle()
+    }
+
+    private fun renderGrayscaleTint(
+        canvas: Canvas,
+        rawDrawable: Drawable,
+        spec: ResolvedIconPackSpec,
+        shapePath: Path,
+        sizePx: Int,
+        sizeF: Float,
+    ) {
+        val layerCount = canvas.saveLayer(0f, 0f, sizeF, sizeF, null)
+        drawBackgroundFill(canvas, shapePath, spec.backgroundArgb)
+
+        canvas.save()
+        canvas.clipPath(shapePath)
+        val isAdaptiveForeground =
+            rawDrawable is AdaptiveIconDrawable && rawDrawable.foreground != null
+        val sourceDrawable = cloneDrawable(
+            if (rawDrawable is AdaptiveIconDrawable && rawDrawable.foreground != null) {
+                rawDrawable.foreground
+            } else {
+                rawDrawable
+            },
+        )
+
+        val grayscalePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            colorFilter = ColorMatrixColorFilter(
+                ColorMatrix().apply { setSaturation(0f) },
+            )
+        }
+        val fgLayer = canvas.saveLayer(0f, 0f, sizeF, sizeF, grayscalePaint)
+        if (isAdaptiveForeground) {
+            val layerSize =
+                (sizeF * spec.foregroundScale * ADAPTIVE_BLEED_COMPENSATION).roundToInt()
+            drawCenteredSquare(canvas, sourceDrawable, sizePx, layerSize)
+        } else {
+            val boxSize = (sizeF * spec.foregroundScale).roundToInt()
+            drawCenteredAspectFit(canvas, sourceDrawable, sizePx, boxSize)
+        }
+
+        val tintedArgb = ColorUtils.setAlphaComponent(spec.foregroundArgb, FALLBACK_TINT_ALPHA)
+        val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            colorFilter = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                BlendModeColorFilter(tintedArgb, BlendMode.SRC_ATOP)
+            } else {
+                @Suppress("DEPRECATION")
+                PorterDuffColorFilter(tintedArgb, PorterDuff.Mode.SRC_ATOP)
+            }
+            color = tintedArgb
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+        }
+        canvas.drawRect(0f, 0f, sizeF, sizeF, tintPaint)
+        canvas.restoreToCount(fgLayer)
+        canvas.restore()
+
+        applyAntiAliasedShapeMask(canvas, shapePath)
+        canvas.restoreToCount(layerCount)
+    }
+
+    private fun renderKeepOriginal(
+        canvas: Canvas,
+        rawDrawable: Drawable,
+        shapePath: Path,
+        sizePx: Int,
+        sizeF: Float,
+    ) {
+        if (rawDrawable is AdaptiveIconDrawable) {
+            val layerCount = canvas.saveLayer(0f, 0f, sizeF, sizeF, null)
+            canvas.save()
+            canvas.clipPath(shapePath)
+            val layerSize = (sizeF * ADAPTIVE_BLEED_COMPENSATION).roundToInt()
+            rawDrawable.background?.let { bg ->
+                drawCenteredSquare(canvas, cloneDrawable(bg), sizePx, layerSize)
+            }
+            rawDrawable.foreground?.let { fg ->
+                drawCenteredSquare(canvas, cloneDrawable(fg), sizePx, layerSize)
+            }
+            canvas.restore()
+
+            applyAntiAliasedShapeMask(canvas, shapePath)
+            canvas.restoreToCount(layerCount)
+        } else {
+            val cloned = cloneDrawable(rawDrawable)
+            drawCenteredAspectFit(canvas, cloned, sizePx, sizePx)
+        }
+    }
+
+    private fun createSrcInColorFilter(colorArgb: Int) =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            BlendModeColorFilter(colorArgb, BlendMode.SRC_IN)
+        } else {
+            @Suppress("DEPRECATION")
+            PorterDuffColorFilter(colorArgb, PorterDuff.Mode.SRC_IN)
+        }
+
+    private fun computeBackgroundTolerance(contrast: Float): Int =
+        (28f + contrast.coerceIn(0f, 1f) * 34f).roundToInt()
+
+    private fun hasOpaqueCorners(pixels: IntArray, width: Int, height: Int): Boolean {
+        if (width < 4 || height < 4) return false
+        val corners = intArrayOf(
+            pixels[1 * width + 1],
+            pixels[1 * width + (width - 2)],
+            pixels[(height - 2) * width + 1],
+            pixels[(height - 2) * width + (width - 2)],
+        )
+        var opaqueCount = 0
+        for (c in corners) {
+            if ((c ushr 24) >= OPAQUE_ALPHA_THRESHOLD) opaqueCount++
+        }
+        return opaqueCount >= 3
+    }
+
+    /**
+     * Detects a uniform solid background color from the 4 corners (optionally checking inset
+     * corners inside a rounded-square/circular legacy icon's opaque bounding box) and runs a
+     * border-seeded 4-neighbor BFS flood-fill to strip matching background pixels with soft edge
+     * feathering. Returns true if a background was detected and safely stripped.
+     */
+    private fun stripUniformSolidFill(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        tolerance: Int,
+        checkInsetCorners: Boolean,
+    ): Boolean {
+        if (width < 6 || height < 6) return false
+
+        val total = width * height
+        var opaqueCount = 0
+        for (px in pixels) {
+            if ((px ushr 24) >= ALPHA_LOW_THRESHOLD) opaqueCount++
+        }
+        if (opaqueCount == 0) return false
+
+        val outerCorners = intArrayOf(
+            pixels[1 * width + 1],
+            pixels[1 * width + (width - 2)],
+            pixels[(height - 2) * width + 1],
+            pixels[(height - 2) * width + (width - 2)],
+        )
+
+        var bgColor = detectUniformCornerColor(outerCorners, CORNER_UNIFORMITY_TOLERANCE)
+        if (bgColor == null && checkInsetCorners) {
+            val bounds = findNonTransparentBounds(pixels, width, height)
+            if (bounds != null && bounds.width() >= 10 && bounds.height() >= 10) {
+                val insetX = (bounds.width() * 0.18f).roundToInt().coerceAtLeast(1)
+                val insetY = (bounds.height() * 0.18f).roundToInt().coerceAtLeast(1)
+                val x0 = (bounds.left + insetX).coerceIn(0, width - 1)
+                val x1 = (bounds.right - 1 - insetX).coerceIn(0, width - 1)
+                val y0 = (bounds.top + insetY).coerceIn(0, height - 1)
+                val y1 = (bounds.bottom - 1 - insetY).coerceIn(0, height - 1)
+                val insetCorners = intArrayOf(
+                    pixels[y0 * width + x0],
+                    pixels[y0 * width + x1],
+                    pixels[y1 * width + x0],
+                    pixels[y1 * width + x1],
+                )
+                bgColor = detectUniformCornerColor(insetCorners, CORNER_UNIFORMITY_TOLERANCE)
+            }
+        }
+        if (bgColor == null) return false
+
+        val visited = BooleanArray(total)
+        val queue = IntArray(total)
+        var head = 0
+        var tail = 0
+
+        fun enqueueIfSeed(idx: Int) {
+            if (visited[idx]) return
+            val c = pixels[idx]
+            val a = c ushr 24
+            if (a < ALPHA_LOW_THRESHOLD || colorDistance(c, bgColor) <= tolerance) {
+                visited[idx] = true
+                queue[tail++] = idx
+            }
+        }
+
+        // Seed all 4 border edges
+        for (x in 0 until width) {
+            enqueueIfSeed(x)
+            enqueueIfSeed((height - 1) * width + x)
+        }
+        for (y in 1 until height - 1) {
+            enqueueIfSeed(y * width)
+            enqueueIfSeed(y * width + (width - 1))
+        }
+
+        while (head < tail) {
+            val idx = queue[head++]
+            val x = idx % width
+            val y = idx / width
+
+            if (x > 0) enqueueIfSeed(idx - 1)
+            if (x < width - 1) enqueueIfSeed(idx + 1)
+            if (y > 0) enqueueIfSeed(idx - width)
+            if (y < height - 1) enqueueIfSeed(idx + width)
+        }
+
+        var removedOpaque = 0
+        for (i in 0 until total) {
+            if (visited[i] && (pixels[i] ushr 24) >= ALPHA_LOW_THRESHOLD) {
+                removedOpaque++
+            }
+        }
+
+        // Safety guard: never erase almost the entire icon (e.g., solid single-color tile)
+        if (removedOpaque == 0 || removedOpaque.toFloat() / opaqueCount.toFloat() > MAX_REMOVAL_RATIO) {
+            return false
+        }
+
+        val softLimit = (tolerance * SOFT_EDGE_MULTIPLIER).coerceAtLeast(tolerance + 1f)
+        val tolF = tolerance.toFloat()
+
+        for (i in 0 until total) {
+            if (visited[i]) {
+                pixels[i] = 0
+            } else {
+                val c = pixels[i]
+                val a = c ushr 24
+                if (a >= ALPHA_LOW_THRESHOLD) {
+                    val x = i % width
+                    val y = i / width
+                    val touchesRemoved =
+                        (x > 0 && visited[i - 1]) ||
+                            (x < width - 1 && visited[i + 1]) ||
+                            (y > 0 && visited[i - width]) ||
+                            (y < height - 1 && visited[i + width])
+                    if (touchesRemoved) {
+                        val dist = colorDistance(c, bgColor).toFloat()
+                        if (dist < softLimit) {
+                            val feather = ((dist - tolF) / (softLimit - tolF)).coerceIn(0f, 1f)
+                            val newAlpha = (a * feather).roundToInt().coerceIn(0, 255)
+                            pixels[i] = (newAlpha shl 24) or (c and 0x00FFFFFF)
+                        }
+                    }
+                }
+            }
+        }
+
+        return true
+    }
+
+    private fun detectUniformCornerColor(corners: IntArray, maxSpread: Int): Int? {
+        var rSum = 0
+        var gSum = 0
+        var bSum = 0
+        val opaque = IntArray(4)
+        var count = 0
+        for (c in corners) {
+            if ((c ushr 24) >= OPAQUE_ALPHA_THRESHOLD) {
+                opaque[count++] = c
+                rSum += (c shr 16) and 0xFF
+                gSum += (c shr 8) and 0xFF
+                bSum += c and 0xFF
+            }
+        }
+        if (count < 3) return null
+        val avg = (0xFF shl 24) or
+            ((rSum / count) shl 16) or
+            ((gSum / count) shl 8) or
+            (bSum / count)
+        for (i in 0 until count) {
+            if (colorDistance(opaque[i], avg) > maxSpread) return null
+        }
+        return avg
+    }
+
+    /**
+     * Converts pixel RGB luminance and alpha into a clean high-contrast monochrome alpha mask
+     * (white RGB + computed alpha) ready to be tinted with `SRC_IN`.
+     */
+    private fun convertToHighContrastAlphaMask(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        contrast: Float,
+        hasTransparentBorder: Boolean,
+    ) {
+        val c = contrast.coerceIn(0f, 1f)
+        val total = width * height
+        val histogram = IntArray(256)
+        var visibleCount = 0
+
+        for (px in pixels) {
+            val a = px ushr 24
+            if (a >= VISIBLE_ALPHA_THRESHOLD) {
+                val r = (px shr 16) and 0xFF
+                val g = (px shr 8) and 0xFF
+                val b = px and 0xFF
+                val lum = (0.2126f * r + 0.7152f * g + 0.0722f * b).roundToInt().coerceIn(0, 255)
+                histogram[lum]++
+                visibleCount++
+            }
+        }
+        if (visibleCount == 0) return
+
+        val p05 = percentileFromHistogram(histogram, visibleCount, 0.05f) / 255f
+        val p50 = percentileFromHistogram(histogram, visibleCount, 0.50f) / 255f
+        val p95 = percentileFromHistogram(histogram, visibleCount, 0.95f) / 255f
+        val spread = p95 - p05
+        val coverage = visibleCount.toFloat() / total.toFloat()
+
+        // Flat single-color/monochrome silhouette: preserve original alpha shape with subtle gamma.
+        if (spread < FLAT_SILHOUETTE_SPREAD) {
+            val gamma = 0.78f + c * 0.54f
+            for (i in 0 until total) {
+                val a = pixels[i] ushr 24
+                if (a == 0) continue
+                val normA = (a / 255f).pow(gamma)
+                val outA = (normA * 255f).roundToInt().coerceIn(0, 255)
+                pixels[i] = (outA shl 24) or 0x00FFFFFF
+            }
+            return
+        }
+
+        val invertLuminance =
+            !hasTransparentBorder && coverage > 0.74f && p50 > 0.68f && p05 < 0.42f
+        val k = 2.5f + c * 9.5f
+        val pivot = 0.34f + c * 0.28f
+        val sig0 = sigmoid(0f, k, pivot)
+        val sig1 = sigmoid(1f, k, pivot)
+        val sigRange = (sig1 - sig0).coerceAtLeast(1e-4f)
+        val colorLogoFloor = (1f - c) * 0.28f
+
+        val savedOrigAlpha = IntArray(total)
+        var outAlphaSum = 0L
+
+        for (i in 0 until total) {
+            val px = pixels[i]
+            val origA = px ushr 24
+            savedOrigAlpha[i] = origA
+            if (origA == 0) continue
+
+            val r = (px shr 16) and 0xFF
+            val g = (px shr 8) and 0xFF
+            val b = px and 0xFF
+            val rawLum = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f
+
+            val stretched = ((rawLum - p05) / spread).coerceIn(0f, 1f)
+            val normLum = if (invertLuminance) 1f - stretched else stretched
+            val blended = if (invertLuminance) normLum else 0.30f * rawLum + 0.70f * normLum
+            var mapped = ((sigmoid(blended, k, pivot) - sig0) / sigRange).coerceIn(0f, 1f)
+
+            // Keep dark colored segments of multi-color logos on transparent backgrounds,
+            // while allowing near-black cutouts (< 0.16) to cut cleanly to 0.
+            if (hasTransparentBorder && !invertLuminance && rawLum >= 0.16f && mapped < colorLogoFloor) {
+                mapped = colorLogoFloor
+            }
+
+            val outA = ((origA / 255f) * mapped * 255f).roundToInt().coerceIn(0, 255)
+            pixels[i] = (outA shl 24) or 0x00FFFFFF
+            outAlphaSum += outA
+        }
+
+        // Safety net: if output ended up nearly blank, fall back to the original alpha silhouette.
+        val avgOutAlpha = outAlphaSum.toFloat() / visibleCount.toFloat()
+        if (avgOutAlpha < MIN_AVERAGE_OUTPUT_ALPHA) {
+            for (i in 0 until total) {
+                val origA = savedOrigAlpha[i]
+                pixels[i] = if (origA == 0) 0 else (origA shl 24) or 0x00FFFFFF
+            }
+        }
+    }
+
+    private fun sigmoid(x: Float, k: Float, pivot: Float): Float =
+        1f / (1f + exp(-k * (x - pivot)))
+
+    private fun percentileFromHistogram(histogram: IntArray, total: Int, fraction: Float): Int {
+        val target = (total * fraction).roundToInt().coerceIn(1, total)
+        var acc = 0
+        for (i in 0..255) {
+            acc += histogram[i]
+            if (acc >= target) return i
+        }
+        return 255
+    }
+
+    private fun findNonTransparentBounds(pixels: IntArray, width: Int, height: Int): Rect? {
+        var minX = width
+        var minY = height
+        var maxX = -1
+        var maxY = -1
+        for (y in 0 until height) {
+            val rowOffset = y * width
+            for (x in 0 until width) {
+                val a = pixels[rowOffset + x] ushr 24
+                if (a >= VISIBLE_ALPHA_THRESHOLD) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+        if (maxX < minX || maxY < minY) return null
+        return Rect(minX, minY, maxX + 1, maxY + 1)
     }
 
     private fun drawBackgroundFill(canvas: Canvas, shapePath: Path, backgroundArgb: Int) {
@@ -603,7 +1068,16 @@ class IconComposer @Inject constructor(
         private const val MAX_CACHE_ENTRIES = 256
         private const val MAX_EXTRACTED_SEEDS = 12
         private const val ADAPTIVE_BLEED_COMPENSATION = 108f / 72f
+        private const val EXTRACTED_LOGO_FIT_RATIO = 0.82f
         private const val FALLBACK_TINT_ALPHA = 0xD4
+        private const val OPAQUE_ALPHA_THRESHOLD = 200
+        private const val ALPHA_LOW_THRESHOLD = 32
+        private const val VISIBLE_ALPHA_THRESHOLD = 24
+        private const val CORNER_UNIFORMITY_TOLERANCE = 32
+        private const val SOFT_EDGE_MULTIPLIER = 1.45f
+        private const val MAX_REMOVAL_RATIO = 0.93f
+        private const val FLAT_SILHOUETTE_SPREAD = 0.14f
+        private const val MIN_AVERAGE_OUTPUT_ALPHA = 14f
         private val DEFAULT_FG_ARGB = Color.WHITE
         private val DEFAULT_BG_ARGB = Color.parseColor(CustomIconPackConfig.DEFAULT_BACKGROUND_HEX)
     }

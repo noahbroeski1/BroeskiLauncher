@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.broeski.launcher.data.model.AppIconOverrideMode
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.AppShortcutItem
@@ -64,11 +68,13 @@ import com.broeski.launcher.data.model.IconStyle
 import com.broeski.launcher.data.model.LauncherPage
 import com.broeski.launcher.ui.AppContextMenuState
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppContextMenuDialog(
     menuState: AppContextMenuState,
     iconStyle: IconStyle,
     isCustomIconPackEnabled: Boolean = false,
+    iconOverrideMode: AppIconOverrideMode = AppIconOverrideMode.AUTO,
     isPinnedFavorite: Boolean,
     isHidden: Boolean,
     activePolicy: AppPolicy?,
@@ -87,6 +93,7 @@ fun AppContextMenuDialog(
     onRename: () -> Unit,
     onToggleHide: () -> Unit,
     onSetChallenge: () -> Unit,
+    onSelectIconOverrideMode: ((AppIconOverrideMode) -> Unit)? = null,
     onMoveToFolder: (() -> Unit)? = null,
     onToggleDock: (() -> Unit)? = null,
     onMoveDockLeft: (() -> Unit)? = null,
@@ -360,6 +367,44 @@ fun AppContextMenuDialog(
                         },
                         onClick = onSetChallenge,
                     )
+                    if (isCustomIconPackEnabled &&
+                        !app.isPinnedShortcut &&
+                        onSelectIconOverrideMode != null
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "Icon: ${iconOverrideMode.displayName}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (iconOverrideMode != AppIconOverrideMode.AUTO) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    Color.White.copy(alpha = 0.78f)
+                                },
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                AppIconOverrideMode.entries.forEach { mode ->
+                                    FilterChip(
+                                        selected = iconOverrideMode == mode,
+                                        onClick = { onSelectIconOverrideMode(mode) },
+                                        label = {
+                                            Text(
+                                                text = mode.displayName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

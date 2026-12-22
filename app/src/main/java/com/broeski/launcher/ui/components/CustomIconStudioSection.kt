@@ -95,6 +95,11 @@ fun CustomIconStudioSection(
         draftScale = config.foregroundScale
     }
 
+    var draftExtractionContrast by remember { mutableFloatStateOf(config.extractionContrast) }
+    LaunchedEffect(config.extractionContrast) {
+        draftExtractionContrast = config.extractionContrast
+    }
+
     var editingColorTarget by remember { mutableStateOf<EditingColorTarget?>(null) }
     var isSavePresetDialogOpen by remember { mutableStateOf(false) }
 
@@ -108,10 +113,11 @@ fun CustomIconStudioSection(
         )
     }
 
-    val effectivePreviewConfig = remember(config, draftScale) {
+    val effectivePreviewConfig = remember(config, draftScale, draftExtractionContrast) {
         config.copy(
             isEnabled = true,
             foregroundScale = draftScale,
+            extractionContrast = draftExtractionContrast,
         )
     }
 
@@ -144,7 +150,7 @@ fun CustomIconStudioSection(
                     color = Color.White,
                 )
                 Text(
-                    text = "Generate cohesive Material 3 icons from adaptive monochrome layers.",
+                    text = "Generate cohesive Material 3 icons using monochrome layers or smart logo extraction.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.7f),
                 )
@@ -493,10 +499,10 @@ fun CustomIconStudioSection(
             }
         }
 
-        // Legacy fallback mode
+        // Fallback mode
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                text = "Legacy / Non-Monochrome Icons",
+                text = "Fallback Mode",
                 style = MaterialTheme.typography.titleSmall,
                 color = Color.White,
             )
@@ -514,6 +520,8 @@ fun CustomIconStudioSection(
             }
             Text(
                 text = when (config.fallbackForLegacyIcons) {
+                    LegacyIconFallback.SMART_EXTRACT ->
+                        "Isolates logos from adaptive foregrounds or flat icons by stripping solid backgrounds and boosting contrast."
                     LegacyIconFallback.GRAYSCALE_TINT ->
                         "Desaturates and tints icons that lack an Android 13+ monochrome layer."
                     LegacyIconFallback.KEEP_ORIGINAL ->
@@ -522,6 +530,52 @@ fun CustomIconStudioSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.White.copy(alpha = 0.65f),
             )
+        }
+
+        if (config.fallbackForLegacyIcons == LegacyIconFallback.SMART_EXTRACT) {
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Extraction Contrast",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                    )
+                    Text(
+                        text = "${(draftExtractionContrast * 100f).roundToInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Slider(
+                    value = draftExtractionContrast,
+                    onValueChange = { draftExtractionContrast = it },
+                    onValueChangeFinished = {
+                        onUpdateConfig { it.copy(extractionContrast = draftExtractionContrast) }
+                    },
+                    valueRange = CustomIconPackConfig.MIN_EXTRACTION_CONTRAST..
+                        CustomIconPackConfig.MAX_EXTRACTION_CONTRAST,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Softer (Thicker)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.55f),
+                    )
+                    Text(
+                        text = "Sharper (Thinner)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.55f),
+                    )
+                }
+            }
         }
 
         HorizontalDivider(color = Color.White.copy(alpha = 0.12f))

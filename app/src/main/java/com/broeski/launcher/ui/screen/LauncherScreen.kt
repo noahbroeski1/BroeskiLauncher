@@ -67,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.broeski.launcher.data.model.AppIconOverrideMode
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.AppShortcutItem
@@ -152,6 +153,7 @@ fun LauncherScreen(
         isHidden: Boolean,
         isPinnedFavorite: Boolean,
     ) -> Unit,
+    onSetAppIconOverrideMode: (appKey: String, mode: AppIconOverrideMode) -> Unit,
     onSaveAppPolicy: (AppPolicy) -> Unit,
     onResetAppPolicyCooldown: (String) -> Unit,
     onToggleFolderExpanded: (folderId: String, isExpanded: Boolean) -> Unit,
@@ -878,6 +880,7 @@ fun LauncherScreen(
             menuState = menuState,
             iconStyle = activeTheme.iconStyle,
             isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
+            iconOverrideMode = override?.iconOverrideMode ?: AppIconOverrideMode.AUTO,
             isPinnedFavorite = isPinnedFavorite,
             isHidden = isHidden,
             activePolicy = uiState.appPolicies[app.policyKey],
@@ -921,6 +924,9 @@ fun LauncherScreen(
             onSetChallenge = {
                 onDismissAppContextMenu()
                 appForPolicyConfig = app
+            },
+            onSelectIconOverrideMode = { mode ->
+                onSetAppIconOverrideMode(app.appKey, mode)
             },
             onMoveToFolder = {
                 onDismissAppContextMenu()

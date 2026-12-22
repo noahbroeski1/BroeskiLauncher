@@ -255,6 +255,13 @@ class MainActivity : ComponentActivity() {
                                     useActiveLayout = true,
                                 )
                             },
+                            onSetAppIconOverrideMode = { appKey, mode ->
+                                viewModel.onSetAppIconOverrideMode(
+                                    appKey = appKey,
+                                    mode = mode,
+                                    useActiveLayout = true,
+                                )
+                            },
                             onSaveAppPolicy = viewModel::onSaveAppPolicy,
                             onResetAppPolicyCooldown = viewModel::onResetAppPolicyCooldown,
                             onToggleFolderExpanded = viewModel::onToggleDrawerFolderExpanded,

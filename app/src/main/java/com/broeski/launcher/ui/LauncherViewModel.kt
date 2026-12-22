@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.broeski.launcher.data.font.FontLoader
 import com.broeski.launcher.data.iconpack.IconComposer
 import com.broeski.launcher.data.iconpack.IconPackManager
+import com.broeski.launcher.data.model.AppIconOverrideMode
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppOverride
 import com.broeski.launcher.data.model.AppPolicy
@@ -157,10 +158,12 @@ class LauncherViewModel @Inject constructor(
         }
         viewModelScope.launch {
             appRepository.observeAppChanges().collect {
+                val activeTheme = _uiState.value.activeTheme
                 loadApps(
                     forceRefresh = true,
-                    iconPackPackageName = _uiState.value.activeTheme.iconPackPackageName,
-                    customIconPackConfig = _uiState.value.activeTheme.customIconPack,
+                    iconPackPackageName = activeTheme.iconPackPackageName,
+                    customIconPackConfig = activeTheme.customIconPack,
+                    appIconOverrides = extractIconOverrides(activeTheme),
                 )
                 refreshIconPacks()
             }
@@ -277,8 +280,10 @@ class LauncherViewModel @Inject constructor(
 
         val targetIconPack = activeTheme.iconPackPackageName
         val targetCustomPack = activeTheme.customIconPack
+        val targetIconOverrides = extractIconOverrides(activeTheme)
         val targetCustomPackHash = if (targetCustomPack.isEnabled) {
-            iconComposer.resolveSpec(targetCustomPack).configHash
+            31 * iconComposer.resolveSpec(targetCustomPack).baseConfigHash +
+                targetIconOverrides.hashCode()
         } else {
             null
         }
@@ -290,16 +295,25 @@ class LauncherViewModel @Inject constructor(
                 forceRefresh = false,
                 iconPackPackageName = targetIconPack,
                 customIconPackConfig = targetCustomPack,
+                appIconOverrides = targetIconOverrides,
             )
         } else {
             reapplyOverrides(activeTheme)
         }
     }
 
+    private fun extractIconOverrides(theme: LauncherTheme): Map<String, AppIconOverrideMode> =
+        theme.appOverrides.mapNotNull { (key, override) ->
+            override.iconOverrideMode
+                .takeIf { it != AppIconOverrideMode.AUTO }
+                ?.let { key to it }
+        }.toMap()
+
     private fun loadApps(
         forceRefresh: Boolean,
         iconPackPackageName: String?,
         customIconPackConfig: CustomIconPackConfig? = _uiState.value.activeTheme.customIconPack,
+        appIconOverrides: Map<String, AppIconOverrideMode> = extractIconOverrides(_uiState.value.activeTheme),
     ) {
         val shouldDebounce = hasLoadedAppsOnce && !forceRefresh && customIconPackConfig?.isEnabled == true
         loadAppsJob?.cancel()
@@ -309,11 +323,15 @@ class LauncherViewModel @Inject constructor(
             }
             val effectiveHash = customIconPackConfig
                 ?.takeIf { it.isEnabled }
-                ?.let { iconComposer.resolveSpec(it).configHash }
+                ?.let {
+                    31 * iconComposer.resolveSpec(it).baseConfigHash +
+                        appIconOverrides.hashCode()
+                }
             val apps = appRepository.getInstalledApps(
                 forceRefresh = forceRefresh,
                 iconPackPackageName = iconPackPackageName,
                 customIconPackConfig = customIconPackConfig,
+                appIconOverrides = appIconOverrides,
             )
             cachedRawSystemApps = apps
             loadedIconPackPackage = iconPackPackageName
@@ -409,6 +427,12 @@ class LauncherViewModel @Inject constructor(
         }
 
         _uiState.update { state ->
+            val updatedContextMenu = state.contextMenu?.let { menu ->
+                val refreshedApp = transformed.firstOrNull {
+                    it.appKey == menu.app.appKey && it.userHandle == menu.app.userHandle
+                }
+                if (refreshedApp != null) menu.copy(app = refreshedApp) else menu
+            }
             state.copy(
                 isLoading = false,
                 rawApps = transformed,
@@ -421,6 +445,7 @@ class LauncherViewModel @Inject constructor(
                 customOrderByKey = cachedCustomOrderByKey,
                 appUsageMetricsByPackage = cachedUsageMetrics,
                 dockApps = resolvedDockApps,
+                contextMenu = updatedContextMenu,
                 promoOffenders = resolvePromoOffenders(cachedPromoOffenderStats, transformed),
                 resolvedHomeGridItems = resolveHomeGridItems(
                     gridItems = state.homeGridItems,
@@ -1157,7 +1182,11 @@ class LauncherViewModel @Inject constructor(
     suspend fun composeCustomIconPreviews(
         apps: List<AppInfo>,
         config: CustomIconPackConfig,
-    ): Map<String, ImageBitmap> = iconComposer.composePreviewIcons(apps, config)
+    ): Map<String, ImageBitmap> = iconComposer.composePreviewIcons(
+        apps = apps,
+        config = config,
+        appIconOverrides = extractIconOverrides(_uiState.value.editingTheme),
+    )
 
     fun resolveCustomColorArgb(colorSpec: String, fallbackArgb: Int): Int =
         iconComposer.resolveColorArgb(colorSpec, fallbackArgb)
@@ -1455,15 +1484,43 @@ class LauncherViewModel @Inject constructor(
         viewModelScope.launch {
             themeRepository.updateTheme(target) { theme ->
                 val updatedOverrides = theme.appOverrides.toMutableMap()
+                val existingIconMode = updatedOverrides[appKey]?.iconOverrideMode
+                    ?: AppIconOverrideMode.AUTO
                 val override = AppOverride(
                     customLabel = customLabel?.trim()?.takeIf { it.isNotEmpty() },
                     isHidden = isHidden,
                     isPinnedFavorite = isPinnedFavorite,
+                    iconOverrideMode = existingIconMode,
                 )
                 if (override.isDefault) {
                     updatedOverrides.remove(appKey)
                 } else {
                     updatedOverrides[appKey] = override
+                }
+                theme.copy(appOverrides = updatedOverrides)
+            }
+        }
+    }
+
+    fun onSetAppIconOverrideMode(
+        appKey: String,
+        mode: AppIconOverrideMode,
+        useActiveLayout: Boolean = true,
+    ) {
+        val target = if (useActiveLayout) {
+            currentActiveTarget()
+        } else {
+            currentEditingTarget()
+        }
+        viewModelScope.launch {
+            themeRepository.updateTheme(target) { theme ->
+                val updatedOverrides = theme.appOverrides.toMutableMap()
+                val existing = updatedOverrides[appKey] ?: AppOverride()
+                val updated = existing.copy(iconOverrideMode = mode)
+                if (updated.isDefault) {
+                    updatedOverrides.remove(appKey)
+                } else {
+                    updatedOverrides[appKey] = updated
                 }
                 theme.copy(appOverrides = updatedOverrides)
             }

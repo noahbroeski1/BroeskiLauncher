@@ -22,6 +22,7 @@ import com.broeski.launcher.data.iconpack.IconComposer
 import com.broeski.launcher.data.iconpack.IconPackManager
 import com.broeski.launcher.data.iconpack.LoadedIconPack
 import com.broeski.launcher.data.iconpack.ResolvedIconPackSpec
+import com.broeski.launcher.data.model.AppIconOverrideMode
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppShortcutItem
 import com.broeski.launcher.data.model.CustomIconPackConfig
@@ -59,6 +60,7 @@ class AndroidAppRepository @Inject constructor(
         forceRefresh: Boolean,
         iconPackPackageName: String?,
         customIconPackConfig: CustomIconPackConfig?,
+        appIconOverrides: Map<String, AppIconOverrideMode>,
     ): List<AppInfo> =
         withContext(ioDispatcher) {
             if (forceRefresh) {
@@ -71,7 +73,7 @@ class AndroidAppRepository @Inject constructor(
                 ?.takeIf { it.isEnabled }
                 ?.let { iconComposer.resolveSpec(it) }
             if (resolvedCustomSpec != null) {
-                iconComposer.invalidateOtherConfigs(resolvedCustomSpec.configHash)
+                iconComposer.invalidateOtherConfigs(resolvedCustomSpec.baseConfigHash)
             }
 
             val iconPack = if (resolvedCustomSpec == null) {
@@ -92,6 +94,7 @@ class AndroidAppRepository @Inject constructor(
                 iconPack = iconPack,
                 iconPackPackageName = iconPackPackageName,
                 customSpec = resolvedCustomSpec,
+                appIconOverrides = appIconOverrides,
                 seenKeys = seenKeys,
                 out = apps,
             )
@@ -101,6 +104,7 @@ class AndroidAppRepository @Inject constructor(
                     iconPack = iconPack,
                     iconPackPackageName = iconPackPackageName,
                     customSpec = resolvedCustomSpec,
+                    appIconOverrides = appIconOverrides,
                     seenKeys = seenKeys,
                     out = apps,
                 )
@@ -115,6 +119,7 @@ class AndroidAppRepository @Inject constructor(
         iconPack: LoadedIconPack?,
         iconPackPackageName: String?,
         customSpec: ResolvedIconPackSpec?,
+        appIconOverrides: Map<String, AppIconOverrideMode>,
         seenKeys: MutableSet<Pair<ComponentName, UserHandle>>,
         out: MutableList<AppInfo>,
     ): Boolean {
@@ -136,9 +141,12 @@ class AndroidAppRepository @Inject constructor(
 
                 val label = info.label?.toString()?.trim().takeUnless { it.isNullOrEmpty() } ?: pkg
                 val icon = if (customSpec != null) {
+                    val overrideMode = appIconOverrides[component.flattenToShortString()]
+                        ?: appIconOverrides[pkg]
+                        ?: AppIconOverrideMode.AUTO
                     iconComposer.composeIconBlocking(
                         packageName = pkg,
-                        spec = customSpec,
+                        spec = customSpec.withAppOverride(overrideMode),
                         componentName = component,
                         userHandle = info.user,
                         drawableProvider = { info.getIcon(0) },
@@ -172,6 +180,7 @@ class AndroidAppRepository @Inject constructor(
         iconPack: LoadedIconPack?,
         iconPackPackageName: String?,
         customSpec: ResolvedIconPackSpec?,
+        appIconOverrides: Map<String, AppIconOverrideMode>,
         seenKeys: MutableSet<Pair<ComponentName, UserHandle>>,
         out: MutableList<AppInfo>,
     ) {
@@ -201,9 +210,12 @@ class AndroidAppRepository @Inject constructor(
             val label = resolveInfo.loadLabel(packageManager)?.toString()?.trim()
                 .takeUnless { it.isNullOrEmpty() } ?: pkg
             val icon = if (customSpec != null) {
+                val overrideMode = appIconOverrides[component.flattenToShortString()]
+                    ?: appIconOverrides[pkg]
+                    ?: AppIconOverrideMode.AUTO
                 iconComposer.composeIconBlocking(
                     packageName = pkg,
-                    spec = customSpec,
+                    spec = customSpec.withAppOverride(overrideMode),
                     componentName = component,
                     userHandle = currentUser,
                     drawableProvider = { resolveInfo.loadIcon(packageManager) },

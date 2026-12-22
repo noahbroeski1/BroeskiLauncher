@@ -1,5 +1,6 @@
 package com.broeski.launcher.data.repository
 
+import com.broeski.launcher.data.model.AppIconOverrideMode
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppShortcutItem
 import com.broeski.launcher.data.model.CustomIconPackConfig
@@ -10,6 +11,7 @@ interface AppRepository {
         forceRefresh: Boolean = false,
         iconPackPackageName: String? = null,
         customIconPackConfig: CustomIconPackConfig? = null,
+        appIconOverrides: Map<String, AppIconOverrideMode> = emptyMap(),
     ): List<AppInfo>
     fun observeAppChanges(): Flow<Unit>
     fun launchApp(app: AppInfo): Boolean

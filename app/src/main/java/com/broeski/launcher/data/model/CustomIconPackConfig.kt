@@ -14,8 +14,16 @@ enum class CustomIconShape(val displayName: String) {
 
 @Serializable
 enum class LegacyIconFallback(val displayName: String) {
+    SMART_EXTRACT("Smart Extract"),
     GRAYSCALE_TINT("Grayscale Tint"),
     KEEP_ORIGINAL("Keep Original"),
+}
+
+@Serializable
+enum class AppIconOverrideMode(val displayName: String) {
+    AUTO("Auto"),
+    SMART_EXTRACT("Smart Extract"),
+    ORIGINAL("Original"),
 }
 
 @Serializable
@@ -51,18 +59,26 @@ data class CustomIconPackConfig(
     val backgroundColorHex: String = DEFAULT_BACKGROUND_HEX,
     val iconShape: CustomIconShape = CustomIconShape.SQUIRCLE,
     val foregroundScale: Float = DEFAULT_FOREGROUND_SCALE,
-    val fallbackForLegacyIcons: LegacyIconFallback = LegacyIconFallback.GRAYSCALE_TINT,
+    val fallbackForLegacyIcons: LegacyIconFallback = LegacyIconFallback.SMART_EXTRACT,
+    val extractionContrast: Float = DEFAULT_EXTRACTION_CONTRAST,
 ) {
     fun sanitized(): CustomIconPackConfig = copy(
         foregroundColorHex = normalizeColorSpec(foregroundColorHex, DEFAULT_FOREGROUND_HEX),
         backgroundColorHex = normalizeColorSpec(backgroundColorHex, DEFAULT_BACKGROUND_HEX),
         foregroundScale = foregroundScale.coerceIn(MIN_FOREGROUND_SCALE, MAX_FOREGROUND_SCALE),
+        extractionContrast = extractionContrast.coerceIn(
+            MIN_EXTRACTION_CONTRAST,
+            MAX_EXTRACTION_CONTRAST,
+        ),
     )
 
     companion object {
         const val MIN_FOREGROUND_SCALE = 0.56f
         const val MAX_FOREGROUND_SCALE = 0.84f
         const val DEFAULT_FOREGROUND_SCALE = 0.68f
+        const val MIN_EXTRACTION_CONTRAST = 0.0f
+        const val MAX_EXTRACTION_CONTRAST = 1.0f
+        const val DEFAULT_EXTRACTION_CONTRAST = 0.5f
         const val DEFAULT_FOREGROUND_HEX = "#FFFFFF"
         const val DEFAULT_BACKGROUND_HEX = "#1E1F29"
 
