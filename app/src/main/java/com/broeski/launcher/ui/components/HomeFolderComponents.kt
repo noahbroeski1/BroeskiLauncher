@@ -6,12 +6,15 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,6 +79,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -103,6 +107,7 @@ import com.broeski.launcher.data.model.LauncherPage
 import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.WidgetDisplayTarget
 import kotlin.math.hypot
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class ActiveFolderExtractDragState(
     val folderId: String,
@@ -348,19 +353,17 @@ fun HomeGridFolderTile(
     customIconForegroundArgb: Int?,
     isHighlighted: Boolean,
     isMergeTarget: Boolean,
-    isClickEnabled: Boolean,
-    onClick: () -> Unit,
+    interactionSource: MutableInteractionSource,
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .clip(RoundedCornerShape(18.dp))
             .background(
                 color = if (isHighlighted) Color.White.copy(alpha = 0.14f) else Color.Transparent,
                 shape = RoundedCornerShape(18.dp),
             )
-            .then(
-                if (isClickEnabled) Modifier.clickable(onClick = onClick) else Modifier,
-            )
+            .indication(interactionSource, LocalIndication.current)
             .padding(horizontal = 4.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -422,7 +425,9 @@ fun HomeFolderOverlay(
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
-    val touchSlop = LocalViewConfiguration.current.touchSlop
+    val viewConfig = LocalViewConfiguration.current
+    val touchSlop = viewConfig.touchSlop
+    val longPressTimeoutMs = viewConfig.longPressTimeoutMillis
     val isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled
     val monochromeFilter = remember {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
@@ -631,6 +636,9 @@ fun HomeFolderOverlay(
                                 }
                                 val isBeingExtracted = activeExtractDrag?.app?.appKey == app.appKey &&
                                     activeExtractDrag.folderId == folder.folderId
+                                val interactionSource = remember(folder.folderId, item.packageOrKey) {
+                                    MutableInteractionSource()
+                                }
 
                                 Box(
                                     modifier = Modifier
@@ -642,75 +650,122 @@ fun HomeFolderOverlay(
                                             tileCoords = coords
                                         }
                                         .pointerInput(folder.folderId, item.packageOrKey) {
-                                            var startRoot = Offset.Zero
-                                            var startedDrag = false
-                                            var hasLeft = false
-                                            detectDragGesturesAfterLongPress(
-                                                onDragStart = { startLocal ->
-                                                    startedDrag = false
-                                                    hasLeft = false
-                                                    val coords = tileCoords
-                                                    startRoot = if (coords != null && coords.isAttached) {
-                                                        coords.localToRoot(startLocal)
-                                                    } else {
-                                                        startLocal
-                                                    }
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                },
-                                                onDrag = { change, _ ->
-                                                    change.consume()
-                                                    val coords = tileCoords
-                                                    val currentRoot = if (coords != null && coords.isAttached) {
-                                                        coords.localToRoot(change.position)
-                                                    } else {
-                                                        change.position
-                                                    }
-                                                    if (!startedDrag) {
-                                                        if (hypot(currentRoot.x - startRoot.x, currentRoot.y - startRoot.y) > touchSlop) {
-                                                            startedDrag = true
-                                                            hasLeft = folderCardBoundsInRoot.width > 0f &&
-                                                                !folderCardBoundsInRoot.contains(currentRoot)
-                                                            currentOnExtractDragStart(
-                                                                ActiveFolderExtractDragState(
-                                                                    folderId = currentFolder.folderId,
-                                                                    folderGridItemId = folderGridItemId,
-                                                                    app = app,
-                                                                    isShortcut = item.isShortcut,
-                                                                    currentRootPosition = currentRoot,
-                                                                    hasLeftFolderCard = hasLeft,
-                                                                ),
-                                                            )
-                                                        }
-                                                    } else {
-                                                        if (!hasLeft &&
-                                                            folderCardBoundsInRoot.width > 0f &&
-                                                            !folderCardBoundsInRoot.contains(currentRoot)
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown(requireUnconsumed = true)
+                                                down.consume()
+
+                                                val press = PressInteraction.Press(down.position)
+                                                interactionSource.tryEmit(press)
+
+                                                val downLocalPos = down.position
+                                                var lastLocalPos = downLocalPos
+                                                var liftedBeforeTimeout = false
+                                                var cancelledBeforeTimeout = false
+
+                                                val waitResult = withTimeoutOrNull(longPressTimeoutMs) {
+                                                    while (true) {
+                                                        val event = awaitPointerEvent(PointerEventPass.Main)
+                                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                                        if (change == null ||
+                                                            change.isConsumed ||
+                                                            event.changes.count { it.pressed } > 1
                                                         ) {
-                                                            hasLeft = true
+                                                            cancelledBeforeTimeout = true
+                                                            break
                                                         }
-                                                        currentOnExtractDragMove(currentRoot, hasLeft)
+                                                        if (!change.pressed) {
+                                                            change.consume()
+                                                            liftedBeforeTimeout = true
+                                                            break
+                                                        }
+                                                        lastLocalPos = change.position
+                                                        if (hypot(change.position.x - downLocalPos.x, change.position.y - downLocalPos.y) > touchSlop) {
+                                                            cancelledBeforeTimeout = true
+                                                            break
+                                                        }
                                                     }
-                                                },
-                                                onDragEnd = {
-                                                    if (startedDrag) {
-                                                        startedDrag = false
-                                                        currentOnExtractDragEnd()
-                                                    } else {
-                                                        commitTitleEdit()
-                                                        currentOnAppLongPressInFolder(
-                                                            currentFolder.folderId,
-                                                            currentFolder.name,
-                                                            app,
-                                                        )
+                                                }
+
+                                                if (liftedBeforeTimeout) {
+                                                    interactionSource.tryEmit(PressInteraction.Release(press))
+                                                    commitTitleEdit()
+                                                    onDismiss()
+                                                    currentOnLaunchApp(app)
+                                                    return@awaitEachGesture
+                                                }
+
+                                                interactionSource.tryEmit(PressInteraction.Cancel(press))
+                                                if (cancelledBeforeTimeout || waitResult != null) return@awaitEachGesture
+
+                                                val startCoords = tileCoords
+                                                val startRoot = if (startCoords != null && startCoords.isAttached) {
+                                                    startCoords.localToRoot(lastLocalPos)
+                                                } else {
+                                                    lastLocalPos
+                                                }
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+
+                                                var startedDrag = false
+                                                var hasLeft = false
+                                                var completed = false
+                                                try {
+                                                    while (true) {
+                                                        val event = awaitPointerEvent(PointerEventPass.Main)
+                                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                        val activeCoords = tileCoords
+                                                        val currentRoot = if (activeCoords != null && activeCoords.isAttached) {
+                                                            activeCoords.localToRoot(change.position)
+                                                        } else {
+                                                            change.position
+                                                        }
+                                                        if (!change.pressed) {
+                                                            change.consume()
+                                                            completed = true
+                                                            if (startedDrag) {
+                                                                currentOnExtractDragEnd()
+                                                            } else {
+                                                                commitTitleEdit()
+                                                                currentOnAppLongPressInFolder(
+                                                                    currentFolder.folderId,
+                                                                    currentFolder.name,
+                                                                    app,
+                                                                )
+                                                            }
+                                                            break
+                                                        }
+                                                        change.consume()
+                                                        if (!startedDrag) {
+                                                            if (hypot(currentRoot.x - startRoot.x, currentRoot.y - startRoot.y) > touchSlop) {
+                                                                startedDrag = true
+                                                                hasLeft = folderCardBoundsInRoot.width > 0f &&
+                                                                    !folderCardBoundsInRoot.contains(currentRoot)
+                                                                currentOnExtractDragStart(
+                                                                    ActiveFolderExtractDragState(
+                                                                        folderId = currentFolder.folderId,
+                                                                        folderGridItemId = folderGridItemId,
+                                                                        app = app,
+                                                                        isShortcut = item.isShortcut,
+                                                                        currentRootPosition = currentRoot,
+                                                                        hasLeftFolderCard = hasLeft,
+                                                                    ),
+                                                                )
+                                                            }
+                                                        } else {
+                                                            if (!hasLeft &&
+                                                                folderCardBoundsInRoot.width > 0f &&
+                                                                !folderCardBoundsInRoot.contains(currentRoot)
+                                                            ) {
+                                                                hasLeft = true
+                                                            }
+                                                            currentOnExtractDragMove(currentRoot, hasLeft)
+                                                        }
                                                     }
-                                                },
-                                                onDragCancel = {
-                                                    if (startedDrag) {
-                                                        startedDrag = false
+                                                } finally {
+                                                    if (!completed && startedDrag) {
                                                         currentOnExtractDragCancel()
                                                     }
-                                                },
-                                            )
+                                                }
+                                            }
                                         },
                                 ) {
                                     FolderOverlayAppTile(
@@ -720,12 +775,7 @@ fun HomeFolderOverlay(
                                         isCustomIconPackEnabled = isCustomIconPackEnabled,
                                         isPolicyActive = appPolicies[app.policyKey]?.isActivePolicy == true,
                                         usageBadge = resolveUsageBadge(app),
-                                        isClickEnabled = activeExtractDrag == null,
-                                        onClick = {
-                                            commitTitleEdit()
-                                            onDismiss()
-                                            currentOnLaunchApp(app)
-                                        },
+                                        interactionSource = interactionSource,
                                     )
                                 }
                             }
@@ -748,16 +798,13 @@ private fun FolderOverlayAppTile(
     isCustomIconPackEnabled: Boolean,
     isPolicyActive: Boolean,
     usageBadge: String?,
-    isClickEnabled: Boolean,
-    onClick: () -> Unit,
+    interactionSource: MutableInteractionSource,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .then(
-                if (isClickEnabled) Modifier.clickable(onClick = onClick) else Modifier,
-            )
+            .indication(interactionSource, LocalIndication.current)
             .padding(horizontal = 4.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,

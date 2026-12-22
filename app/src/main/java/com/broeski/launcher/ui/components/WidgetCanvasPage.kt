@@ -13,7 +13,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -44,6 +46,7 @@ fun WidgetCanvasPage(
     resizingGridItemId: String?,
     movingGridItem: HomeGridItemUi?,
     activeGridDrag: ActiveGridDragState?,
+    armedGridItemId: String?,
     dropPreview: GridDropPreview?,
     confirmedMergeTargetId: String?,
     customIconBackgroundArgb: Int?,
@@ -52,6 +55,7 @@ fun WidgetCanvasPage(
     hoveredDropCell: Pair<Int, Int>?,
     isDraggingExternalApp: Boolean,
     onGridMetricsChanged: (HomeGridDropMetrics) -> Unit,
+    onItemLongPressArmedChanged: (String?) -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
     onOpenHomeFolder: (HomeGridItemUi) -> Unit,
     onOpenAppGridContextMenu: (HomeGridItemUi, AppInfo) -> Unit,
@@ -82,17 +86,23 @@ fun WidgetCanvasPage(
             density = activeTheme.homeGridDensity,
         )
     }
-    val isGridDragOrMoveActive = movingGridItem != null || activeGridDrag != null
+    val isGridDragOrMoveActive = movingGridItem != null || activeGridDrag != null || armedGridItemId != null
     val gesturesEnabled = resizingGridItemId == null && !isDraggingExternalApp && !isGridDragOrMoveActive
+    val currentGesturesEnabled by rememberUpdatedState(gesturesEnabled)
+    val currentOnEmptySpaceLongPress by rememberUpdatedState(onEmptySpaceLongPress)
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .swipeDownNotificationGesture(enabled = gesturesEnabled, onTrigger = onSwipeDown)
-            .pointerInput(onEmptySpaceLongPress, gesturesEnabled) {
-                if (gesturesEnabled) {
-                    detectTapGestures(onLongPress = { onEmptySpaceLongPress() })
-                }
+            .pointerInput(page.pageId) {
+                detectTapGestures(
+                    onLongPress = {
+                        if (currentGesturesEnabled) {
+                            currentOnEmptySpaceLongPress()
+                        }
+                    },
+                )
             }
             .padding(horizontal = 20.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -145,6 +155,7 @@ fun WidgetCanvasPage(
             resizingGridItemId = resizingGridItemId,
             movingGridItem = movingGridItem,
             activeGridDrag = activeGridDrag,
+            armedGridItemId = armedGridItemId,
             dropPreview = dropPreview,
             confirmedMergeTargetId = confirmedMergeTargetId,
             customIconBackgroundArgb = customIconBackgroundArgb,
@@ -153,6 +164,7 @@ fun WidgetCanvasPage(
             hoveredDropCell = hoveredDropCell,
             isDraggingExternalApp = isDraggingExternalApp,
             onGridMetricsChanged = onGridMetricsChanged,
+            onItemLongPressArmedChanged = onItemLongPressArmedChanged,
             onLaunchApp = onLaunchApp,
             onOpenHomeFolder = onOpenHomeFolder,
             onOpenAppGridContextMenu = onOpenAppGridContextMenu,

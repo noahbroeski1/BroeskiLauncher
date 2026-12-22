@@ -1,5 +1,8 @@
 package com.broeski.launcher.ui.components
 
+import android.appwidget.AppWidgetHostView
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
@@ -7,7 +10,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,11 +65,12 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.broeski.launcher.data.model.WidgetStackUi
-import com.broeski.launcher.system.LauncherAppWidgetHostView
 import com.broeski.launcher.system.LauncherWidgetHost
+import com.broeski.launcher.system.WidgetDragHostContainer
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -77,96 +83,25 @@ fun WidgetStackCard(
     modifier: Modifier = Modifier,
     isInteractionBlocked: Boolean = false,
     isBeingDragged: Boolean = false,
+    isArmedForDrag: Boolean = false,
     isEditing: Boolean = false,
+    onLongPressArmedChanged: ((Boolean) -> Unit)? = null,
     onLongPressDragStart: ((startRootPos: Offset, currentRootPos: Offset) -> Unit)? = null,
     onLongPressDragMove: ((currentRootPos: Offset) -> Unit)? = null,
     onLongPressDragEnd: (() -> Unit)? = null,
     onLongPressDragCancel: (() -> Unit)? = null,
 ) {
     val currentOnLongPress by rememberUpdatedState(onLongPressStack)
-    val currentOnDragStart by rememberUpdatedState(onLongPressDragStart)
-    val currentOnDragMove by rememberUpdatedState(onLongPressDragMove)
-    val currentOnDragEnd by rememberUpdatedState(onLongPressDragEnd)
-    val currentOnDragCancel by rememberUpdatedState(onLongPressDragCancel)
-    val currentCanStartDrag by rememberUpdatedState(!isInteractionBlocked && !isBeingDragged)
-    val haptic = LocalHapticFeedback.current
-    val touchSlop = LocalViewConfiguration.current.touchSlop
-    var stackCoords by remember(stack.stackId) { mutableStateOf<LayoutCoordinates?>(null) }
 
     val items = stack.items
     if (items.isEmpty()) return
 
-    val dragEnabled = !isInteractionBlocked || isBeingDragged
-    val longPressDragModifier = Modifier
-        .onGloballyPositioned { stackCoords = it }
-        .pointerInput(stack.stackId) {
-            var startRootPos = Offset.Zero
-            var lastRootPos = Offset.Zero
-            var startedDrag = false
-            var armed = false
-            detectDragGesturesAfterLongPress(
-                onDragStart = { startLocal ->
-                    startedDrag = false
-                    armed = currentCanStartDrag
-                    if (!armed) return@detectDragGesturesAfterLongPress
-                    val coords = stackCoords
-                    startRootPos = if (coords != null && coords.isAttached) {
-                        coords.localToRoot(startLocal)
-                    } else {
-                        startLocal
-                    }
-                    lastRootPos = startRootPos
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                },
-                onDrag = { change, _ ->
-                    if (!armed) return@detectDragGesturesAfterLongPress
-                    change.consume()
-                    val coords = stackCoords
-                    val currentRoot = if (coords != null && coords.isAttached) {
-                        coords.localToRoot(change.position)
-                    } else {
-                        change.position
-                    }
-                    lastRootPos = currentRoot
-                    if (!startedDrag) {
-                        val dragCb = currentOnDragStart
-                        if (dragCb != null &&
-                            hypot(currentRoot.x - startRootPos.x, currentRoot.y - startRootPos.y) > touchSlop
-                        ) {
-                            startedDrag = true
-                            dragCb(startRootPos, currentRoot)
-                        }
-                    } else {
-                        currentOnDragMove?.invoke(currentRoot)
-                    }
-                },
-                onDragEnd = {
-                    if (!armed) return@detectDragGesturesAfterLongPress
-                    armed = false
-                    if (startedDrag) {
-                        startedDrag = false
-                        currentOnDragEnd?.invoke()
-                    } else {
-                        currentOnLongPress()
-                    }
-                },
-                onDragCancel = {
-                    if (!armed) return@detectDragGesturesAfterLongPress
-                    armed = false
-                    if (startedDrag) {
-                        startedDrag = false
-                        currentOnDragCancel?.invoke()
-                    }
-                },
-            )
-        }
+    val childTouchBlocked = isInteractionBlocked && !isBeingDragged && !isArmedForDrag
 
     if (items.size == 1) {
         val item = items.first()
         Box(
-            modifier = modifier
-                .fillMaxSize()
-                .then(longPressDragModifier),
+            modifier = modifier.fillMaxSize(),
         ) {
             HostedAppWidgetView(
                 appWidgetId = item.appWidgetId,
@@ -175,12 +110,14 @@ fun WidgetStackCard(
                 targetHeightDp = targetHeightDp,
                 widgetHost = widgetHost,
                 onLongPress = { currentOnLongPress() },
-                isInteractionBlocked = isInteractionBlocked,
+                isInteractionBlocked = childTouchBlocked,
                 isBeingDragged = isBeingDragged,
-                onLongPressDragStart = if (dragEnabled) onLongPressDragStart else null,
-                onLongPressDragMove = if (dragEnabled) onLongPressDragMove else null,
-                onLongPressDragEnd = if (dragEnabled) onLongPressDragEnd else null,
-                onLongPressDragCancel = if (dragEnabled) onLongPressDragCancel else null,
+                isArmedForDrag = isArmedForDrag,
+                onLongPressArmedChanged = onLongPressArmedChanged,
+                onLongPressDragStart = onLongPressDragStart,
+                onLongPressDragMove = onLongPressDragMove,
+                onLongPressDragEnd = onLongPressDragEnd,
+                onLongPressDragCancel = onLongPressDragCancel,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -209,9 +146,7 @@ fun WidgetStackCard(
     )
 
     Surface(
-        modifier = modifier
-            .fillMaxSize()
-            .then(longPressDragModifier),
+        modifier = modifier.fillMaxSize(),
         shape = RoundedCornerShape(22.dp),
         color = Color.Black.copy(alpha = 0.24f),
         border = if (borderColor.alpha > 0f) BorderStroke(1.dp, borderColor) else null,
@@ -220,7 +155,7 @@ fun WidgetStackCard(
             CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
                 HorizontalPager(
                     state = pagerState,
-                    userScrollEnabled = !isInteractionBlocked && !isBeingDragged,
+                    userScrollEnabled = !isInteractionBlocked && !isBeingDragged && !isArmedForDrag,
                     beyondViewportPageCount = 1,
                     key = { index -> items[index].appWidgetId },
                     modifier = Modifier
@@ -235,12 +170,14 @@ fun WidgetStackCard(
                         targetHeightDp = targetHeightDp,
                         widgetHost = widgetHost,
                         onLongPress = { currentOnLongPress() },
-                        isInteractionBlocked = isInteractionBlocked,
+                        isInteractionBlocked = childTouchBlocked,
                         isBeingDragged = isBeingDragged,
-                        onLongPressDragStart = if (dragEnabled) onLongPressDragStart else null,
-                        onLongPressDragMove = if (dragEnabled) onLongPressDragMove else null,
-                        onLongPressDragEnd = if (dragEnabled) onLongPressDragEnd else null,
-                        onLongPressDragCancel = if (dragEnabled) onLongPressDragCancel else null,
+                        isArmedForDrag = isArmedForDrag,
+                        onLongPressArmedChanged = onLongPressArmedChanged,
+                        onLongPressDragStart = onLongPressDragStart,
+                        onLongPressDragMove = onLongPressDragMove,
+                        onLongPressDragEnd = onLongPressDragEnd,
+                        onLongPressDragCancel = onLongPressDragCancel,
                     )
                 }
             }
@@ -301,19 +238,27 @@ fun HostedAppWidgetView(
     modifier: Modifier = Modifier,
     isInteractionBlocked: Boolean = false,
     isBeingDragged: Boolean = false,
+    isArmedForDrag: Boolean = false,
+    onLongPressArmedChanged: ((Boolean) -> Unit)? = null,
     onLongPressDragStart: ((startRootPos: Offset, currentRootPos: Offset) -> Unit)? = null,
     onLongPressDragMove: ((currentRootPos: Offset) -> Unit)? = null,
     onLongPressDragEnd: (() -> Unit)? = null,
     onLongPressDragCancel: (() -> Unit)? = null,
 ) {
     val currentOnLongPress by rememberUpdatedState(onLongPress)
+    val currentOnLongPressArmedChanged by rememberUpdatedState(onLongPressArmedChanged)
     val currentOnDragStart by rememberUpdatedState(onLongPressDragStart)
     val currentOnDragMove by rememberUpdatedState(onLongPressDragMove)
     val currentOnDragEnd by rememberUpdatedState(onLongPressDragEnd)
     val currentOnDragCancel by rememberUpdatedState(onLongPressDragCancel)
+    val isTouchBlocked = isInteractionBlocked && !isBeingDragged && !isArmedForDrag
+    val currentIsTouchBlocked by rememberUpdatedState(isTouchBlocked)
     val composeView = LocalView.current
+    val haptic = LocalHapticFeedback.current
+    val viewConfig = LocalViewConfiguration.current
     val locBuffer = remember { IntArray(2) }
     var lastSentSize by remember(appWidgetId) { mutableStateOf(0 to 0) }
+    var placeholderCoords by remember(appWidgetId) { mutableStateOf<LayoutCoordinates?>(null) }
     val providerInfo = remember(appWidgetId) {
         widgetHost.getAppWidgetInfo(appWidgetId)
     }
@@ -327,7 +272,96 @@ fun HostedAppWidgetView(
         Column(
             modifier = modifier
                 .fillMaxSize()
-                .clickable(enabled = !isInteractionBlocked) { currentOnLongPress() }
+                .onGloballyPositioned { placeholderCoords = it }
+                .pointerInput(appWidgetId) {
+                    val longPressTimeoutMs = viewConfig.longPressTimeoutMillis
+                    val touchSlop = viewConfig.touchSlop
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = true)
+                        if (currentIsTouchBlocked) return@awaitEachGesture
+                        down.consume()
+                        val downLocal = down.position
+                        var lastLocal = downLocal
+                        var liftedBeforeTimeout = false
+                        var cancelled = false
+
+                        val result = withTimeoutOrNull(longPressTimeoutMs) {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || change.isConsumed || event.changes.count { it.pressed } > 1) {
+                                    cancelled = true
+                                    break
+                                }
+                                if (!change.pressed) {
+                                    change.consume()
+                                    liftedBeforeTimeout = true
+                                    break
+                                }
+                                lastLocal = change.position
+                                if (hypot(change.position.x - downLocal.x, change.position.y - downLocal.y) > touchSlop) {
+                                    cancelled = true
+                                    break
+                                }
+                            }
+                        }
+
+                        if (liftedBeforeTimeout) {
+                            currentOnLongPress()
+                            return@awaitEachGesture
+                        }
+                        if (cancelled || result != null) return@awaitEachGesture
+                        if (currentIsTouchBlocked) return@awaitEachGesture
+
+                        val coords = placeholderCoords
+                        val startRoot = if (coords != null && coords.isAttached) {
+                            coords.localToRoot(lastLocal)
+                        } else {
+                            lastLocal
+                        }
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        currentOnLongPressArmedChanged?.invoke(true)
+
+                        var startedDrag = false
+                        var completed = false
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                val activeCoords = placeholderCoords
+                                val currentRoot = if (activeCoords != null && activeCoords.isAttached) {
+                                    activeCoords.localToRoot(change.position)
+                                } else {
+                                    change.position
+                                }
+                                if (!change.pressed) {
+                                    change.consume()
+                                    completed = true
+                                    if (startedDrag) {
+                                        currentOnDragEnd?.invoke()
+                                    } else {
+                                        currentOnLongPress()
+                                    }
+                                    break
+                                }
+                                change.consume()
+                                if (!startedDrag &&
+                                    hypot(currentRoot.x - startRoot.x, currentRoot.y - startRoot.y) > touchSlop
+                                ) {
+                                    startedDrag = true
+                                    currentOnDragStart?.invoke(startRoot, currentRoot)
+                                } else if (startedDrag) {
+                                    currentOnDragMove?.invoke(currentRoot)
+                                }
+                            }
+                        } finally {
+                            currentOnLongPressArmedChanged?.invoke(false)
+                            if (!completed && startedDrag) {
+                                currentOnDragCancel?.invoke()
+                            }
+                        }
+                    }
+                }
                 .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
@@ -356,72 +390,51 @@ fun HostedAppWidgetView(
         return
     }
 
-    val attachCallbacks = !isInteractionBlocked || isBeingDragged
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                widgetHost.createHostView(ctx, appWidgetId)?.apply {
-                    this.onLongPress = if (attachCallbacks) ({ currentOnLongPress() }) else null
-                    this.onLongPressDragStart = if (attachCallbacks && onLongPressDragStart != null) {
-                        { sRawX, sRawY, cRawX, cRawY ->
+        key(appWidgetId) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WidgetDragHostContainer(ctx).apply {
+                        this.isTouchBlocked = isTouchBlocked
+                        this.onLongPress = { currentOnLongPress() }
+                        this.onLongPressArmedChanged = { armed ->
+                            currentOnLongPressArmedChanged?.invoke(armed)
+                        }
+                        this.onLongPressDragStart = { sRawX, sRawY, cRawX, cRawY ->
                             currentOnDragStart?.invoke(rawToRoot(sRawX, sRawY), rawToRoot(cRawX, cRawY))
                         }
-                    } else {
-                        null
+                        this.onLongPressDragMove = { rawX, rawY ->
+                            currentOnDragMove?.invoke(rawToRoot(rawX, rawY))
+                        }
+                        this.onLongPressDragEnd = { currentOnDragEnd?.invoke() }
+                        this.onLongPressDragCancel = { currentOnDragCancel?.invoke() }
+
+                        widgetHost.createHostView(ctx, appWidgetId)?.let { hostView ->
+                            addView(
+                                hostView,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                ),
+                            )
+                        }
                     }
-                    this.onLongPressDragMove = if (attachCallbacks && onLongPressDragMove != null) {
-                        { rawX, rawY -> currentOnDragMove?.invoke(rawToRoot(rawX, rawY)) }
-                    } else {
-                        null
+                },
+                update = { container ->
+                    container.isTouchBlocked = isTouchBlocked
+                    val hostView = container.getChildAt(0) as? AppWidgetHostView ?: return@AndroidView
+                    val nextSize = targetWidthDp to targetHeightDp
+                    if (targetWidthDp > 0 && targetHeightDp > 0 && nextSize != lastSentSize) {
+                        lastSentSize = nextSize
+                        widgetHost.updateWidgetSize(hostView, targetWidthDp, targetHeightDp)
                     }
-                    this.onLongPressDragEnd = if (attachCallbacks && onLongPressDragEnd != null) {
-                        { currentOnDragEnd?.invoke() }
-                    } else {
-                        null
-                    }
-                    this.onLongPressDragCancel = if (attachCallbacks && onLongPressDragCancel != null) {
-                        { currentOnDragCancel?.invoke() }
-                    } else {
-                        null
-                    }
-                } ?: android.view.View(ctx)
-            },
-            update = { view ->
-                val hostView = view as? LauncherAppWidgetHostView ?: return@AndroidView
-                hostView.onLongPress = if (attachCallbacks) ({ currentOnLongPress() }) else null
-                hostView.onLongPressDragStart = if (attachCallbacks && onLongPressDragStart != null) {
-                    { sRawX, sRawY, cRawX, cRawY ->
-                        currentOnDragStart?.invoke(rawToRoot(sRawX, sRawY), rawToRoot(cRawX, cRawY))
-                    }
-                } else {
-                    null
-                }
-                hostView.onLongPressDragMove = if (attachCallbacks && onLongPressDragMove != null) {
-                    { rawX, rawY -> currentOnDragMove?.invoke(rawToRoot(rawX, rawY)) }
-                } else {
-                    null
-                }
-                hostView.onLongPressDragEnd = if (attachCallbacks && onLongPressDragEnd != null) {
-                    { currentOnDragEnd?.invoke() }
-                } else {
-                    null
-                }
-                hostView.onLongPressDragCancel = if (attachCallbacks && onLongPressDragCancel != null) {
-                    { currentOnDragCancel?.invoke() }
-                } else {
-                    null
-                }
-                val nextSize = targetWidthDp to targetHeightDp
-                if (targetWidthDp > 0 && targetHeightDp > 0 && nextSize != lastSentSize) {
-                    lastSentSize = nextSize
-                    widgetHost.updateWidgetSize(hostView, targetWidthDp, targetHeightDp)
-                }
-            },
-        )
+                },
+            )
+        }
     }
 }
 

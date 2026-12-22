@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -37,6 +39,7 @@ fun HomeHubPage(
     resizingGridItemId: String?,
     movingGridItem: HomeGridItemUi?,
     activeGridDrag: ActiveGridDragState?,
+    armedGridItemId: String?,
     dropPreview: GridDropPreview?,
     confirmedMergeTargetId: String?,
     customIconBackgroundArgb: Int?,
@@ -45,6 +48,7 @@ fun HomeHubPage(
     hoveredDropCell: Pair<Int, Int>?,
     isDraggingExternalApp: Boolean,
     onGridMetricsChanged: (HomeGridDropMetrics) -> Unit,
+    onItemLongPressArmedChanged: (String?) -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
     onOpenHomeFolder: (HomeGridItemUi) -> Unit,
     onOpenAppGridContextMenu: (HomeGridItemUi, AppInfo) -> Unit,
@@ -80,17 +84,23 @@ fun HomeHubPage(
             density = activeTheme.homeGridDensity,
         )
     }
-    val isGridDragOrMoveActive = movingGridItem != null || activeGridDrag != null
+    val isGridDragOrMoveActive = movingGridItem != null || activeGridDrag != null || armedGridItemId != null
     val gesturesEnabled = resizingGridItemId == null && !isDraggingExternalApp && !isGridDragOrMoveActive
+    val currentGesturesEnabled by rememberUpdatedState(gesturesEnabled)
+    val currentOnEmptySpaceLongPress by rememberUpdatedState(onEmptySpaceLongPress)
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .swipeDownNotificationGesture(enabled = gesturesEnabled, onTrigger = onSwipeDown)
-            .pointerInput(onEmptySpaceLongPress, gesturesEnabled) {
-                if (gesturesEnabled) {
-                    detectTapGestures(onLongPress = { onEmptySpaceLongPress() })
-                }
+            .pointerInput(pageId) {
+                detectTapGestures(
+                    onLongPress = {
+                        if (currentGesturesEnabled) {
+                            currentOnEmptySpaceLongPress()
+                        }
+                    },
+                )
             }
             .padding(horizontal = 20.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -131,6 +141,7 @@ fun HomeHubPage(
             resizingGridItemId = resizingGridItemId,
             movingGridItem = movingGridItem,
             activeGridDrag = activeGridDrag,
+            armedGridItemId = armedGridItemId,
             dropPreview = dropPreview,
             confirmedMergeTargetId = confirmedMergeTargetId,
             customIconBackgroundArgb = customIconBackgroundArgb,
@@ -139,6 +150,7 @@ fun HomeHubPage(
             hoveredDropCell = hoveredDropCell,
             isDraggingExternalApp = isDraggingExternalApp,
             onGridMetricsChanged = onGridMetricsChanged,
+            onItemLongPressArmedChanged = onItemLongPressArmedChanged,
             onLaunchApp = onLaunchApp,
             onOpenHomeFolder = onOpenHomeFolder,
             onOpenAppGridContextMenu = onOpenAppGridContextMenu,

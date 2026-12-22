@@ -11,11 +11,13 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.os.UserHandle
 import android.util.SizeF
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ViewConfiguration
+import android.widget.FrameLayout
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
@@ -280,7 +282,11 @@ private class LauncherAppWidgetHost(
     ): AppWidgetHostView = LauncherAppWidgetHostView(context)
 }
 
-class LauncherAppWidgetHostView(context: Context) : AppWidgetHostView(context) {
+class LauncherAppWidgetHostView(context: Context) : AppWidgetHostView(context)
+
+class WidgetDragHostContainer(context: Context) : FrameLayout(context) {
+    var isTouchBlocked: Boolean = false
+    var onLongPressArmedChanged: ((Boolean) -> Unit)? = null
     var onLongPress: (() -> Unit)? = null
     var onLongPressDragStart: ((startRawX: Float, startRawY: Float, currentRawX: Float, currentRawY: Float) -> Unit)? = null
     var onLongPressDragMove: ((rawX: Float, rawY: Float) -> Unit)? = null
@@ -289,50 +295,115 @@ class LauncherAppWidgetHostView(context: Context) : AppWidgetHostView(context) {
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong()
-    private var downX = 0f
-    private var downY = 0f
+    private var activePointerId = MotionEvent.INVALID_POINTER_ID
     private var downRawX = 0f
     private var downRawY = 0f
+    private var lastRawX = 0f
+    private var lastRawY = 0f
+    private var pendingLongPress = false
     private var hasPerformedLongPress = false
     private var isDraggingAfterLongPress = false
-    private var pendingLongPress = false
 
     private val longPressRunnable = Runnable {
-        if (!pendingLongPress) return@Runnable
+        if (!pendingLongPress || isTouchBlocked) return@Runnable
         pendingLongPress = false
         hasPerformedLongPress = true
+        downRawX = lastRawX
+        downRawY = lastRawY
         parent?.requestDisallowInterceptTouchEvent(true)
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        if (onLongPressDragStart == null) {
-            onLongPress?.invoke()
+        onLongPressArmedChanged?.invoke(true)
+        cancelChildTouch()
+    }
+
+    private fun resolveActiveRawCoords(ev: MotionEvent): Pair<Float, Float>? {
+        val idx = if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
+            ev.findPointerIndex(activePointerId)
+        } else {
+            0
+        }
+        if (idx < 0) return null
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ev.getRawX(idx) to ev.getRawY(idx)
+        } else {
+            ((ev.rawX - ev.x) + ev.getX(idx)) to ((ev.rawY - ev.y) + ev.getY(idx))
         }
     }
 
+    private fun cancelChildTouch() {
+        val now = SystemClock.uptimeMillis()
+        val cancelEv = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        try {
+            for (i in 0 until childCount) {
+                getChildAt(i).dispatchTouchEvent(cancelEv)
+            }
+        } finally {
+            cancelEv.recycle()
+        }
+    }
+
+    override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
+        if (hasPerformedLongPress) {
+            parent?.requestDisallowInterceptTouchEvent(true)
+            return
+        }
+        parent?.requestDisallowInterceptTouchEvent(disallowIntercept)
+    }
+
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (isTouchBlocked && !hasPerformedLongPress) {
+            clearPendingLongPress()
+            return true
+        }
         if (onLongPress == null && onLongPressDragStart == null) {
             return super.onInterceptTouchEvent(ev)
         }
 
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                downX = ev.x
-                downY = ev.y
+                activePointerId = ev.getPointerId(0)
                 downRawX = ev.rawX
                 downRawY = ev.rawY
+                lastRawX = ev.rawX
+                lastRawY = ev.rawY
                 hasPerformedLongPress = false
                 isDraggingAfterLongPress = false
                 scheduleLongPress()
+                return false
+            }
+
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (!hasPerformedLongPress) {
+                    clearPendingLongPress()
+                }
             }
 
             MotionEvent.ACTION_MOVE -> {
-                if (pendingLongPress) {
-                    val distance = hypot(ev.x - downX, ev.y - downY)
-                    if (distance > touchSlop) {
-                        clearPendingLongPress()
+                val raw = resolveActiveRawCoords(ev)
+                if (raw != null) {
+                    val (rawX, rawY) = raw
+                    lastRawX = rawX
+                    lastRawY = rawY
+                    if (pendingLongPress) {
+                        val distance = hypot(rawX - downRawX, rawY - downRawY)
+                        if (distance > touchSlop) {
+                            clearPendingLongPress()
+                        }
+                    } else if (hasPerformedLongPress) {
+                        handlePostLongPressMove(rawX, rawY)
+                        return true
                     }
-                } else if (hasPerformedLongPress) {
-                    handlePostLongPressMove(ev)
-                    return true
+                }
+            }
+
+            MotionEvent.ACTION_POINTER_UP -> {
+                val liftedId = ev.getPointerId(ev.actionIndex)
+                if (liftedId == activePointerId) {
+                    if (hasPerformedLongPress) {
+                        finishPostLongPress(cancelled = false)
+                        return true
+                    }
+                    clearPendingLongPress()
                 }
             }
 
@@ -344,37 +415,78 @@ class LauncherAppWidgetHostView(context: Context) : AppWidgetHostView(context) {
                     return true
                 }
                 clearPendingLongPress()
+                activePointerId = MotionEvent.INVALID_POINTER_ID
             }
         }
 
-        return hasPerformedLongPress || super.onInterceptTouchEvent(ev)
+        return hasPerformedLongPress
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (isTouchBlocked && !hasPerformedLongPress) {
+            return false
+        }
         if (hasPerformedLongPress) {
             when (ev.actionMasked) {
-                MotionEvent.ACTION_MOVE -> handlePostLongPressMove(ev)
+                MotionEvent.ACTION_MOVE -> {
+                    val raw = resolveActiveRawCoords(ev)
+                    if (raw != null) {
+                        lastRawX = raw.first
+                        lastRawY = raw.second
+                        handlePostLongPressMove(raw.first, raw.second)
+                    }
+                }
+
+                MotionEvent.ACTION_POINTER_UP -> {
+                    if (ev.getPointerId(ev.actionIndex) == activePointerId) {
+                        finishPostLongPress(cancelled = false)
+                    }
+                }
+
                 MotionEvent.ACTION_UP -> finishPostLongPress(cancelled = false)
                 MotionEvent.ACTION_CANCEL -> finishPostLongPress(cancelled = true)
             }
             return true
         }
-        val handled = super.onTouchEvent(ev)
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN && !handled) {
-            clearPendingLongPress()
+
+        val hasCallbacks = onLongPress != null || onLongPressDragStart != null
+        if (hasCallbacks) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> return true
+                MotionEvent.ACTION_POINTER_DOWN -> clearPendingLongPress()
+                MotionEvent.ACTION_MOVE -> {
+                    val raw = resolveActiveRawCoords(ev)
+                    if (raw != null) {
+                        lastRawX = raw.first
+                        lastRawY = raw.second
+                        if (pendingLongPress && hypot(raw.first - downRawX, raw.second - downRawY) > touchSlop) {
+                            clearPendingLongPress()
+                        }
+                    }
+                }
+
+                MotionEvent.ACTION_UP,
+                MotionEvent.ACTION_CANCEL,
+                -> {
+                    clearPendingLongPress()
+                    activePointerId = MotionEvent.INVALID_POINTER_ID
+                }
+            }
+            return true
         }
-        return handled
+
+        return super.onTouchEvent(ev)
     }
 
-    private fun handlePostLongPressMove(ev: MotionEvent) {
+    private fun handlePostLongPressMove(rawX: Float, rawY: Float) {
         if (!isDraggingAfterLongPress) {
-            val distance = hypot(ev.rawX - downRawX, ev.rawY - downRawY)
+            val distance = hypot(rawX - downRawX, rawY - downRawY)
             if (distance > touchSlop) {
                 isDraggingAfterLongPress = true
-                onLongPressDragStart?.invoke(downRawX, downRawY, ev.rawX, ev.rawY)
+                onLongPressDragStart?.invoke(downRawX, downRawY, rawX, rawY)
             }
         } else {
-            onLongPressDragMove?.invoke(ev.rawX, ev.rawY)
+            onLongPressDragMove?.invoke(rawX, rawY)
         }
     }
 
@@ -384,11 +496,15 @@ class LauncherAppWidgetHostView(context: Context) : AppWidgetHostView(context) {
         clearPendingLongPress()
         hasPerformedLongPress = false
         isDraggingAfterLongPress = false
+        activePointerId = MotionEvent.INVALID_POINTER_ID
         parent?.requestDisallowInterceptTouchEvent(false)
+        if (hadLongPress) {
+            onLongPressArmedChanged?.invoke(false)
+        }
         when {
             wasDragging && cancelled -> onLongPressDragCancel?.invoke()
             wasDragging -> onLongPressDragEnd?.invoke()
-            hadLongPress && !cancelled && onLongPressDragStart != null -> onLongPress?.invoke()
+            hadLongPress && !cancelled -> onLongPress?.invoke()
         }
     }
 
@@ -399,10 +515,8 @@ class LauncherAppWidgetHostView(context: Context) : AppWidgetHostView(context) {
 
     override fun onDetachedFromWindow() {
         clearPendingLongPress()
-        if (isDraggingAfterLongPress) {
-            isDraggingAfterLongPress = false
-            hasPerformedLongPress = false
-            onLongPressDragCancel?.invoke()
+        if (hasPerformedLongPress || isDraggingAfterLongPress) {
+            finishPostLongPress(cancelled = true)
         }
         super.onDetachedFromWindow()
     }

@@ -25,23 +25,23 @@ fun Modifier.swipeDownNotificationGesture(
     triggerDistanceDp: Dp = 64.dp,
     onTrigger: () -> Unit,
 ): Modifier = composed {
+    val currentEnabled by rememberUpdatedState(enabled)
     val currentOnTrigger by rememberUpdatedState(onTrigger)
     val density = LocalDensity.current
     val triggerDistancePx = remember(density, triggerDistanceDp) {
         with(density) { triggerDistanceDp.toPx() }
     }
 
-    if (!enabled) return@composed this
-
-    pointerInput(enabled, triggerDistancePx) {
+    pointerInput(triggerDistancePx) {
         val touchSlop = viewConfiguration.touchSlop
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
+            if (!currentEnabled) return@awaitEachGesture
             val startPos = down.position
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Main)
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (!change.pressed || change.isConsumed) break
+                if (!currentEnabled || !change.pressed || change.isConsumed) break
 
                 val dx = change.position.x - startPos.x
                 val dy = change.position.y - startPos.y
@@ -81,6 +81,7 @@ fun Modifier.nestedSwipeDownNotificationGesture(
     triggerDistanceDp: Dp = 64.dp,
     onTrigger: () -> Unit,
 ): Modifier = composed {
+    val currentEnabled by rememberUpdatedState(enabled)
     val currentCanScrollUp by rememberUpdatedState(canScrollUp)
     val currentOnTrigger by rememberUpdatedState(onTrigger)
     val density = LocalDensity.current
@@ -95,14 +96,14 @@ fun Modifier.nestedSwipeDownNotificationGesture(
     }
     val pullState = remember { NestedPullDownState() }
 
-    val connection = remember(enabled, triggerDistancePx, flingVelocityThresholdPx, minFlingPullPx) {
+    val connection = remember(triggerDistancePx, flingVelocityThresholdPx, minFlingPullPx) {
         object : NestedScrollConnection {
             override fun onPostScroll(
                 consumed: Offset,
                 available: Offset,
                 source: NestedScrollSource,
             ): Offset {
-                if (!enabled) return Offset.Zero
+                if (!currentEnabled) return Offset.Zero
 
                 if (abs(consumed.y) > 0.5f) {
                     pullState.sawListScroll = true
@@ -130,7 +131,7 @@ fun Modifier.nestedSwipeDownNotificationGesture(
 
             override suspend fun onPreFling(available: Velocity): Velocity {
                 if (
-                    enabled &&
+                    currentEnabled &&
                     !pullState.triggered &&
                     !pullState.sawListScroll &&
                     !currentCanScrollUp() &&
@@ -151,12 +152,11 @@ fun Modifier.nestedSwipeDownNotificationGesture(
         }
     }
 
-    pointerInput(enabled) {
-        if (!enabled) return@pointerInput
+    pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
-                if (event.type == PointerEventType.Press) {
+                if (currentEnabled && event.type == PointerEventType.Press) {
                     pullState.reset(initiallyCanScrollUp = currentCanScrollUp())
                 }
             }
