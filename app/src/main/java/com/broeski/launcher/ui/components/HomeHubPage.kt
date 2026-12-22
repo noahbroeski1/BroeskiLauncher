@@ -1,6 +1,7 @@
 package com.broeski.launcher.ui.components
 
 import android.os.BatteryManager
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -58,6 +59,7 @@ import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.IconStyle
 import com.broeski.launcher.data.model.LauncherTextAlignment
 import com.broeski.launcher.data.model.LauncherTheme
+import com.broeski.launcher.ui.PromoOffenderItem
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -97,6 +99,7 @@ private fun rememberBatteryPercent(): Int? {
 @Composable
 fun HomeHubPage(
     favoriteApps: List<AppInfo>,
+    promoOffenders: List<PromoOffenderItem>,
     activeTheme: LauncherTheme,
     isWideLayout: Boolean,
     showAppListShortcut: Boolean,
@@ -106,6 +109,8 @@ fun HomeHubPage(
     onOpenAppList: () -> Unit,
     onOpenSettings: () -> Unit,
     onSwipeDown: () -> Unit,
+    onTurnOffPromoChannel: (PromoOffenderItem) -> Unit,
+    onKeepPromoChannel: (PromoOffenderItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val nowMillis = rememberCurrentTimeMillis()
@@ -188,6 +193,15 @@ fun HomeHubPage(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                 )
             }
+        }
+
+        // Promo Offender Prompt Card (only visible when offender channels exist)
+        AnimatedVisibility(visible = promoOffenders.isNotEmpty()) {
+            PromoOffenderCard(
+                offenders = promoOffenders,
+                onTurnOff = onTurnOffPromoChannel,
+                onKeep = onKeepPromoChannel,
+            )
         }
 
         // Spacious Widget & Digest Canvas

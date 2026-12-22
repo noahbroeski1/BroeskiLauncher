@@ -50,6 +50,7 @@ import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.AppShortcutItem
 import com.broeski.launcher.data.model.HomePageType
 import com.broeski.launcher.ui.LauncherUiState
+import com.broeski.launcher.ui.PromoOffenderItem
 import com.broeski.launcher.ui.components.AppContextMenuDialog
 import com.broeski.launcher.ui.components.AppListPage
 import com.broeski.launcher.ui.components.AppPolicyConfigDialog
@@ -77,6 +78,8 @@ fun LauncherScreen(
     onSubmitSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     onExpandNotificationShade: () -> Unit,
+    onTurnOffPromoChannel: (PromoOffenderItem) -> Unit,
+    onKeepPromoChannel: (PromoOffenderItem) -> Unit,
     onUpdateAppOverride: (
         appKey: String,
         customLabel: String?,
@@ -157,6 +160,7 @@ fun LauncherScreen(
                             if (page.type == HomePageType.MAIN_HUB) {
                                 HomeHubPage(
                                     favoriteApps = uiState.favoriteApps,
+                                    promoOffenders = uiState.promoOffenders,
                                     activeTheme = activeTheme,
                                     isWideLayout = true,
                                     showAppListShortcut = false,
@@ -166,6 +170,8 @@ fun LauncherScreen(
                                     onOpenAppList = {},
                                     onOpenSettings = onOpenSettings,
                                     onSwipeDown = onExpandNotificationShade,
+                                    onTurnOffPromoChannel = onTurnOffPromoChannel,
+                                    onKeepPromoChannel = onKeepPromoChannel,
                                 )
                             } else {
                                 WidgetCanvasPage(
@@ -281,6 +287,7 @@ fun LauncherScreen(
                                 if (page.type == HomePageType.MAIN_HUB) {
                                     HomeHubPage(
                                         favoriteApps = uiState.favoriteApps,
+                                        promoOffenders = uiState.promoOffenders,
                                         activeTheme = activeTheme,
                                         isWideLayout = isMedium,
                                         showAppListShortcut = true,
@@ -294,6 +301,8 @@ fun LauncherScreen(
                                         },
                                         onOpenSettings = onOpenSettings,
                                         onSwipeDown = onExpandNotificationShade,
+                                        onTurnOffPromoChannel = onTurnOffPromoChannel,
+                                        onKeepPromoChannel = onKeepPromoChannel,
                                         modifier = pageModifier,
                                     )
                                 } else {

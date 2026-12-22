@@ -19,6 +19,15 @@ data class AppContextMenuState(
 )
 
 @Immutable
+data class PromoOffenderItem(
+    val packageName: String,
+    val channelId: String,
+    val appName: String,
+    val promoCount: Int,
+    val lastSeenTimestamp: Long,
+)
+
+@Immutable
 data class LauncherUiState(
     val isLoading: Boolean = true,
     val rawApps: List<AppInfo> = emptyList(),
@@ -38,6 +47,8 @@ data class LauncherUiState(
     val statusMessage: String? = null,
     val homeResetNonce: Int = 0,
     val isAccessibilityFallbackEnabled: Boolean = false,
+    val isNotificationListenerEnabled: Boolean = false,
+    val promoOffenders: List<PromoOffenderItem> = emptyList(),
     val appPolicies: Map<String, AppPolicy> = emptyMap(),
     val activeChallenge: ActiveChallengeSession? = null,
     val contextMenu: AppContextMenuState? = null,

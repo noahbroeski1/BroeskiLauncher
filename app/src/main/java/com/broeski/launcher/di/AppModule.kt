@@ -4,13 +4,16 @@ import android.content.Context
 import androidx.room.Room
 import com.broeski.launcher.data.local.AppPolicyDao
 import com.broeski.launcher.data.local.LauncherDatabase
+import com.broeski.launcher.data.local.NotificationStatsDao
 import com.broeski.launcher.data.local.PinnedShortcutDao
 import com.broeski.launcher.data.repository.AndroidAppRepository
 import com.broeski.launcher.data.repository.AppPolicyRepository
 import com.broeski.launcher.data.repository.AppRepository
 import com.broeski.launcher.data.repository.DataStoreThemeRepository
+import com.broeski.launcher.data.repository.NotificationStatsRepository
 import com.broeski.launcher.data.repository.PinnedShortcutRepository
 import com.broeski.launcher.data.repository.RoomAppPolicyRepository
+import com.broeski.launcher.data.repository.RoomNotificationStatsRepository
 import com.broeski.launcher.data.repository.RoomPinnedShortcutRepository
 import com.broeski.launcher.data.repository.ThemeRepository
 import com.broeski.launcher.ui.challenge.DelayBreatheChallengePlugin
@@ -56,6 +59,12 @@ abstract class AppBindModule {
     ): PinnedShortcutRepository
 
     @Binds
+    @Singleton
+    abstract fun bindNotificationStatsRepository(
+        impl: RoomNotificationStatsRepository,
+    ): NotificationStatsRepository
+
+    @Binds
     @IntoSet
     abstract fun bindDelayBreatheChallengePlugin(
         impl: DelayBreatheChallengePlugin,
@@ -96,7 +105,7 @@ object AppProvideModule {
         LauncherDatabase::class.java,
         LauncherDatabase.DATABASE_NAME,
     )
-        .addMigrations(LauncherDatabase.MIGRATION_1_2)
+        .addMigrations(LauncherDatabase.MIGRATION_1_2, LauncherDatabase.MIGRATION_2_3)
         .build()
 
     @Provides
@@ -107,4 +116,9 @@ object AppProvideModule {
     @Singleton
     fun providePinnedShortcutDao(database: LauncherDatabase): PinnedShortcutDao =
         database.pinnedShortcutDao()
+
+    @Provides
+    @Singleton
+    fun provideNotificationStatsDao(database: LauncherDatabase): NotificationStatsDao =
+        database.notificationStatsDao()
 }

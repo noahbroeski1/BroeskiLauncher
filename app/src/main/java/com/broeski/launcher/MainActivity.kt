@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
                             onMoveWidgetPage = viewModel::onMoveWidgetPage,
                             onSetExtraWidgetPageCount = viewModel::onSetExtraWidgetPageCount,
                             onOpenAccessibilitySettings = viewModel::onOpenAccessibilitySettings,
+                            onOpenNotificationListenerSettings = viewModel::onOpenNotificationListenerSettings,
                             onUpdateAppOverride = { appKey, customLabel, isHidden, isPinnedFavorite ->
                                 viewModel.onUpdateAppOverride(
                                     appKey = appKey,
@@ -102,6 +103,8 @@ class MainActivity : ComponentActivity() {
                             onSubmitSearch = viewModel::onSubmitSearch,
                             onOpenSettings = viewModel::onOpenSettings,
                             onExpandNotificationShade = viewModel::onExpandNotificationShade,
+                            onTurnOffPromoChannel = viewModel::onTurnOffPromoChannel,
+                            onKeepPromoChannel = viewModel::onKeepPromoChannel,
                             onUpdateAppOverride = { appKey, customLabel, isHidden, isPinnedFavorite ->
                                 viewModel.onUpdateAppOverride(
                                     appKey = appKey,
@@ -132,6 +135,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.onRefreshAccessibilityStatus()
+        viewModel.onRefreshNotificationListenerStatus()
     }
 
     override fun onNewIntent(intent: Intent) {

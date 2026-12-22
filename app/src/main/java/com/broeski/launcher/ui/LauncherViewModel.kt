@@ -16,15 +16,18 @@ import com.broeski.launcher.data.model.IconStyle
 import com.broeski.launcher.data.model.LauncherTextAlignment
 import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.LauncherThemeConfig
+import com.broeski.launcher.data.model.NotificationStats
 import com.broeski.launcher.data.model.ScrollbarSide
 import com.broeski.launcher.data.model.SystemFont
 import com.broeski.launcher.data.model.ThemeLayoutTarget
 import com.broeski.launcher.data.repository.AppPolicyRepository
 import com.broeski.launcher.data.repository.AppRepository
 import com.broeski.launcher.data.repository.LaunchDecision
+import com.broeski.launcher.data.repository.NotificationStatsRepository
 import com.broeski.launcher.data.repository.PinnedShortcutRepository
 import com.broeski.launcher.data.repository.ThemeRepository
 import com.broeski.launcher.system.NotificationShadeController
+import com.broeski.launcher.system.PromoNotificationController
 import com.broeski.launcher.ui.challenge.ActiveChallengeSession
 import com.broeski.launcher.ui.challenge.LaunchChallengeRegistry
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -45,6 +48,8 @@ class LauncherViewModel @Inject constructor(
     private val iconPackManager: IconPackManager,
     private val fontLoader: FontLoader,
     private val notificationShadeController: NotificationShadeController,
+    private val notificationStatsRepository: NotificationStatsRepository,
+    private val promoNotificationController: PromoNotificationController,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LauncherUiState())
@@ -52,6 +57,7 @@ class LauncherViewModel @Inject constructor(
 
     private var cachedRawSystemApps: List<AppInfo> = emptyList()
     private var cachedPinnedShortcuts: List<AppInfo> = emptyList()
+    private var cachedPromoOffenderStats: List<NotificationStats> = emptyList()
     private var loadedIconPackPackage: String? = null
     private var hasLoadedAppsOnce: Boolean = false
     private var nextChallengeSessionId: Long = 1L
@@ -86,8 +92,18 @@ class LauncherViewModel @Inject constructor(
                 refreshIconPacks()
             }
         }
+        viewModelScope.launch {
+            notificationStatsRepository.observePromoOffenders().collect { offenders ->
+                cachedPromoOffenderStats = offenders
+                val resolved = resolvePromoOffenders(offenders, _uiState.value.rawApps)
+                _uiState.update { state ->
+                    state.copy(promoOffenders = resolved)
+                }
+            }
+        }
         refreshIconPacks()
         onRefreshAccessibilityStatus()
+        onRefreshNotificationListenerStatus()
     }
 
     private suspend fun applyThemeConfig(config: LauncherThemeConfig) {
@@ -185,8 +201,25 @@ class LauncherViewModel @Inject constructor(
                 allApps = visibleApps,
                 favoriteApps = favorites,
                 availableLetters = letters,
+                promoOffenders = resolvePromoOffenders(cachedPromoOffenderStats, transformed),
             )
         }
+    }
+
+    private fun resolvePromoOffenders(
+        stats: List<NotificationStats>,
+        rawApps: List<AppInfo>,
+    ): List<PromoOffenderItem> = stats.map { stat ->
+        val appName = rawApps.firstOrNull {
+            it.packageName == stat.packageName && !it.isPinnedShortcut
+        }?.label ?: promoNotificationController.resolveAppLabel(stat.packageName)
+        PromoOffenderItem(
+            packageName = stat.packageName,
+            channelId = stat.channelId,
+            appName = appName,
+            promoCount = stat.promoCount,
+            lastSeenTimestamp = stat.lastSeenTimestamp,
+        )
     }
 
     fun onWindowSizeClassChanged(isExpandedLayout: Boolean) {
@@ -247,6 +280,38 @@ class LauncherViewModel @Inject constructor(
 
     fun onOpenAccessibilitySettings() {
         notificationShadeController.openAccessibilitySettings()
+    }
+
+    fun onRefreshNotificationListenerStatus() {
+        val enabled = promoNotificationController.isNotificationListenerEnabled()
+        notificationStatsRepository.refreshOffenderWindow()
+        _uiState.update { state ->
+            if (state.isNotificationListenerEnabled == enabled) {
+                state
+            } else {
+                state.copy(isNotificationListenerEnabled = enabled)
+            }
+        }
+    }
+
+    fun onOpenNotificationListenerSettings() {
+        promoNotificationController.openNotificationListenerSettings()
+    }
+
+    fun onTurnOffPromoChannel(offender: PromoOffenderItem) {
+        promoNotificationController.openChannelNotificationSettings(
+            packageName = offender.packageName,
+            channelId = offender.channelId,
+        )
+    }
+
+    fun onKeepPromoChannel(offender: PromoOffenderItem) {
+        viewModelScope.launch {
+            notificationStatsRepository.dismissChannelFor30Days(
+                packageName = offender.packageName,
+                channelId = offender.channelId,
+            )
+        }
     }
 
     fun onAlphabetScrub(letter: Char) {

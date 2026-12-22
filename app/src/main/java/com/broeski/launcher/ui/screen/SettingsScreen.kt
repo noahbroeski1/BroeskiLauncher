@@ -122,6 +122,7 @@ fun SettingsScreen(
     onMoveWidgetPage: (pageId: String, moveEarlier: Boolean) -> Unit,
     onSetExtraWidgetPageCount: (Int) -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    onOpenNotificationListenerSettings: () -> Unit,
     onUpdateAppOverride: (
         appKey: String,
         customLabel: String?,
@@ -832,6 +833,75 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Open Accessibility Settings")
+                    }
+                }
+            }
+
+            // 5c. Promo Notification Detector
+            item(key = "section_promo_detector") {
+                SettingsSectionCard(title = "Promo Notification Detector") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Notifications,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "On-Device Promo Detection",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Monitors notification categories and promo keywords locally on-device. Messages, calls, alarms, and navigation are never flagged. When a channel sends 5+ promo alerts in 7 days with zero important ones, a prompt card appears on Page 0.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.7f),
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val listenerActive = uiState.isNotificationListenerEnabled
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (listenerActive) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                        } else {
+                            Color.White.copy(alpha = 0.08f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (listenerActive) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                            } else {
+                                Color.White.copy(alpha = 0.14f)
+                            },
+                        ),
+                    ) {
+                        Text(
+                            text = if (listenerActive) {
+                                "Notification access: Active"
+                            } else {
+                                "Notification access: Off"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (listenerActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                Color.White.copy(alpha = 0.78f)
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onOpenNotificationListenerSettings,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Open Notification Access Settings")
                     }
                 }
             }
