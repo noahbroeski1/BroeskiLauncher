@@ -127,6 +127,7 @@ fun HomeGridCanvas(
     val showGuides = isResizingThisPage || isDraggingExternalApp || movingItemId != null
     val currentOnGridMetricsChanged by rememberUpdatedState(onGridMetricsChanged)
     val currentOnBackgroundLongPress by rememberUpdatedState(onBackgroundLongPress)
+    val currentOnOpenWidgetContextMenu by rememberUpdatedState(onOpenWidgetContextMenu)
     val gesturesEnabled = !isResizingThisPage && !isDraggingExternalApp && movingItemId == null
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -309,13 +310,23 @@ fun HomeGridCanvas(
                                     cellWidthDp = cellWidthDp.value,
                                     cellHeightDp = cellHeightDp.value,
                                     cellGapDp = cellGapDp.value,
-                                    innerPaddingDp = innerPadDp.value,
+                                    innerPaddingDp = 0f,
                                 )
-                                Surface(
-                                    shape = RoundedCornerShape(22.dp),
-                                    color = Color.Black.copy(alpha = 0.24f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                                    modifier = Modifier.fillMaxSize(),
+                                val isBlocked = isResizingThisPage || isDraggingExternalApp
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(
+                                            if (!isBlocked) {
+                                                Modifier.pointerInput(item.id, item) {
+                                                    detectTapGestures(
+                                                        onLongPress = { currentOnOpenWidgetContextMenu(item) },
+                                                    )
+                                                }
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
                                 ) {
                                     if (singleWidget != null) {
                                         HostedAppWidgetView(
@@ -324,16 +335,16 @@ fun HomeGridCanvas(
                                             targetWidthDp = widgetWidthDp,
                                             targetHeightDp = widgetHeightDp,
                                             widgetHost = widgetHost,
-                                            onLongPress = { onOpenWidgetContextMenu(item) },
-                                            isInteractionBlocked = isResizingThisPage || isDraggingExternalApp,
-                                            modifier = Modifier.padding(innerPadDp),
+                                            onLongPress = { currentOnOpenWidgetContextMenu(item) },
+                                            isInteractionBlocked = isBlocked,
+                                            modifier = Modifier.fillMaxSize(),
                                         )
                                     } else {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .clickable(enabled = !isResizingThisPage) {
-                                                    onOpenWidgetContextMenu(item)
+                                                    currentOnOpenWidgetContextMenu(item)
                                                 },
                                             contentAlignment = Alignment.Center,
                                         ) {
@@ -350,13 +361,14 @@ fun HomeGridCanvas(
 
                             HomeGridItemType.WIDGET_STACK -> {
                                 val stack = item.widgetStack
+                                val isStacked = stack != null && stack.items.size > 1
                                 val (widgetWidthDp, widgetHeightDp) = HomeGridLayoutEngine.spanToWidgetSizeDp(
                                     spanX = effSpanX,
                                     spanY = effSpanY,
                                     cellWidthDp = cellWidthDp.value,
                                     cellHeightDp = cellHeightDp.value,
                                     cellGapDp = cellGapDp.value,
-                                    innerPaddingDp = innerPadDp.value,
+                                    innerPaddingDp = if (isStacked) innerPadDp.value else 0f,
                                 )
                                 if (stack != null) {
                                     WidgetStackCard(
@@ -364,8 +376,9 @@ fun HomeGridCanvas(
                                         widgetHost = widgetHost,
                                         targetWidthDp = widgetWidthDp,
                                         targetHeightDp = widgetHeightDp,
-                                        onLongPressStack = { onOpenWidgetContextMenu(item) },
+                                        onLongPressStack = { currentOnOpenWidgetContextMenu(item) },
                                         isInteractionBlocked = isResizingThisPage || isDraggingExternalApp,
+                                        isEditing = isBeingResized,
                                     )
                                 }
                             }

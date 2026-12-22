@@ -69,10 +69,40 @@ fun WidgetStackCard(
     onLongPressStack: () -> Unit,
     modifier: Modifier = Modifier,
     isInteractionBlocked: Boolean = false,
+    isEditing: Boolean = false,
 ) {
     val currentOnLongPress by rememberUpdatedState(onLongPressStack)
     val items = stack.items
     if (items.isEmpty()) return
+
+    val longPressModifier = if (!isInteractionBlocked) {
+        Modifier.pointerInput(stack.stackId) {
+            detectTapGestures(onLongPress = { currentOnLongPress() })
+        }
+    } else {
+        Modifier
+    }
+
+    if (items.size == 1) {
+        val item = items.first()
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .then(longPressModifier),
+        ) {
+            HostedAppWidgetView(
+                appWidgetId = item.appWidgetId,
+                label = item.label,
+                targetWidthDp = targetWidthDp,
+                targetHeightDp = targetHeightDp,
+                widgetHost = widgetHost,
+                onLongPress = { currentOnLongPress() },
+                isInteractionBlocked = isInteractionBlocked,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        return
+    }
 
     val pagerState = rememberPagerState(
         initialPage = 0,
@@ -86,27 +116,28 @@ fun WidgetStackCard(
         }
     }
 
+    val borderColor by animateColorAsState(
+        targetValue = if (pagerState.isScrollInProgress || isEditing) {
+            Color.White.copy(alpha = 0.22f)
+        } else {
+            Color.Transparent
+        },
+        label = "stackBorderColor",
+    )
+
     Surface(
         modifier = modifier
             .fillMaxSize()
-            .then(
-                if (!isInteractionBlocked) {
-                    Modifier.pointerInput(stack.stackId) {
-                        detectTapGestures(onLongPress = { currentOnLongPress() })
-                    }
-                } else {
-                    Modifier
-                },
-            ),
+            .then(longPressModifier),
         shape = RoundedCornerShape(22.dp),
         color = Color.Black.copy(alpha = 0.24f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        border = if (borderColor.alpha > 0f) BorderStroke(1.dp, borderColor) else null,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
                 HorizontalPager(
                     state = pagerState,
-                    userScrollEnabled = items.size > 1 && !isInteractionBlocked,
+                    userScrollEnabled = !isInteractionBlocked,
                     beyondViewportPageCount = 1,
                     key = { index -> items[index].appWidgetId },
                     modifier = Modifier
@@ -126,55 +157,45 @@ fun WidgetStackCard(
                 }
             }
 
-            if (items.size > 1) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color.Black.copy(alpha = 0.36f),
-                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 8.dp)
-                        .then(
-                            if (!isInteractionBlocked) {
-                                Modifier.pointerInput(stack.stackId) {
-                                    detectTapGestures(onLongPress = { currentOnLongPress() })
-                                }
-                            } else {
-                                Modifier
-                            },
-                        ),
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color.Black.copy(alpha = 0.36f),
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 8.dp)
+                    .then(longPressModifier),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        repeat(items.size) { index ->
-                            val isSelected = index == pagerState.currentPage
-                            val width by animateDpAsState(
-                                targetValue = if (isSelected) 14.dp else 5.dp,
-                                label = "stackDotWidth",
-                            )
-                            val color by animateColorAsState(
-                                targetValue = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    Color.White.copy(alpha = 0.42f)
+                    repeat(items.size) { index ->
+                        val isSelected = index == pagerState.currentPage
+                        val width by animateDpAsState(
+                            targetValue = if (isSelected) 14.dp else 5.dp,
+                            label = "stackDotWidth",
+                        )
+                        val color by animateColorAsState(
+                            targetValue = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                Color.White.copy(alpha = 0.42f)
+                            },
+                            label = "stackDotColor",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(width = width, height = 5.dp)
+                                .clip(if (isSelected) RoundedCornerShape(3.dp) else CircleShape)
+                                .background(color)
+                                .clickable(enabled = !isInteractionBlocked) {
+                                    coroutineScope.launch {
+                                        pagerState.animateScrollToPage(index)
+                                    }
                                 },
-                                label = "stackDotColor",
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(width = width, height = 5.dp)
-                                    .clip(if (isSelected) RoundedCornerShape(3.dp) else CircleShape)
-                                    .background(color)
-                                    .clickable(enabled = !isInteractionBlocked) {
-                                        coroutineScope.launch {
-                                            pagerState.animateScrollToPage(index)
-                                        }
-                                    },
-                            )
-                        }
+                        )
                     }
                 }
             }
