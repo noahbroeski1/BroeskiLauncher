@@ -21,6 +21,9 @@ import com.broeski.launcher.data.model.DrawerFolderUi
 import com.broeski.launcher.data.model.DrawerFolderWithApps
 import com.broeski.launcher.data.model.DrawerSortMode
 import com.broeski.launcher.data.model.FontChoice
+import com.broeski.launcher.data.model.HomeFolderItemUi
+import com.broeski.launcher.data.model.HomeFolderUi
+import com.broeski.launcher.data.model.HomeFolderWithItems
 import com.broeski.launcher.data.model.HomeGridItem
 import com.broeski.launcher.data.model.HomeGridItemType
 import com.broeski.launcher.data.model.HomeGridItemUi
@@ -107,6 +110,7 @@ class LauncherViewModel @Inject constructor(
 
     private var cachedRawSystemApps: List<AppInfo> = emptyList()
     private var cachedPinnedShortcuts: List<AppInfo> = emptyList()
+    private var cachedHomeFolders: List<HomeFolderWithItems> = emptyList()
     private var cachedPromoOffenderStats: List<NotificationStats> = emptyList()
     private var cachedFoldersWithApps: List<DrawerFolderWithApps> = emptyList()
     private var cachedCustomOrderByKey: Map<String, Int> = emptyMap()
@@ -115,6 +119,7 @@ class LauncherViewModel @Inject constructor(
     private var loadedCustomIconPackHash: Int? = null
     private var loadAppsJob: Job? = null
     private var hasLoadedAppsOnce: Boolean = false
+    private var hasLoadedPinnedShortcuts: Boolean = false
     private var hasLoadedThemeConfig: Boolean = false
     private var nextChallengeSessionId: Long = 1L
     private var pendingWidgetAdd: PendingWidgetAddRequest? = null
@@ -135,6 +140,7 @@ class LauncherViewModel @Inject constructor(
         viewModelScope.launch {
             pinnedShortcutRepository.observePinnedShortcuts().collect { shortcuts ->
                 cachedPinnedShortcuts = shortcuts
+                hasLoadedPinnedShortcuts = true
                 if (hasLoadedAppsOnce) {
                     reapplyOverrides(_uiState.value.activeTheme)
                 }
@@ -208,19 +214,45 @@ class LauncherViewModel @Inject constructor(
                     val nextWidgetMenuId = state.widgetContextMenuGridItemId?.takeIf { id ->
                         gridItems.any { it.id == id }
                     }
+                    val nextFolderMenuId = state.folderContextMenuGridItemId?.takeIf { id ->
+                        gridItems.any { it.id == id }
+                    }
                     state.copy(
                         homeGridItems = gridItems,
                         resizingGridItemId = nextResizingId,
                         movingGridItemId = nextMovingId,
                         widgetContextMenuGridItemId = nextWidgetMenuId,
+                        folderContextMenuGridItemId = nextFolderMenuId,
                         resolvedHomeGridItems = resolveHomeGridItems(
                             gridItems = gridItems,
                             rawApps = state.rawApps,
                             widgetStacks = state.widgetStacks,
+                            homeFolders = cachedHomeFolders,
                         ),
                     )
                 }
                 migrateLegacyPageIdsIfNeeded()
+            }
+        }
+        viewModelScope.launch {
+            homeGridRepository.observeHomeFolders().collect { folders ->
+                cachedHomeFolders = folders
+                _uiState.update { state ->
+                    val nextFolderMenuId = state.folderContextMenuGridItemId?.takeIf { id ->
+                        val gridItem = state.homeGridItems.firstOrNull { it.id == id }
+                        gridItem != null && folders.any { it.folder.folderId == gridItem.packageOrStackId }
+                    }
+                    state.copy(
+                        folderContextMenuGridItemId = nextFolderMenuId,
+                        resolvedHomeGridItems = resolveHomeGridItems(
+                            gridItems = state.homeGridItems,
+                            rawApps = state.rawApps,
+                            widgetStacks = state.widgetStacks,
+                            homeFolders = folders,
+                        ),
+                    )
+                }
+                pruneMissingHomeFolderItemsIfReady()
             }
         }
         viewModelScope.launch {
@@ -270,6 +302,11 @@ class LauncherViewModel @Inject constructor(
             fontLoader.resolveFontFamily(editingTheme.fontChoice)
         }
 
+        val resolvedCustomSpec = if (activeTheme.customIconPack.isEnabled) {
+            iconComposer.resolveSpec(activeTheme.customIconPack)
+        } else {
+            null
+        }
         hasLoadedThemeConfig = true
         _uiState.update { current ->
             current.copy(
@@ -278,6 +315,8 @@ class LauncherViewModel @Inject constructor(
                 editingLayoutTarget = effectiveEditingTarget,
                 activeFontFamily = activeFontFamily,
                 editingFontFamily = editingFontFamily,
+                customIconBackgroundArgb = resolvedCustomSpec?.backgroundArgb,
+                customIconForegroundArgb = resolvedCustomSpec?.foregroundArgb,
             )
         }
         migrateLegacyPageIdsIfNeeded()
@@ -455,9 +494,11 @@ class LauncherViewModel @Inject constructor(
                     gridItems = state.homeGridItems,
                     rawApps = transformed,
                     widgetStacks = state.widgetStacks,
+                    homeFolders = cachedHomeFolders,
                 ),
             )
         }
+        pruneMissingHomeFolderItemsIfReady()
     }
 
     private fun sortApps(
@@ -501,9 +542,11 @@ class LauncherViewModel @Inject constructor(
         gridItems: List<HomeGridItem>,
         rawApps: List<AppInfo>,
         widgetStacks: List<WidgetStackUi>,
+        homeFolders: List<HomeFolderWithItems> = cachedHomeFolders,
     ): List<HomeGridItemUi> {
         val appsByKey = rawApps.associateBy { it.appKey }
         val stacksById = widgetStacks.associateBy { it.stackId }
+        val foldersById = homeFolders.associateBy { it.folder.folderId }
         return gridItems.mapNotNull { item ->
             when (item.itemType) {
                 HomeGridItemType.APP,
@@ -521,6 +564,38 @@ class LauncherViewModel @Inject constructor(
                         spanY = item.spanY,
                         displayTarget = item.displayTarget,
                         app = app,
+                    )
+                }
+
+                HomeGridItemType.HOME_FOLDER -> {
+                    val folderWithItems = foldersById[item.packageOrStackId] ?: return@mapNotNull null
+                    val resolvedItems = folderWithItems.items
+                        .sortedBy { it.sortOrder }
+                        .mapNotNull { entity ->
+                            val app = appsByKey[entity.packageOrKey] ?: return@mapNotNull null
+                            HomeFolderItemUi(
+                                packageOrKey = entity.packageOrKey,
+                                isShortcut = entity.isShortcut,
+                                sortOrder = entity.sortOrder,
+                                app = app,
+                            )
+                        }
+                    if (resolvedItems.isEmpty()) return@mapNotNull null
+                    HomeGridItemUi(
+                        id = item.id,
+                        pageId = item.pageId,
+                        itemType = item.itemType,
+                        packageOrStackId = item.packageOrStackId,
+                        cellX = item.cellX,
+                        cellY = item.cellY,
+                        spanX = item.spanX,
+                        spanY = item.spanY,
+                        displayTarget = item.displayTarget,
+                        homeFolder = HomeFolderUi(
+                            folderId = folderWithItems.folder.folderId,
+                            name = folderWithItems.folder.name,
+                            items = resolvedItems,
+                        ),
                     )
                 }
 
@@ -567,6 +642,20 @@ class LauncherViewModel @Inject constructor(
                     )
                 }
             }
+        }
+    }
+
+    private fun pruneMissingHomeFolderItemsIfReady() {
+        if (!hasLoadedAppsOnce || !hasLoadedPinnedShortcuts || cachedRawSystemApps.isEmpty()) return
+        val folders = cachedHomeFolders
+        if (folders.isEmpty()) return
+        val validKeys = _uiState.value.rawApps.mapTo(mutableSetOf()) { it.appKey }
+        val hasMissing = folders.any { folder ->
+            folder.items.any { it.packageOrKey !in validKeys }
+        }
+        if (!hasMissing) return
+        viewModelScope.launch {
+            homeGridRepository.pruneMissingFolderItems(validKeys)
         }
     }
 
@@ -623,6 +712,7 @@ class LauncherViewModel @Inject constructor(
                 resizingGridItemId = null,
                 movingGridItemId = null,
                 widgetContextMenuGridItemId = null,
+                folderContextMenuGridItemId = null,
                 isWidgetPickerOpen = false,
                 searchQuery = "",
                 activeAlphabetLetter = null,
@@ -853,6 +943,8 @@ class LauncherViewModel @Inject constructor(
         homeGridPageId: String? = null,
         isFromDock: Boolean = false,
         dockIndex: Int? = null,
+        homeFolderId: String? = null,
+        homeFolderName: String? = null,
     ) {
         if (_uiState.value.activeChallenge != null) return
         val shouldLoadShortcuts = !app.isPinnedShortcut
@@ -875,6 +967,8 @@ class LauncherViewModel @Inject constructor(
                     dockIndex = resolvedDockIndex,
                     currentFolderId = folderId,
                     currentFolderName = folderName,
+                    homeFolderId = homeFolderId,
+                    homeFolderName = homeFolderName,
                 ),
             )
         }
@@ -1640,6 +1734,7 @@ class LauncherViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 contextMenu = null,
+                folderContextMenuGridItemId = null,
                 resizingGridItemId = null,
                 movingGridItemId = null,
                 widgetContextMenuGridItemId = gridItemId,
@@ -1651,14 +1746,35 @@ class LauncherViewModel @Inject constructor(
         _uiState.update { it.copy(widgetContextMenuGridItemId = null) }
     }
 
+    fun onOpenFolderContextMenu(gridItemId: String) {
+        if (_uiState.value.activeChallenge != null) return
+        _uiState.update {
+            it.copy(
+                contextMenu = null,
+                widgetContextMenuGridItemId = null,
+                resizingGridItemId = null,
+                movingGridItemId = null,
+                folderContextMenuGridItemId = gridItemId,
+            )
+        }
+    }
+
+    fun onDismissFolderContextMenu() {
+        _uiState.update { it.copy(folderContextMenuGridItemId = null) }
+    }
+
     fun onDismissMenusForDrag() {
         _uiState.update { state ->
-            if (state.contextMenu == null && state.widgetContextMenuGridItemId == null) {
+            if (state.contextMenu == null &&
+                state.widgetContextMenuGridItemId == null &&
+                state.folderContextMenuGridItemId == null
+            ) {
                 state
             } else {
                 state.copy(
                     contextMenu = null,
                     widgetContextMenuGridItemId = null,
+                    folderContextMenuGridItemId = null,
                 )
             }
         }
@@ -1670,6 +1786,7 @@ class LauncherViewModel @Inject constructor(
             it.copy(
                 contextMenu = null,
                 widgetContextMenuGridItemId = null,
+                folderContextMenuGridItemId = null,
                 editingWidgetStackId = null,
                 movingGridItemId = null,
                 resizingGridItemId = gridItemId,
@@ -1687,6 +1804,7 @@ class LauncherViewModel @Inject constructor(
             it.copy(
                 contextMenu = null,
                 widgetContextMenuGridItemId = null,
+                folderContextMenuGridItemId = null,
                 editingWidgetStackId = null,
                 resizingGridItemId = null,
                 movingGridItemId = gridItemId,
@@ -1726,6 +1844,7 @@ class LauncherViewModel @Inject constructor(
             state.copy(
                 contextMenu = if (state.contextMenu?.homeGridItemId == gridItemId) null else state.contextMenu,
                 widgetContextMenuGridItemId = if (state.widgetContextMenuGridItemId == gridItemId) null else state.widgetContextMenuGridItemId,
+                folderContextMenuGridItemId = if (state.folderContextMenuGridItemId == gridItemId) null else state.folderContextMenuGridItemId,
                 resizingGridItemId = if (state.resizingGridItemId == gridItemId) null else state.resizingGridItemId,
                 movingGridItemId = if (state.movingGridItemId == gridItemId) null else state.movingGridItemId,
             )
@@ -1782,6 +1901,78 @@ class LauncherViewModel @Inject constructor(
             homeGridRepository.swapItems(
                 firstId = firstGridItemId,
                 secondId = secondGridItemId,
+            )
+        }
+    }
+
+    fun onMergeHomeGridItems(
+        draggedGridItemId: String,
+        targetGridItemId: String,
+    ) {
+        val state = _uiState.value
+        val dragged = state.homeGridItems.firstOrNull { it.id == draggedGridItemId } ?: return
+        val target = state.homeGridItems.firstOrNull { it.id == targetGridItemId } ?: return
+        if (!dragged.displayTarget.matchesLayout(state.isExpandedLayout) ||
+            !target.displayTarget.matchesLayout(state.isExpandedLayout)
+        ) {
+            return
+        }
+        viewModelScope.launch {
+            homeGridRepository.mergeItemsIntoFolder(
+                draggedItemId = draggedGridItemId,
+                targetItemId = targetGridItemId,
+            )
+        }
+    }
+
+    fun onRenameHomeFolder(
+        folderId: String,
+        name: String,
+    ) {
+        viewModelScope.launch {
+            homeGridRepository.renameHomeFolder(folderId, name)
+        }
+    }
+
+    fun onRemoveItemFromHomeFolder(
+        folderId: String,
+        app: AppInfo,
+    ) {
+        _uiState.update { state ->
+            if (state.contextMenu?.homeFolderId == folderId && state.contextMenu.app.appKey == app.appKey) {
+                state.copy(contextMenu = null)
+            } else {
+                state
+            }
+        }
+        viewModelScope.launch {
+            homeGridRepository.removeItemFromHomeFolder(
+                folderId = folderId,
+                packageOrKey = app.appKey,
+            )
+        }
+    }
+
+    fun onExtractItemFromHomeFolder(
+        folderId: String,
+        app: AppInfo,
+        isShortcut: Boolean,
+        targetPageId: String,
+        preferredCellX: Int?,
+        preferredCellY: Int?,
+    ) {
+        val state = _uiState.value
+        val spec = gridSpecForPage(targetPageId, state)
+        viewModelScope.launch {
+            homeGridRepository.extractItemFromHomeFolderToGrid(
+                folderId = folderId,
+                packageOrKey = app.appKey,
+                isShortcut = isShortcut,
+                targetPageId = targetPageId,
+                preferredCellX = preferredCellX,
+                preferredCellY = preferredCellY,
+                columns = spec.columns,
+                baseRows = spec.rows,
             )
         }
     }
@@ -1845,6 +2036,7 @@ class LauncherViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 widgetContextMenuGridItemId = null,
+                folderContextMenuGridItemId = null,
                 editingWidgetStackId = null,
                 resizingGridItemId = null,
                 movingGridItemId = null,

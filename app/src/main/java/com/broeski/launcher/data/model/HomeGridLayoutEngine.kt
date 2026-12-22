@@ -20,6 +20,7 @@ data class WidgetSpanBounds(
 enum class GridDropStatus {
     VALID_OPEN,
     VALID_SWAP,
+    VALID_MERGE,
     COLLISION,
 }
 
@@ -32,6 +33,7 @@ data class GridDropPreview(
     val spanY: Int,
     val status: GridDropStatus,
     val swapTargetItemId: String? = null,
+    val mergeTargetItemId: String? = null,
 )
 
 object HomeGridLayoutEngine {
@@ -263,6 +265,7 @@ object HomeGridLayoutEngine {
         targetCellY: Int,
         columns: Int,
         maxRows: Int,
+        isInMergeCenterZone: Boolean = false,
     ): GridDropPreview {
         val safeCols = columns.coerceAtLeast(1)
         val effSpanX = draggedItem.spanX.coerceIn(1, safeCols)
@@ -297,13 +300,33 @@ object HomeGridLayoutEngine {
             )
         }
 
-        val isDraggedIcon = effSpanX == 1 && effSpanY == 1 &&
+        val isDraggedSingleCell = effSpanX == 1 && effSpanY == 1
+        val isDraggedMergeable = isDraggedSingleCell &&
             (draggedItem.itemType == HomeGridItemType.APP || draggedItem.itemType == HomeGridItemType.SHORTCUT)
-        if (isDraggedIcon && colliding.size == 1) {
+        val isDraggedFolder = isDraggedSingleCell && draggedItem.itemType == HomeGridItemType.HOME_FOLDER
+        if ((isDraggedMergeable || isDraggedFolder) && colliding.size == 1) {
             val other = colliding.first()
-            val isOtherIcon = other.spanX == 1 && other.spanY == 1 &&
-                (other.itemType == HomeGridItemType.APP || other.itemType == HomeGridItemType.SHORTCUT)
-            if (isOtherIcon) {
+            val isOtherSingleCell = other.spanX == 1 && other.spanY == 1
+            val isOtherMergeTarget = isOtherSingleCell && (
+                other.itemType == HomeGridItemType.APP ||
+                    other.itemType == HomeGridItemType.SHORTCUT ||
+                    other.itemType == HomeGridItemType.HOME_FOLDER
+                )
+            if (isOtherMergeTarget) {
+                val canMerge = isInMergeCenterZone &&
+                    isDraggedMergeable &&
+                    (other.itemType == HomeGridItemType.HOME_FOLDER || other.packageOrStackId != draggedItem.packageOrStackId)
+                if (canMerge) {
+                    return GridDropPreview(
+                        pageId = targetPageId,
+                        cellX = clampedX,
+                        cellY = clampedY,
+                        spanX = effSpanX,
+                        spanY = effSpanY,
+                        status = GridDropStatus.VALID_MERGE,
+                        mergeTargetItemId = other.id,
+                    )
+                }
                 return GridDropPreview(
                     pageId = targetPageId,
                     cellX = clampedX,

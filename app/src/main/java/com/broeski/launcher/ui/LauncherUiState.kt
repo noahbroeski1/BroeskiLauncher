@@ -30,6 +30,8 @@ data class AppContextMenuState(
     val dockIndex: Int? = null,
     val currentFolderId: String? = null,
     val currentFolderName: String? = null,
+    val homeFolderId: String? = null,
+    val homeFolderName: String? = null,
 )
 
 @Immutable
@@ -74,6 +76,9 @@ data class LauncherUiState(
     val resizingGridItemId: String? = null,
     val movingGridItemId: String? = null,
     val widgetContextMenuGridItemId: String? = null,
+    val folderContextMenuGridItemId: String? = null,
+    val customIconBackgroundArgb: Int? = null,
+    val customIconForegroundArgb: Int? = null,
     val isWidgetPickerOpen: Boolean = false,
     val isOnboardingChecked: Boolean = false,
     val hasCompletedOnboarding: Boolean = false,
@@ -117,6 +122,11 @@ data class LauncherUiState(
 
     val widgetContextMenuItem: HomeGridItemUi?
         get() = widgetContextMenuGridItemId?.let { id ->
+            resolvedHomeGridItems.firstOrNull { it.id == id }
+        }
+
+    val folderContextMenuItem: HomeGridItemUi?
+        get() = folderContextMenuGridItemId?.let { id ->
             resolvedHomeGridItems.firstOrNull { it.id == id }
         }
 

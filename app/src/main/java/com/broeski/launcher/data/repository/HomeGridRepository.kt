@@ -1,11 +1,14 @@
 package com.broeski.launcher.data.repository
 
+import com.broeski.launcher.data.model.HomeFolderWithItems
 import com.broeski.launcher.data.model.HomeGridItem
 import com.broeski.launcher.data.model.WidgetDisplayTarget
 import kotlinx.coroutines.flow.Flow
 
 interface HomeGridRepository {
     fun observeGridItems(): Flow<List<HomeGridItem>>
+
+    fun observeHomeFolders(): Flow<List<HomeFolderWithItems>>
 
     suspend fun addAppOrShortcut(
         packageOrKey: String,
@@ -92,4 +95,33 @@ interface HomeGridRepository {
     suspend fun deleteStack(stackId: String)
 
     suspend fun removeItemsForKey(packageOrKey: String)
+
+    suspend fun mergeItemsIntoFolder(
+        draggedItemId: String,
+        targetItemId: String,
+        defaultName: String = "Folder",
+    ): String?
+
+    suspend fun renameHomeFolder(
+        folderId: String,
+        name: String,
+    )
+
+    suspend fun removeItemFromHomeFolder(
+        folderId: String,
+        packageOrKey: String,
+    )
+
+    suspend fun extractItemFromHomeFolderToGrid(
+        folderId: String,
+        packageOrKey: String,
+        isShortcut: Boolean,
+        targetPageId: String,
+        preferredCellX: Int?,
+        preferredCellY: Int?,
+        columns: Int = 4,
+        baseRows: Int = 5,
+    ): HomeGridItem?
+
+    suspend fun pruneMissingFolderItems(validKeys: Set<String>)
 }

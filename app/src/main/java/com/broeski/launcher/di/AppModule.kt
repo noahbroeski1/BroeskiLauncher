@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import com.broeski.launcher.data.local.AppPolicyDao
 import com.broeski.launcher.data.local.DrawerDao
+import com.broeski.launcher.data.local.HomeFolderDao
 import com.broeski.launcher.data.local.HomeGridDao
 import com.broeski.launcher.data.local.LauncherDatabase
 import com.broeski.launcher.data.local.NotificationStatsDao
@@ -148,6 +149,7 @@ object AppProvideModule {
             LauncherDatabase.MIGRATION_5_6,
             LauncherDatabase.MIGRATION_6_7,
             LauncherDatabase.MIGRATION_7_8,
+            LauncherDatabase.MIGRATION_8_9,
         )
         .build()
 
@@ -174,6 +176,11 @@ object AppProvideModule {
     @Singleton
     fun provideHomeGridDao(database: LauncherDatabase): HomeGridDao =
         database.homeGridDao()
+
+    @Provides
+    @Singleton
+    fun provideHomeFolderDao(database: LauncherDatabase): HomeFolderDao =
+        database.homeFolderDao()
 
     @Provides
     @Singleton

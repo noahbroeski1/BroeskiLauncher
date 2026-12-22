@@ -88,6 +88,7 @@ import com.broeski.launcher.data.model.AppShortcutItem
 import com.broeski.launcher.data.model.DrawerFolderUi
 import com.broeski.launcher.data.model.GridDropPreview
 import com.broeski.launcher.data.model.GridDropStatus
+import com.broeski.launcher.data.model.HomeFolderUi
 import com.broeski.launcher.data.model.HomeGridItemType
 import com.broeski.launcher.data.model.HomeGridItemUi
 import com.broeski.launcher.data.model.HomeGridLayoutEngine
@@ -96,6 +97,7 @@ import com.broeski.launcher.data.model.WidgetDisplayTarget
 import com.broeski.launcher.system.LauncherWidgetHost
 import com.broeski.launcher.ui.LauncherUiState
 import com.broeski.launcher.ui.PromoOffenderItem
+import com.broeski.launcher.ui.components.ActiveFolderExtractDragState
 import com.broeski.launcher.ui.components.ActiveGridDragState
 import com.broeski.launcher.ui.components.AppContextMenuDialog
 import com.broeski.launcher.ui.components.AppListPage
@@ -106,6 +108,9 @@ import com.broeski.launcher.ui.components.DrawerFolderSheet
 import com.broeski.launcher.ui.components.EditWidgetStackDialog
 import com.broeski.launcher.ui.components.HomeAddAppPickerSheet
 import com.broeski.launcher.ui.components.HomeDockBar
+import com.broeski.launcher.ui.components.HomeFolderContextMenuDialog
+import com.broeski.launcher.ui.components.HomeFolderOverlay
+import com.broeski.launcher.ui.components.HomeFolderPreviewIcon
 import com.broeski.launcher.ui.components.HomeGridDropMetrics
 import com.broeski.launcher.ui.components.HomeHubPage
 import com.broeski.launcher.ui.components.HomeSpaceActionSheet
@@ -113,6 +118,7 @@ import com.broeski.launcher.ui.components.HomeWidgetContextMenuDialog
 import com.broeski.launcher.ui.components.MoveGridIcon
 import com.broeski.launcher.ui.components.MoveToFolderDialog
 import com.broeski.launcher.ui.components.RenameAppDialog
+import com.broeski.launcher.ui.components.RenameHomeFolderDialog
 import com.broeski.launcher.ui.components.SelectHomePageDialog
 import com.broeski.launcher.ui.components.WidgetCanvasPage
 import com.broeski.launcher.ui.components.swipeDownNotificationGesture
@@ -139,6 +145,7 @@ fun LauncherScreen(
         isFromDock: Boolean,
         dockIndex: Int?,
     ) -> Unit,
+    onOpenHomeFolderAppContextMenu: (folderId: String, folderName: String, app: AppInfo) -> Unit,
     onDismissAppContextMenu: () -> Unit,
     onLaunchShortcut: (AppInfo, AppShortcutItem) -> Unit,
     onOpenAppInfo: (AppInfo) -> Unit,
@@ -154,6 +161,8 @@ fun LauncherScreen(
     onAddWidget: (stackId: String?, pageId: String, promoteGridItemId: String?) -> Unit,
     onOpenWidgetContextMenu: (gridItemId: String) -> Unit,
     onDismissWidgetContextMenu: () -> Unit,
+    onOpenFolderContextMenu: (gridItemId: String) -> Unit,
+    onDismissFolderContextMenu: () -> Unit,
     onStartResizeGridItem: (gridItemId: String) -> Unit,
     onFinishResizeGridItem: () -> Unit,
     onStartMoveGridItem: (gridItemId: String) -> Unit,
@@ -164,6 +173,17 @@ fun LauncherScreen(
     onResizeHomeGridItem: (gridItemId: String, cellX: Int, cellY: Int, spanX: Int, spanY: Int) -> Unit,
     onMoveHomeGridItem: (gridItemId: String, targetPageId: String, cellX: Int, cellY: Int) -> Unit,
     onSwapHomeGridItems: (firstGridItemId: String, secondGridItemId: String) -> Unit,
+    onMergeHomeGridItems: (draggedGridItemId: String, targetGridItemId: String) -> Unit,
+    onRenameHomeFolder: (folderId: String, name: String) -> Unit,
+    onRemoveItemFromHomeFolder: (folderId: String, app: AppInfo) -> Unit,
+    onExtractItemFromHomeFolder: (
+        folderId: String,
+        app: AppInfo,
+        isShortcut: Boolean,
+        targetPageId: String,
+        preferredCellX: Int?,
+        preferredCellY: Int?,
+    ) -> Unit,
     onMoveHomeGridItemToPage: (gridItemId: String, targetPageId: String) -> Unit,
     onUpdateHomeGridItemDisplayTarget: (gridItemId: String, displayTarget: WidgetDisplayTarget) -> Unit,
     onOpenEditWidgetStack: (stackId: String) -> Unit,
@@ -228,6 +248,10 @@ fun LauncherScreen(
     val gridMetricsByPage = remember { mutableStateMapOf<String, HomeGridDropMetrics>() }
 
     var activeGridDrag by remember { mutableStateOf<ActiveGridDragState?>(null) }
+    var activeFolderExtractDrag by remember { mutableStateOf<ActiveFolderExtractDragState?>(null) }
+    var openHomeFolderGridItemId by remember { mutableStateOf<String?>(null) }
+    var renamingHomeFolder by remember { mutableStateOf<HomeFolderUi?>(null) }
+    var confirmedMergeTargetKey by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pagerBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
     var transientCollisionPreview by remember { mutableStateOf<GridDropPreview?>(null) }
     var moveDonePillNonce by remember { mutableIntStateOf(0) }
@@ -235,15 +259,35 @@ fun LauncherScreen(
     var lastHapticSnapKey by remember { mutableStateOf<Triple<String, Int, Int>?>(null) }
     var activeEdgeGlowZone by remember { mutableIntStateOf(0) }
 
+    val openHomeFolderItem = openHomeFolderGridItemId?.let { id ->
+        uiState.activeHomeGridItems.firstOrNull {
+            it.id == id && it.itemType == HomeGridItemType.HOME_FOLDER && it.homeFolder != null
+        }
+    }
+    LaunchedEffect(openHomeFolderGridItemId, openHomeFolderItem) {
+        if (openHomeFolderGridItemId != null && openHomeFolderItem == null) {
+            openHomeFolderGridItemId = null
+            activeFolderExtractDrag = null
+        }
+    }
+
     val isExternalDragActive = draggedApp != null
+    val isFolderExtractOutside = activeFolderExtractDrag?.hasLeftFolderCard == true
     val isGridDragOrMoveActive = uiState.movingGridItem != null || activeGridDrag != null
-    val isGlobalGestureBlocked = uiState.resizingGridItemId != null || isExternalDragActive || isGridDragOrMoveActive
+    val isGlobalGestureBlocked = uiState.resizingGridItemId != null ||
+        isExternalDragActive ||
+        isGridDragOrMoveActive ||
+        openHomeFolderItem != null ||
+        activeFolderExtractDrag != null
 
     LaunchedEffect(uiState.homeResetNonce) {
         if (uiState.homeResetNonce > 0) {
             homeActionMenuPageId = null
             appPickerTargetPageId = null
             activeGridDrag = null
+            activeFolderExtractDrag = null
+            openHomeFolderGridItemId = null
+            renamingHomeFolder = null
         }
     }
 
@@ -266,6 +310,7 @@ fun LauncherScreen(
         if (activeGridDrag == null) {
             lastHapticSnapKey = null
             activeEdgeGlowZone = 0
+            confirmedMergeTargetKey = null
         }
     }
 
@@ -302,6 +347,19 @@ fun LauncherScreen(
         val topLeftY = relCenterY - (effSpanY * metrics.cellHeightPx) / 2f
         val targetCellX = (topLeftX / metrics.cellWidthPx).roundToInt()
         val targetCellY = (topLeftY / metrics.cellHeightPx).roundToInt()
+        val isInMergeCenterZone = if (
+            effSpanX == 1 &&
+            effSpanY == 1 &&
+            (draggedItem.itemType == HomeGridItemType.APP || draggedItem.itemType == HomeGridItemType.SHORTCUT) &&
+            targetCellX in 0 until metrics.columns &&
+            targetCellY in 0 until metrics.rows
+        ) {
+            val fracX = (relCenterX / metrics.cellWidthPx) - targetCellX
+            val fracY = (relCenterY / metrics.cellHeightPx) - targetCellY
+            fracX in 0.20f..0.80f && fracY in 0.20f..0.80f
+        } else {
+            false
+        }
         return HomeGridLayoutEngine.evaluateDropTarget(
             draggedItem = draggedItem,
             targetPageId = targetPageId,
@@ -310,6 +368,7 @@ fun LauncherScreen(
             targetCellY = targetCellY,
             columns = metrics.columns,
             maxRows = metrics.rows,
+            isInMergeCenterZone = isInMergeCenterZone,
         )
     }
 
@@ -340,6 +399,7 @@ fun LauncherScreen(
         activeGridDrag = null
         activeEdgeGlowZone = 0
         lastHapticSnapKey = null
+        confirmedMergeTargetKey = null
     }
 
     fun commitGridDragEnd(targetPageId: String?) {
@@ -348,6 +408,7 @@ fun LauncherScreen(
         activeGridDrag = null
         activeEdgeGlowZone = 0
         lastHapticSnapKey = null
+        confirmedMergeTargetKey = null
         if (preview == null) return
 
         when (preview.status) {
@@ -369,6 +430,18 @@ fun LauncherScreen(
                 val swapId = preview.swapTargetItemId
                 if (swapId != null) {
                     onSwapHomeGridItems(drag.item.id, swapId)
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    moveDonePillNonce++
+                }
+                if (drag.startedFromMoveMode) {
+                    onFinishMoveGridItem()
+                }
+            }
+
+            GridDropStatus.VALID_MERGE -> {
+                val mergeTargetId = preview.mergeTargetItemId
+                if (mergeTargetId != null) {
+                    onMergeHomeGridItems(drag.item.id, mergeTargetId)
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     moveDonePillNonce++
                 }
@@ -409,6 +482,16 @@ fun LauncherScreen(
                 val swapId = preview.swapTargetItemId
                 if (swapId != null) {
                     onSwapHomeGridItems(moving.id, swapId)
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    moveDonePillNonce++
+                }
+                onFinishMoveGridItem()
+            }
+
+            GridDropStatus.VALID_MERGE -> {
+                val mergeTargetId = preview.mergeTargetItemId
+                if (mergeTargetId != null) {
+                    onMergeHomeGridItems(moving.id, mergeTargetId)
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     moveDonePillNonce++
                 }
@@ -475,14 +558,34 @@ fun LauncherScreen(
                 val activeHubPage = widgetHubPages.getOrNull(
                     pagerState.currentPage.coerceIn(0, (widgetHubPages.size - 1).coerceAtLeast(0)),
                 )
-                val hoveredDropCell = if (isExternalDragActive && activeHubPage != null) {
-                    computeDropCell(activeHubPage.pageId, dragRootPosition)
-                } else {
-                    null
+                val hoveredDropCell = when {
+                    isExternalDragActive && activeHubPage != null -> computeDropCell(activeHubPage.pageId, dragRootPosition)
+                    isFolderExtractOutside && activeHubPage != null -> {
+                        activeFolderExtractDrag?.let { computeDropCell(activeHubPage.pageId, it.currentRootPosition) }
+                    }
+                    else -> null
                 }
                 val currentDropPreview = activeGridDrag?.let { drag ->
                     activeHubPage?.let { computeGridDropPreview(drag, it.pageId) }
                 } ?: transientCollisionPreview
+                val expandedCandidateMergeKey = if (
+                    activeGridDrag != null &&
+                    currentDropPreview?.status == GridDropStatus.VALID_MERGE &&
+                    currentDropPreview.mergeTargetItemId != null
+                ) {
+                    currentDropPreview.pageId to currentDropPreview.mergeTargetItemId
+                } else {
+                    null
+                }
+                LaunchedEffect(expandedCandidateMergeKey) {
+                    if (expandedCandidateMergeKey == null) {
+                        confirmedMergeTargetKey = null
+                        return@LaunchedEffect
+                    }
+                    delay(250L)
+                    confirmedMergeTargetKey = expandedCandidateMergeKey
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
 
                 LaunchedEffect(currentDropPreview?.pageId, currentDropPreview?.cellX, currentDropPreview?.cellY, activeGridDrag != null) {
                     if (activeGridDrag != null && currentDropPreview != null) {
@@ -552,6 +655,8 @@ fun LauncherScreen(
                     focusManager.clearFocus()
                     keyboardController?.hide()
                     when {
+                        activeFolderExtractDrag != null -> activeFolderExtractDrag = null
+                        openHomeFolderItem != null -> openHomeFolderGridItemId = null
                         activeGridDrag != null -> handleDirectDragCancel()
                         uiState.movingGridItemId != null -> onFinishMoveGridItem()
                         uiState.resizingGridItemId != null -> onFinishResizeGridItem()
@@ -607,18 +712,27 @@ fun LauncherScreen(
                                         movingGridItem = uiState.movingGridItem,
                                         activeGridDrag = activeGridDrag,
                                         dropPreview = if (isActiveHub) currentDropPreview else null,
+                                        confirmedMergeTargetId = if (isActiveHub && confirmedMergeTargetKey?.first == page.pageId) {
+                                            confirmedMergeTargetKey?.second
+                                        } else {
+                                            null
+                                        },
+                                        customIconBackgroundArgb = uiState.customIconBackgroundArgb,
+                                        customIconForegroundArgb = uiState.customIconForegroundArgb,
                                         isActiveHubPage = isActiveHub,
                                         hoveredDropCell = if (isActiveHub) hoveredDropCell else null,
-                                        isDraggingExternalApp = isExternalDragActive,
+                                        isDraggingExternalApp = isExternalDragActive || isFolderExtractOutside,
                                         onGridMetricsChanged = { metrics ->
                                             gridMetricsByPage[metrics.pageId] = metrics
                                         },
                                         onLaunchApp = onLaunchApp,
+                                        onOpenHomeFolder = { item -> openHomeFolderGridItemId = item.id },
                                         onAppLongClick = { app -> onOpenAppContextMenu(app, null, null, false, null) },
                                         onOpenAppGridContextMenu = { item, app ->
                                             onOpenAppContextMenu(app, item.id, item.pageId, false, null)
                                         },
                                         onOpenWidgetContextMenu = { item -> onOpenWidgetContextMenu(item.id) },
+                                        onOpenFolderContextMenu = { item -> onOpenFolderContextMenu(item.id) },
                                         onDirectDragStart = ::handleDirectDragStart,
                                         onDirectDragMove = ::handleDirectDragMove,
                                         onDirectDragEnd = { commitGridDragEnd(activeHubPage?.pageId) },
@@ -650,17 +764,26 @@ fun LauncherScreen(
                                         movingGridItem = uiState.movingGridItem,
                                         activeGridDrag = activeGridDrag,
                                         dropPreview = if (isActiveHub) currentDropPreview else null,
+                                        confirmedMergeTargetId = if (isActiveHub && confirmedMergeTargetKey?.first == page.pageId) {
+                                            confirmedMergeTargetKey?.second
+                                        } else {
+                                            null
+                                        },
+                                        customIconBackgroundArgb = uiState.customIconBackgroundArgb,
+                                        customIconForegroundArgb = uiState.customIconForegroundArgb,
                                         isActiveHubPage = isActiveHub,
                                         hoveredDropCell = if (isActiveHub) hoveredDropCell else null,
-                                        isDraggingExternalApp = isExternalDragActive,
+                                        isDraggingExternalApp = isExternalDragActive || isFolderExtractOutside,
                                         onGridMetricsChanged = { metrics ->
                                             gridMetricsByPage[metrics.pageId] = metrics
                                         },
                                         onLaunchApp = onLaunchApp,
+                                        onOpenHomeFolder = { item -> openHomeFolderGridItemId = item.id },
                                         onOpenAppGridContextMenu = { item, app ->
                                             onOpenAppContextMenu(app, item.id, item.pageId, false, null)
                                         },
                                         onOpenWidgetContextMenu = { item -> onOpenWidgetContextMenu(item.id) },
+                                        onOpenFolderContextMenu = { item -> onOpenFolderContextMenu(item.id) },
                                         onDirectDragStart = ::handleDirectDragStart,
                                         onDirectDragMove = ::handleDirectDragMove,
                                         onDirectDragEnd = { commitGridDragEnd(activeHubPage?.pageId) },
@@ -803,19 +926,41 @@ fun LauncherScreen(
                 var hasAppliedInitialHomePage by rememberSaveable { mutableStateOf(false) }
 
                 val currentPage = pages.getOrNull(pagerState.currentPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0)))
-                val hoveredDropCell = if (
+                val hoveredDropCell = when {
                     isExternalDragActive &&
-                    currentPage != null &&
-                    currentPage.pageType == LauncherPageType.WIDGET_HUB
-                ) {
-                    computeDropCell(currentPage.pageId, dragRootPosition)
-                } else {
-                    null
+                        currentPage != null &&
+                        currentPage.pageType == LauncherPageType.WIDGET_HUB -> {
+                        computeDropCell(currentPage.pageId, dragRootPosition)
+                    }
+                    isFolderExtractOutside &&
+                        currentPage != null &&
+                        currentPage.pageType == LauncherPageType.WIDGET_HUB -> {
+                        activeFolderExtractDrag?.let { computeDropCell(currentPage.pageId, it.currentRootPosition) }
+                    }
+                    else -> null
                 }
                 val currentHubPage = currentPage?.takeIf { it.pageType == LauncherPageType.WIDGET_HUB }
                 val currentDropPreview = activeGridDrag?.let { drag ->
                     currentHubPage?.let { computeGridDropPreview(drag, it.pageId) }
                 } ?: transientCollisionPreview
+                val compactCandidateMergeKey = if (
+                    activeGridDrag != null &&
+                    currentDropPreview?.status == GridDropStatus.VALID_MERGE &&
+                    currentDropPreview.mergeTargetItemId != null
+                ) {
+                    currentDropPreview.pageId to currentDropPreview.mergeTargetItemId
+                } else {
+                    null
+                }
+                LaunchedEffect(compactCandidateMergeKey) {
+                    if (compactCandidateMergeKey == null) {
+                        confirmedMergeTargetKey = null
+                        return@LaunchedEffect
+                    }
+                    delay(250L)
+                    confirmedMergeTargetKey = compactCandidateMergeKey
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
 
                 LaunchedEffect(currentDropPreview?.pageId, currentDropPreview?.cellX, currentDropPreview?.cellY, activeGridDrag != null) {
                     if (activeGridDrag != null && currentDropPreview != null) {
@@ -939,6 +1084,8 @@ fun LauncherScreen(
                     focusManager.clearFocus()
                     keyboardController?.hide()
                     when {
+                        activeFolderExtractDrag != null -> activeFolderExtractDrag = null
+                        openHomeFolderItem != null -> openHomeFolderGridItemId = null
                         activeGridDrag != null -> handleDirectDragCancel()
                         uiState.movingGridItemId != null -> onFinishMoveGridItem()
                         uiState.resizingGridItemId != null -> onFinishResizeGridItem()
@@ -1018,18 +1165,27 @@ fun LauncherScreen(
                                             movingGridItem = uiState.movingGridItem,
                                             activeGridDrag = activeGridDrag,
                                             dropPreview = if (isCurrentHub) currentDropPreview else null,
+                                            confirmedMergeTargetId = if (isCurrentHub && confirmedMergeTargetKey?.first == page.pageId) {
+                                                confirmedMergeTargetKey?.second
+                                            } else {
+                                                null
+                                            },
+                                            customIconBackgroundArgb = uiState.customIconBackgroundArgb,
+                                            customIconForegroundArgb = uiState.customIconForegroundArgb,
                                             isActiveHubPage = isCurrentHub,
                                             hoveredDropCell = if (isCurrentHub) hoveredDropCell else null,
-                                            isDraggingExternalApp = isExternalDragActive,
+                                            isDraggingExternalApp = isExternalDragActive || isFolderExtractOutside,
                                             onGridMetricsChanged = { metrics ->
                                                 gridMetricsByPage[metrics.pageId] = metrics
                                             },
                                             onLaunchApp = onLaunchApp,
+                                            onOpenHomeFolder = { item -> openHomeFolderGridItemId = item.id },
                                             onAppLongClick = { app -> onOpenAppContextMenu(app, null, null, false, null) },
                                             onOpenAppGridContextMenu = { item, app ->
                                                 onOpenAppContextMenu(app, item.id, item.pageId, false, null)
                                             },
                                             onOpenWidgetContextMenu = { item -> onOpenWidgetContextMenu(item.id) },
+                                            onOpenFolderContextMenu = { item -> onOpenFolderContextMenu(item.id) },
                                             onDirectDragStart = ::handleDirectDragStart,
                                             onDirectDragMove = ::handleDirectDragMove,
                                             onDirectDragEnd = { commitGridDragEnd(currentHubPage?.pageId) },
@@ -1066,17 +1222,26 @@ fun LauncherScreen(
                                             movingGridItem = uiState.movingGridItem,
                                             activeGridDrag = activeGridDrag,
                                             dropPreview = if (isCurrentHub) currentDropPreview else null,
+                                            confirmedMergeTargetId = if (isCurrentHub && confirmedMergeTargetKey?.first == page.pageId) {
+                                                confirmedMergeTargetKey?.second
+                                            } else {
+                                                null
+                                            },
+                                            customIconBackgroundArgb = uiState.customIconBackgroundArgb,
+                                            customIconForegroundArgb = uiState.customIconForegroundArgb,
                                             isActiveHubPage = isCurrentHub,
                                             hoveredDropCell = if (isCurrentHub) hoveredDropCell else null,
-                                            isDraggingExternalApp = isExternalDragActive,
+                                            isDraggingExternalApp = isExternalDragActive || isFolderExtractOutside,
                                             onGridMetricsChanged = { metrics ->
                                                 gridMetricsByPage[metrics.pageId] = metrics
                                             },
                                             onLaunchApp = onLaunchApp,
+                                            onOpenHomeFolder = { item -> openHomeFolderGridItemId = item.id },
                                             onOpenAppGridContextMenu = { item, app ->
                                                 onOpenAppContextMenu(app, item.id, item.pageId, false, null)
                                             },
                                             onOpenWidgetContextMenu = { item -> onOpenWidgetContextMenu(item.id) },
+                                            onOpenFolderContextMenu = { item -> onOpenFolderContextMenu(item.id) },
                                             onDirectDragStart = ::handleDirectDragStart,
                                             onDirectDragMove = ::handleDirectDragMove,
                                             onDirectDragEnd = { commitGridDragEnd(currentHubPage?.pageId) },
@@ -1246,9 +1411,115 @@ fun LauncherScreen(
             if (currentPageId != null && currentPageId != drag.item.pageId) {
                 FloatingGridDragOverlay(
                     drag = drag,
+                    iconStyle = activeTheme.iconStyle,
+                    iconShape = activeTheme.customIconPack.iconShape,
                     isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
+                    customIconBackgroundArgb = uiState.customIconBackgroundArgb,
+                    customIconForegroundArgb = uiState.customIconForegroundArgb,
                     modifier = Modifier.zIndex(55f),
                 )
+            }
+        }
+
+        // Translucent expanded Home Folder overlay (in-root so drag-out stays in same pointer stream)
+        openHomeFolderItem?.homeFolder?.let { folder ->
+            HomeFolderOverlay(
+                folderGridItemId = openHomeFolderItem.id,
+                folder = folder,
+                activeTheme = activeTheme,
+                appPolicies = uiState.appPolicies,
+                resolveUsageBadge = uiState::restrictedUsageBadgeFor,
+                isWideLayout = windowSizeClass.widthSizeClass == WindowWidthSizeClass.Expanded,
+                activeExtractDrag = activeFolderExtractDrag,
+                onLaunchApp = onLaunchApp,
+                onRenameFolder = onRenameHomeFolder,
+                onAppLongPressInFolder = { folderId, folderName, app ->
+                    onOpenHomeFolderAppContextMenu(folderId, folderName, app)
+                },
+                onExtractDragStart = { dragState ->
+                    activeFolderExtractDrag = dragState
+                },
+                onExtractDragMove = { currentRoot, hasLeft ->
+                    activeFolderExtractDrag = activeFolderExtractDrag?.copy(
+                        currentRootPosition = currentRoot,
+                        hasLeftFolderCard = hasLeft,
+                    )
+                },
+                onExtractDragEnd = {
+                    val drag = activeFolderExtractDrag
+                    activeFolderExtractDrag = null
+                    if (drag != null && drag.hasLeftFolderCard) {
+                        val targetPageId = gridMetricsByPage.keys.firstOrNull { key ->
+                            gridMetricsByPage[key]?.boundsInRoot?.contains(drag.currentRootPosition) == true
+                        } ?: openHomeFolderItem.pageId
+                        val dropCell = computeDropCell(targetPageId, drag.currentRootPosition)
+                        openHomeFolderGridItemId = null
+                        onExtractItemFromHomeFolder(
+                            drag.folderId,
+                            drag.app,
+                            drag.isShortcut,
+                            targetPageId,
+                            dropCell?.first,
+                            dropCell?.second,
+                        )
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                },
+                onExtractDragCancel = {
+                    activeFolderExtractDrag = null
+                },
+                onDismiss = {
+                    openHomeFolderGridItemId = null
+                    activeFolderExtractDrag = null
+                },
+                modifier = Modifier.zIndex(40f),
+            )
+        }
+
+        // Floating ghost pill while dragging an app out of an expanded Home Folder
+        activeFolderExtractDrag?.let { drag ->
+            val app = drag.app
+            val offsetX = (drag.currentRootPosition.x - with(density) { 64.dp.toPx() }).roundToInt()
+            val offsetY = (drag.currentRootPosition.y - with(density) { 56.dp.toPx() }).roundToInt()
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color(0xEE1A1C24),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)),
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .offset { IntOffset(offsetX, offsetY) }
+                    .zIndex(55f),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (app.icon != null) {
+                        Image(
+                            bitmap = app.icon,
+                            contentDescription = app.label,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .then(
+                                    if (activeTheme.customIconPack.isEnabled) {
+                                        Modifier
+                                    } else {
+                                        Modifier.clip(RoundedCornerShape(6.dp))
+                                    },
+                                ),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(
+                        text = app.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
 
@@ -1498,6 +1769,9 @@ fun LauncherScreen(
             onRemoveFromHomePage = menuState.homeGridItemId?.let { gridId ->
                 { onRemoveHomeGridItem(gridId) }
             },
+            onRemoveFromHomeFolder = menuState.homeFolderId?.let { folderId ->
+                { onRemoveItemFromHomeFolder(folderId, app) }
+            },
             onMoveHomePage = menuState.homeGridItemId?.let { gridId ->
                 {
                     val item = uiState.resolvedHomeGridItems.firstOrNull { it.id == gridId }
@@ -1638,6 +1912,45 @@ fun LauncherScreen(
         )
     }
 
+    uiState.folderContextMenuItem?.let { item ->
+        val folder = item.homeFolder
+        if (folder != null) {
+            HomeFolderContextMenuDialog(
+                item = item,
+                folder = folder,
+                activeTheme = activeTheme,
+                customIconBackgroundArgb = uiState.customIconBackgroundArgb,
+                customIconForegroundArgb = uiState.customIconForegroundArgb,
+                widgetHubPages = widgetHubPages,
+                onDismiss = onDismissFolderContextMenu,
+                onStartMove = { onStartMoveGridItem(item.id) },
+                onRename = {
+                    onDismissFolderContextMenu()
+                    renamingHomeFolder = folder
+                },
+                onUpdateDisplayTarget = { target ->
+                    onUpdateHomeGridItemDisplayTarget(item.id, target)
+                },
+                onMoveToPage = { pageId ->
+                    onMoveHomeGridItemToPage(item.id, pageId)
+                },
+                onRemoveFolder = {
+                    onRemoveHomeGridItem(item.id)
+                },
+            )
+        }
+    }
+
+    renamingHomeFolder?.let { folder ->
+        RenameHomeFolderDialog(
+            folder = folder,
+            onDismiss = { renamingHomeFolder = null },
+            onSave = { newName ->
+                onRenameHomeFolder(folder.folderId, newName)
+            },
+        )
+    }
+
     uiState.widgetContextMenuItem?.let { item ->
         HomeWidgetContextMenuDialog(
             item = item,
@@ -1739,7 +2052,11 @@ fun LauncherScreen(
 @Composable
 private fun FloatingGridDragOverlay(
     drag: ActiveGridDragState,
+    iconStyle: com.broeski.launcher.data.model.IconStyle,
+    iconShape: com.broeski.launcher.data.model.CustomIconShape,
     isCustomIconPackEnabled: Boolean,
+    customIconBackgroundArgb: Int?,
+    customIconForegroundArgb: Int?,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -1748,6 +2065,7 @@ private fun FloatingGridDragOverlay(
         HomeGridItemType.APP,
         HomeGridItemType.SHORTCUT,
         -> item.app?.label ?: "Item"
+        HomeGridItemType.HOME_FOLDER -> item.homeFolder?.name ?: "Folder"
         HomeGridItemType.WIDGET -> item.singleWidget?.label ?: "Widget"
         HomeGridItemType.WIDGET_STACK -> "Widget Stack (${item.widgetStack?.items?.size ?: 0})"
     }
@@ -1777,28 +2095,45 @@ private fun FloatingGridDragOverlay(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val appIcon = item.app?.icon
-            if (appIcon != null) {
-                Image(
-                    bitmap = appIcon,
-                    contentDescription = label,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .then(
-                            if (isCustomIconPackEnabled) {
-                                Modifier
-                            } else {
-                                Modifier.clip(RoundedCornerShape(7.dp))
-                            },
-                        ),
-                )
-            } else {
-                Icon(
-                    imageVector = MoveGridIcon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
+            val folder = item.homeFolder
+            when {
+                folder != null -> {
+                    HomeFolderPreviewIcon(
+                        folder = folder,
+                        iconStyle = iconStyle,
+                        iconShape = iconShape,
+                        isCustomIconPackEnabled = isCustomIconPackEnabled,
+                        customIconBackgroundArgb = customIconBackgroundArgb,
+                        customIconForegroundArgb = customIconForegroundArgb,
+                        size = 28.dp,
+                    )
+                }
+
+                appIcon != null -> {
+                    Image(
+                        bitmap = appIcon,
+                        contentDescription = label,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .then(
+                                if (isCustomIconPackEnabled) {
+                                    Modifier
+                                } else {
+                                    Modifier.clip(RoundedCornerShape(7.dp))
+                                },
+                            ),
+                    )
+                }
+
+                else -> {
+                    Icon(
+                        imageVector = MoveGridIcon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
             Text(
                 text = label,

@@ -1,7 +1,13 @@
 package com.broeski.launcher.data.repository
 
+import androidx.room.withTransaction
+import com.broeski.launcher.data.local.HomeFolderDao
 import com.broeski.launcher.data.local.HomeGridDao
+import com.broeski.launcher.data.local.LauncherDatabase
 import com.broeski.launcher.data.local.WidgetStackDao
+import com.broeski.launcher.data.model.HomeFolderEntity
+import com.broeski.launcher.data.model.HomeFolderItemEntity
+import com.broeski.launcher.data.model.HomeFolderWithItems
 import com.broeski.launcher.data.model.HomeGridItem
 import com.broeski.launcher.data.model.HomeGridItemType
 import com.broeski.launcher.data.model.HomeGridLayoutEngine
@@ -19,7 +25,9 @@ import kotlinx.coroutines.withContext
 
 @Singleton
 class RoomHomeGridRepository @Inject constructor(
+    private val launcherDatabase: LauncherDatabase,
     private val homeGridDao: HomeGridDao,
+    private val homeFolderDao: HomeFolderDao,
     private val widgetStackDao: WidgetStackDao,
     private val widgetStackRepository: WidgetStackRepository,
     private val launcherWidgetHost: LauncherWidgetHost,
@@ -28,6 +36,9 @@ class RoomHomeGridRepository @Inject constructor(
 
     override fun observeGridItems(): Flow<List<HomeGridItem>> =
         homeGridDao.observeAllGridItems().flowOn(ioDispatcher)
+
+    override fun observeHomeFolders(): Flow<List<HomeFolderWithItems>> =
+        homeFolderDao.observeHomeFoldersWithItems().flowOn(ioDispatcher)
 
     override suspend fun addAppOrShortcut(
         packageOrKey: String,
@@ -348,6 +359,10 @@ class RoomHomeGridRepository @Inject constructor(
                     widgetStackRepository.deleteStack(existing.packageOrStackId)
                 }
 
+                HomeGridItemType.HOME_FOLDER -> {
+                    homeFolderDao.deleteFolder(existing.packageOrStackId)
+                }
+
                 HomeGridItemType.APP,
                 HomeGridItemType.SHORTCUT,
                 -> Unit
@@ -378,7 +393,241 @@ class RoomHomeGridRepository @Inject constructor(
 
     override suspend fun removeItemsForKey(packageOrKey: String) {
         withContext(ioDispatcher) {
-            homeGridDao.deleteByPackageOrStackId(packageOrKey)
+            launcherDatabase.withTransaction {
+                homeGridDao.deleteByPackageOrStackId(packageOrKey)
+                val affectedFolders = homeFolderDao.getFolderIdsContainingKey(packageOrKey)
+                homeFolderDao.deleteItemsByKey(packageOrKey)
+                for (folderId in affectedFolders) {
+                    reconcileFolderInTransaction(folderId)
+                }
+            }
+        }
+    }
+
+    override suspend fun mergeItemsIntoFolder(
+        draggedItemId: String,
+        targetItemId: String,
+        defaultName: String,
+    ): String? = withContext(ioDispatcher) {
+        if (draggedItemId == targetItemId) return@withContext null
+        launcherDatabase.withTransaction {
+            val dragged = homeGridDao.getItemById(draggedItemId) ?: return@withTransaction null
+            val target = homeGridDao.getItemById(targetItemId) ?: return@withTransaction null
+
+            val isDraggedMergeable =
+                dragged.itemType == HomeGridItemType.APP || dragged.itemType == HomeGridItemType.SHORTCUT
+            if (!isDraggedMergeable) return@withTransaction null
+
+            when (target.itemType) {
+                HomeGridItemType.APP,
+                HomeGridItemType.SHORTCUT,
+                -> {
+                    if (dragged.packageOrStackId == target.packageOrStackId) {
+                        return@withTransaction null
+                    }
+                    val folderId = "hfolder_${UUID.randomUUID()}"
+                    val cleanedName = defaultName.trim().ifEmpty { "Folder" }
+                    homeFolderDao.upsertFolder(
+                        HomeFolderEntity(
+                            folderId = folderId,
+                            name = cleanedName,
+                        ),
+                    )
+                    homeFolderDao.upsertFolderItems(
+                        listOf(
+                            HomeFolderItemEntity(
+                                folderId = folderId,
+                                packageOrKey = target.packageOrStackId,
+                                isShortcut = target.itemType == HomeGridItemType.SHORTCUT,
+                                sortOrder = 0,
+                            ),
+                            HomeFolderItemEntity(
+                                folderId = folderId,
+                                packageOrKey = dragged.packageOrStackId,
+                                isShortcut = dragged.itemType == HomeGridItemType.SHORTCUT,
+                                sortOrder = 1,
+                            ),
+                        ),
+                    )
+                    homeGridDao.deleteItemById(target.id)
+                    homeGridDao.deleteItemById(dragged.id)
+                    homeGridDao.upsertItem(
+                        HomeGridItem(
+                            id = "folder_$folderId",
+                            pageId = target.pageId,
+                            itemType = HomeGridItemType.HOME_FOLDER,
+                            packageOrStackId = folderId,
+                            cellX = target.cellX,
+                            cellY = target.cellY,
+                            spanX = 1,
+                            spanY = 1,
+                            displayTarget = target.displayTarget,
+                        ),
+                    )
+                    folderId
+                }
+
+                HomeGridItemType.HOME_FOLDER -> {
+                    val folderId = target.packageOrStackId
+                    val existingItems = homeFolderDao.getFolderItems(folderId)
+                    if (existingItems.none { it.packageOrKey == dragged.packageOrStackId }) {
+                        val nextOrder = (homeFolderDao.getMaxSortOrder(folderId) ?: -1) + 1
+                        homeFolderDao.upsertFolderItem(
+                            HomeFolderItemEntity(
+                                folderId = folderId,
+                                packageOrKey = dragged.packageOrStackId,
+                                isShortcut = dragged.itemType == HomeGridItemType.SHORTCUT,
+                                sortOrder = nextOrder,
+                            ),
+                        )
+                    }
+                    homeGridDao.deleteItemById(dragged.id)
+                    folderId
+                }
+
+                HomeGridItemType.WIDGET,
+                HomeGridItemType.WIDGET_STACK,
+                -> null
+            }
+        }
+    }
+
+    override suspend fun renameHomeFolder(
+        folderId: String,
+        name: String,
+    ) {
+        withContext(ioDispatcher) {
+            val cleaned = name.trim().ifEmpty { "Folder" }
+            homeFolderDao.updateFolderName(folderId, cleaned)
+        }
+    }
+
+    override suspend fun removeItemFromHomeFolder(
+        folderId: String,
+        packageOrKey: String,
+    ) {
+        withContext(ioDispatcher) {
+            launcherDatabase.withTransaction {
+                homeFolderDao.deleteFolderItem(folderId, packageOrKey)
+                reconcileFolderInTransaction(folderId)
+            }
+        }
+    }
+
+    override suspend fun extractItemFromHomeFolderToGrid(
+        folderId: String,
+        packageOrKey: String,
+        isShortcut: Boolean,
+        targetPageId: String,
+        preferredCellX: Int?,
+        preferredCellY: Int?,
+        columns: Int,
+        baseRows: Int,
+    ): HomeGridItem? = withContext(ioDispatcher) {
+        launcherDatabase.withTransaction {
+            val folderGridItem = homeGridDao.getItemByStackId(folderId)
+            val inheritedDisplayTarget = folderGridItem?.displayTarget ?: WidgetDisplayTarget.BOTH
+
+            homeFolderDao.deleteFolderItem(folderId, packageOrKey)
+            reconcileFolderInTransaction(folderId)
+
+            val safePageId = targetPageId.trim().ifEmpty { LauncherTheme.MAIN_HUB_PAGE_ID }
+            val pageItems = homeGridDao.getItemsForPage(safePageId)
+            val (cellX, cellY) = if (preferredCellX != null && preferredCellY != null) {
+                HomeGridLayoutEngine.findNearestFreeCell(
+                    items = pageItems,
+                    ignoreId = null,
+                    targetX = preferredCellX,
+                    targetY = preferredCellY,
+                    spanX = 1,
+                    spanY = 1,
+                    columns = columns,
+                    baseRows = baseRows,
+                )
+            } else {
+                HomeGridLayoutEngine.findNextFreeCell(
+                    items = pageItems,
+                    spanX = 1,
+                    spanY = 1,
+                    columns = columns,
+                    baseRows = baseRows,
+                )
+            }
+            val extracted = HomeGridItem(
+                id = "app_${UUID.randomUUID()}",
+                pageId = safePageId,
+                itemType = if (isShortcut) HomeGridItemType.SHORTCUT else HomeGridItemType.APP,
+                packageOrStackId = packageOrKey,
+                cellX = cellX,
+                cellY = cellY,
+                spanX = 1,
+                spanY = 1,
+                displayTarget = inheritedDisplayTarget,
+            )
+            homeGridDao.upsertItem(extracted)
+            extracted
+        }
+    }
+
+    override suspend fun pruneMissingFolderItems(validKeys: Set<String>) {
+        withContext(ioDispatcher) {
+            launcherDatabase.withTransaction {
+                val allFolders = homeFolderDao.getAllFoldersWithItems()
+                for (folderWithItems in allFolders) {
+                    val missing = folderWithItems.items.filter { it.packageOrKey !in validKeys }
+                    if (missing.isEmpty()) continue
+                    for (entry in missing) {
+                        homeFolderDao.deleteFolderItem(
+                            folderId = folderWithItems.folder.folderId,
+                            packageOrKey = entry.packageOrKey,
+                        )
+                    }
+                    reconcileFolderInTransaction(folderWithItems.folder.folderId)
+                }
+            }
+        }
+    }
+
+    private suspend fun reconcileFolderInTransaction(folderId: String) {
+        val gridItem = homeGridDao.getItemByStackId(folderId)
+        val remaining = homeFolderDao.getFolderItems(folderId).sortedBy { it.sortOrder }
+        when {
+            remaining.isEmpty() -> {
+                homeFolderDao.deleteFolder(folderId)
+                if (gridItem != null) {
+                    homeGridDao.deleteItemById(gridItem.id)
+                }
+            }
+
+            remaining.size == 1 -> {
+                val sole = remaining.first()
+                homeFolderDao.deleteFolder(folderId)
+                if (gridItem != null) {
+                    homeGridDao.deleteItemById(gridItem.id)
+                    homeGridDao.upsertItem(
+                        HomeGridItem(
+                            id = "app_${UUID.randomUUID()}",
+                            pageId = gridItem.pageId,
+                            itemType = if (sole.isShortcut) HomeGridItemType.SHORTCUT else HomeGridItemType.APP,
+                            packageOrStackId = sole.packageOrKey,
+                            cellX = gridItem.cellX,
+                            cellY = gridItem.cellY,
+                            spanX = 1,
+                            spanY = 1,
+                            displayTarget = gridItem.displayTarget,
+                        ),
+                    )
+                }
+            }
+
+            else -> {
+                val reindexed = remaining.mapIndexedNotNull { index, entity ->
+                    if (entity.sortOrder == index) null else entity.copy(sortOrder = index)
+                }
+                if (reindexed.isNotEmpty()) {
+                    homeFolderDao.upsertFolderItems(reindexed)
+                }
+            }
         }
     }
 }

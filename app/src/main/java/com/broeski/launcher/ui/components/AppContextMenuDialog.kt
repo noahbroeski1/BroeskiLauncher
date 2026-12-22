@@ -100,6 +100,7 @@ fun AppContextMenuDialog(
     onMoveDockRight: (() -> Unit)? = null,
     onAddToHomePage: (() -> Unit)? = null,
     onRemoveFromHomePage: (() -> Unit)? = null,
+    onRemoveFromHomeFolder: (() -> Unit)? = null,
     onMoveHomePage: (() -> Unit)? = null,
     onStartMove: (() -> Unit)? = null,
 ) {
@@ -286,6 +287,15 @@ fun AppContextMenuDialog(
 
                 // 3. Custom launcher controls
                 Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                    if (menuState.homeFolderId != null && onRemoveFromHomeFolder != null) {
+                        ContextMenuActionRow(
+                            icon = Icons.Rounded.Close,
+                            label = "Remove from Folder",
+                            subtitle = menuState.homeFolderName?.let { "Remove from $it" },
+                            tint = MaterialTheme.colorScheme.error,
+                            onClick = onRemoveFromHomeFolder,
+                        )
+                    }
                     if (menuState.homeGridItemId == null && onAddToHomePage != null) {
                         ContextMenuActionRow(
                             icon = Icons.Rounded.Home,

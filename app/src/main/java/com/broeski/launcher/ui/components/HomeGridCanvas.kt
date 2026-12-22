@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.CustomIconShape
 import com.broeski.launcher.data.model.GridDropPreview
 import com.broeski.launcher.data.model.GridDropStatus
 import com.broeski.launcher.data.model.HomeGridItemType
@@ -175,13 +176,18 @@ fun HomeGridCanvas(
     movingGridItem: HomeGridItemUi?,
     activeGridDrag: ActiveGridDragState?,
     dropPreview: GridDropPreview?,
+    confirmedMergeTargetId: String?,
+    customIconBackgroundArgb: Int?,
+    customIconForegroundArgb: Int?,
     isActiveHubPage: Boolean,
     hoveredDropCell: Pair<Int, Int>?,
     isDraggingExternalApp: Boolean,
     onGridMetricsChanged: (HomeGridDropMetrics) -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
+    onOpenHomeFolder: (HomeGridItemUi) -> Unit,
     onOpenAppGridContextMenu: (HomeGridItemUi, AppInfo) -> Unit,
     onOpenWidgetContextMenu: (HomeGridItemUi) -> Unit,
+    onOpenFolderContextMenu: (HomeGridItemUi) -> Unit,
     onDirectDragStart: (
         item: HomeGridItemUi,
         startRootPos: Offset,
@@ -220,8 +226,10 @@ fun HomeGridCanvas(
     val currentOnGridMetricsChanged by rememberUpdatedState(onGridMetricsChanged)
     val currentOnBackgroundLongPress by rememberUpdatedState(onBackgroundLongPress)
     val currentOnOpenWidgetContextMenu by rememberUpdatedState(onOpenWidgetContextMenu)
+    val currentOnOpenFolderContextMenu by rememberUpdatedState(onOpenFolderContextMenu)
     val currentOnOpenAppGridContextMenu by rememberUpdatedState(onOpenAppGridContextMenu)
     val currentOnLaunchApp by rememberUpdatedState(onLaunchApp)
+    val currentOnOpenHomeFolder by rememberUpdatedState(onOpenHomeFolder)
     val currentOnDirectDragStart by rememberUpdatedState(onDirectDragStart)
     val currentOnDirectDragMove by rememberUpdatedState(onDirectDragMove)
     val currentOnDirectDragEnd by rememberUpdatedState(onDirectDragEnd)
@@ -321,19 +329,24 @@ fun HomeGridCanvas(
                 }
 
                 // Snapped internal drag/move preview highlight
-                if (dropPreview != null && dropPreview.pageId == pageId) {
+                val showRectPreview = dropPreview != null &&
+                    dropPreview.pageId == pageId &&
+                    !(dropPreview.status == GridDropStatus.VALID_MERGE &&
+                        confirmedMergeTargetId == dropPreview.mergeTargetItemId)
+                if (showRectPreview && dropPreview != null) {
                     val previewWidthDp = (cellWidthDp * dropPreview.spanX - cellGapDp).coerceAtLeast(1.dp)
                     val previewHeightDp = (cellHeightDp * dropPreview.spanY - cellGapDp).coerceAtLeast(1.dp)
                     val isCollision = dropPreview.status == GridDropStatus.COLLISION
-                    val fillColor = if (isCollision) {
-                        MaterialTheme.colorScheme.error.copy(alpha = 0.22f)
-                    } else {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+                    val isPendingMerge = dropPreview.status == GridDropStatus.VALID_MERGE
+                    val fillColor = when {
+                        isCollision -> MaterialTheme.colorScheme.error.copy(alpha = 0.22f)
+                        isPendingMerge -> MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
                     }
-                    val strokeColor = if (isCollision) {
-                        MaterialTheme.colorScheme.error.copy(alpha = 0.95f)
-                    } else {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.90f)
+                    val strokeColor = when {
+                        isCollision -> MaterialTheme.colorScheme.error.copy(alpha = 0.95f)
+                        isPendingMerge -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.90f)
                     }
                     Box(
                         modifier = Modifier
@@ -390,7 +403,12 @@ fun HomeGridCanvas(
                         isDraggedToOtherPage -> 0.25f
                         else -> 1f
                     }
-                    val itemShape = if (item.itemType == HomeGridItemType.APP || item.itemType == HomeGridItemType.SHORTCUT) {
+                    val isMergeTarget = confirmedMergeTargetId == item.id && !isBeingDragged
+                    val itemShape = if (
+                        item.itemType == HomeGridItemType.APP ||
+                        item.itemType == HomeGridItemType.SHORTCUT ||
+                        item.itemType == HomeGridItemType.HOME_FOLDER
+                    ) {
                         RoundedCornerShape(18.dp)
                     } else {
                         RoundedCornerShape(22.dp)
@@ -466,6 +484,8 @@ fun HomeGridCanvas(
                                                 HomeGridItemType.APP,
                                                 HomeGridItemType.SHORTCUT,
                                                 -> latest.app?.let { currentOnOpenAppGridContextMenu(latest, it) }
+                                                HomeGridItemType.HOME_FOLDER,
+                                                -> currentOnOpenFolderContextMenu(latest)
                                                 HomeGridItemType.WIDGET,
                                                 HomeGridItemType.WIDGET_STACK,
                                                 -> currentOnOpenWidgetContextMenu(latest)
@@ -520,12 +540,32 @@ fun HomeGridCanvas(
                                         HomeGridAppTile(
                                             app = app,
                                             iconStyle = activeTheme.iconStyle,
+                                            iconShape = activeTheme.customIconPack.iconShape,
                                             isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
                                             isPolicyActive = appPolicies[app.policyKey]?.isActivePolicy == true,
                                             usageBadge = resolveUsageBadge(app),
                                             isHighlighted = isDraggedOnThisPage || isSelectedForMove,
+                                            isMergeTarget = isMergeTarget,
                                             isClickEnabled = gesturesEnabled,
                                             onClick = { currentOnLaunchApp(app) },
+                                        )
+                                    }
+                                }
+
+                                HomeGridItemType.HOME_FOLDER -> {
+                                    val folder = item.homeFolder
+                                    if (folder != null) {
+                                        HomeGridFolderTile(
+                                            folder = folder,
+                                            iconStyle = activeTheme.iconStyle,
+                                            iconShape = activeTheme.customIconPack.iconShape,
+                                            isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
+                                            customIconBackgroundArgb = customIconBackgroundArgb,
+                                            customIconForegroundArgb = customIconForegroundArgb,
+                                            isHighlighted = isDraggedOnThisPage || isSelectedForMove,
+                                            isMergeTarget = isMergeTarget,
+                                            isClickEnabled = gesturesEnabled,
+                                            onClick = { currentOnOpenHomeFolder(currentItem) },
                                         )
                                     }
                                 }
@@ -819,10 +859,12 @@ private fun GridMoveModeOverlay(
 private fun HomeGridAppTile(
     app: AppInfo,
     iconStyle: IconStyle,
+    iconShape: CustomIconShape,
     isCustomIconPackEnabled: Boolean,
     isPolicyActive: Boolean,
     usageBadge: String?,
     isHighlighted: Boolean,
+    isMergeTarget: Boolean,
     isClickEnabled: Boolean,
     onClick: () -> Unit,
 ) {
@@ -834,8 +876,10 @@ private fun HomeGridAppTile(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(18.dp))
-            .background(if (isHighlighted) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+            .background(
+                color = if (isHighlighted) Color.White.copy(alpha = 0.14f) else Color.Transparent,
+                shape = RoundedCornerShape(18.dp),
+            )
             .then(
                 if (isClickEnabled) Modifier.clickable(onClick = onClick) else Modifier,
             )
@@ -844,6 +888,11 @@ private fun HomeGridAppTile(
         verticalArrangement = Arrangement.Center,
     ) {
         Box(contentAlignment = Alignment.Center) {
+            MergePreviewRingOverlay(
+                iconShape = iconShape,
+                visible = isMergeTarget,
+                size = 44.dp,
+            )
             when (iconStyle) {
                 IconStyle.TEXT_ONLY_DOT -> {
                     Box(

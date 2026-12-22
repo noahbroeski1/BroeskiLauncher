@@ -9,6 +9,8 @@ import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.DrawerAppOrderEntity
 import com.broeski.launcher.data.model.DrawerFolder
 import com.broeski.launcher.data.model.DrawerFolderAppCrossRef
+import com.broeski.launcher.data.model.HomeFolderEntity
+import com.broeski.launcher.data.model.HomeFolderItemEntity
 import com.broeski.launcher.data.model.HomeGridItem
 import com.broeski.launcher.data.model.NotificationStats
 import com.broeski.launcher.data.model.PinnedShortcutEntity
@@ -23,11 +25,13 @@ import com.broeski.launcher.data.model.WidgetStackEntity
         WidgetStackEntity::class,
         WidgetItemEntity::class,
         HomeGridItem::class,
+        HomeFolderEntity::class,
+        HomeFolderItemEntity::class,
         DrawerFolder::class,
         DrawerFolderAppCrossRef::class,
         DrawerAppOrderEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = false,
 )
 @TypeConverters(PolicyTypeConverters::class, WidgetTypeConverters::class)
@@ -37,6 +41,7 @@ abstract class LauncherDatabase : RoomDatabase() {
     abstract fun notificationStatsDao(): NotificationStatsDao
     abstract fun widgetStackDao(): WidgetStackDao
     abstract fun homeGridDao(): HomeGridDao
+    abstract fun homeFolderDao(): HomeFolderDao
     abstract fun drawerDao(): DrawerDao
 
     companion object {
@@ -280,6 +285,38 @@ abstract class LauncherDatabase : RoomDatabase() {
                         ELSE 'legacy_page_' || `pageIndex`
                     END
                     """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `home_folders` (
+                        `folderId` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        PRIMARY KEY(`folderId`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `home_folder_items` (
+                        `folderId` TEXT NOT NULL,
+                        `packageOrKey` TEXT NOT NULL,
+                        `isShortcut` INTEGER NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        PRIMARY KEY(`folderId`, `packageOrKey`),
+                        FOREIGN KEY(`folderId`) REFERENCES `home_folders`(`folderId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_home_folder_items_folderId` ON `home_folder_items` (`folderId`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_home_folder_items_packageOrKey` ON `home_folder_items` (`packageOrKey`)",
                 )
             }
         }

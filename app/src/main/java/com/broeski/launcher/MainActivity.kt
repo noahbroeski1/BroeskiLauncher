@@ -210,7 +210,22 @@ class MainActivity : ComponentActivity() {
                             onAlphabetScrub = viewModel::onAlphabetScrub,
                             onAlphabetScrubEnd = viewModel::onAlphabetScrubEnd,
                             onLaunchApp = viewModel::onLaunchApp,
-                            onOpenAppContextMenu = viewModel::onOpenAppContextMenu,
+                            onOpenAppContextMenu = { app, homeGridItemId, homeGridPageId, isFromDock, dockIndex ->
+                                viewModel.onOpenAppContextMenu(
+                                    app = app,
+                                    homeGridItemId = homeGridItemId,
+                                    homeGridPageId = homeGridPageId,
+                                    isFromDock = isFromDock,
+                                    dockIndex = dockIndex,
+                                )
+                            },
+                            onOpenHomeFolderAppContextMenu = { folderId, folderName, app ->
+                                viewModel.onOpenAppContextMenu(
+                                    app = app,
+                                    homeFolderId = folderId,
+                                    homeFolderName = folderName,
+                                )
+                            },
                             onDismissAppContextMenu = viewModel::onDismissAppContextMenu,
                             onLaunchShortcut = viewModel::onLaunchShortcut,
                             onOpenAppInfo = viewModel::onOpenAppInfo,
@@ -232,6 +247,8 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenWidgetContextMenu = viewModel::onOpenWidgetContextMenu,
                             onDismissWidgetContextMenu = viewModel::onDismissWidgetContextMenu,
+                            onOpenFolderContextMenu = viewModel::onOpenFolderContextMenu,
+                            onDismissFolderContextMenu = viewModel::onDismissFolderContextMenu,
                             onStartResizeGridItem = viewModel::onStartResizeGridItem,
                             onFinishResizeGridItem = viewModel::onFinishResizeGridItem,
                             onStartMoveGridItem = viewModel::onStartMoveGridItem,
@@ -242,6 +259,10 @@ class MainActivity : ComponentActivity() {
                             onResizeHomeGridItem = viewModel::onResizeHomeGridItem,
                             onMoveHomeGridItem = viewModel::onMoveHomeGridItem,
                             onSwapHomeGridItems = viewModel::onSwapHomeGridItems,
+                            onMergeHomeGridItems = viewModel::onMergeHomeGridItems,
+                            onRenameHomeFolder = viewModel::onRenameHomeFolder,
+                            onRemoveItemFromHomeFolder = viewModel::onRemoveItemFromHomeFolder,
+                            onExtractItemFromHomeFolder = viewModel::onExtractItemFromHomeFolder,
                             onMoveHomeGridItemToPage = viewModel::onMoveHomeGridItemToPage,
                             onUpdateHomeGridItemDisplayTarget = viewModel::onUpdateHomeGridItemDisplayTarget,
                             onOpenEditWidgetStack = viewModel::onOpenEditWidgetStack,
