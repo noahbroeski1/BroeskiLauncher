@@ -34,6 +34,7 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,6 +45,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
@@ -62,6 +65,7 @@ import com.broeski.launcher.ui.components.HomeHubPage
 import com.broeski.launcher.ui.components.RenameAppDialog
 import com.broeski.launcher.ui.components.WidgetCanvasPage
 import com.broeski.launcher.ui.components.swipeDownNotificationGesture
+import com.broeski.launcher.ui.theme.rememberIsLightWallpaper
 import kotlinx.coroutines.launch
 
 @Composable
@@ -108,23 +112,38 @@ fun LauncherScreen(
     val activeTheme = uiState.activeTheme
     val homePages = activeTheme.homePages
     val coroutineScope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val isLightWallpaper = rememberIsLightWallpaper()
     var appForRename by remember { mutableStateOf<AppInfo?>(null) }
     var appForPolicyConfig by remember { mutableStateOf<AppInfo?>(null) }
+    var searchFocusNonce by remember { mutableIntStateOf(0) }
 
-    val scrimBrush = remember {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.Black.copy(alpha = 0.20f),
-                Color.Black.copy(alpha = 0.34f),
-                Color.Black.copy(alpha = 0.48f),
-            ),
-        )
+    val scrimBrush = remember(isLightWallpaper) {
+        if (isLightWallpaper) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color.Black.copy(alpha = 0.38f),
+                    Color.Black.copy(alpha = 0.50f),
+                    Color.Black.copy(alpha = 0.62f),
+                ),
+            )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color.Black.copy(alpha = 0.18f),
+                    Color.Black.copy(alpha = 0.30f),
+                    Color.Black.copy(alpha = 0.44f),
+                ),
+            )
+        }
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(scrimBrush)
+            .swipeDownNotificationGesture(onTrigger = onExpandNotificationShade)
             .pointerInput(onOpenSettings) {
                 detectTapGestures(onLongPress = { onOpenSettings() })
             }
@@ -150,11 +169,14 @@ fun LauncherScreen(
                     }
                 }
 
-                BackHandler(enabled = uiState.isSearching || pagerState.currentPage != 0) {
-                    if (uiState.isSearching) {
-                        onClearSearch()
-                    } else {
-                        coroutineScope.launch { pagerState.animateScrollToPage(0) }
+                BackHandler(enabled = true) {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                    when {
+                        uiState.isSearching -> onClearSearch()
+                        pagerState.currentPage != 0 || pagerState.targetPage != 0 -> {
+                            coroutineScope.launch { pagerState.animateScrollToPage(0) }
+                        }
                     }
                 }
 
@@ -194,6 +216,7 @@ fun LauncherScreen(
                                     onKeepPromoChannel = onKeepPromoChannel,
                                     onAddWidgetStack = { onAddWidgetToStack(null, pageIndex) },
                                     onEditWidgetStack = onOpenEditWidgetStack,
+                                    resolveUsageBadge = uiState::restrictedUsageBadgeFor,
                                 )
                             } else {
                                 WidgetCanvasPage(
@@ -228,7 +251,9 @@ fun LauncherScreen(
                             .fillMaxHeight()
                             .padding(vertical = 24.dp)
                             .width(1.dp)
-                            .background(Color.White.copy(alpha = 0.08f)),
+                            .background(
+                                Color.White.copy(alpha = if (isLightWallpaper) 0.16f else 0.08f),
+                            ),
                     )
 
                     AppListPage(
@@ -243,6 +268,9 @@ fun LauncherScreen(
                         onAppLongClick = onOpenAppContextMenu,
                         onOpenSettings = onOpenSettings,
                         onSwipeDown = onExpandNotificationShade,
+                        searchFocusNonce = searchFocusNonce,
+                        isSearchFocusAllowed = true,
+                        onRequestSearchFocus = { searchFocusNonce++ },
                         modifier = Modifier
                             .weight(0.44f)
                             .fillMaxHeight(),
@@ -273,11 +301,21 @@ fun LauncherScreen(
                     }
                 }
 
-                BackHandler(enabled = uiState.isSearching || pagerState.currentPage != 0) {
-                    if (uiState.isSearching) {
-                        onClearSearch()
-                    } else {
-                        coroutineScope.launch { pagerState.animateScrollToPage(0) }
+                LaunchedEffect(pagerState.settledPage, appListPageIndex) {
+                    if (pagerState.settledPage != appListPageIndex) {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    }
+                }
+
+                BackHandler(enabled = true) {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                    when {
+                        uiState.isSearching -> onClearSearch()
+                        pagerState.currentPage != 0 || pagerState.targetPage != 0 -> {
+                            coroutineScope.launch { pagerState.animateScrollToPage(0) }
+                        }
                     }
                 }
 
@@ -336,6 +374,7 @@ fun LauncherScreen(
                                         onKeepPromoChannel = onKeepPromoChannel,
                                         onAddWidgetStack = { onAddWidgetToStack(null, pageIndex) },
                                         onEditWidgetStack = onOpenEditWidgetStack,
+                                        resolveUsageBadge = uiState::restrictedUsageBadgeFor,
                                         modifier = pageModifier,
                                     )
                                 } else {
@@ -365,6 +404,9 @@ fun LauncherScreen(
                                     onAppLongClick = onOpenAppContextMenu,
                                     onOpenSettings = onOpenSettings,
                                     onSwipeDown = onExpandNotificationShade,
+                                    searchFocusNonce = searchFocusNonce,
+                                    isSearchFocusAllowed = pagerState.settledPage == appListPageIndex,
+                                    onRequestSearchFocus = { searchFocusNonce++ },
                                     modifier = pageModifier,
                                 )
                             }

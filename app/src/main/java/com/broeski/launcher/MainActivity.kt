@@ -33,6 +33,7 @@ import com.broeski.launcher.ui.LauncherViewModel
 import com.broeski.launcher.ui.challenge.ChallengeGateOverlay
 import com.broeski.launcher.ui.components.FallbackWidgetPickerDialog
 import com.broeski.launcher.ui.screen.LauncherScreen
+import com.broeski.launcher.ui.screen.OnboardingScreen
 import com.broeski.launcher.ui.screen.SettingsScreen
 import com.broeski.launcher.ui.theme.BroeskiLauncherTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -47,6 +48,12 @@ class MainActivity : ComponentActivity() {
     private val viewModel: LauncherViewModel by viewModels()
 
     private var fallbackPickerProviders by mutableStateOf<List<AppWidgetProviderInfo>?>(null)
+
+    private val requestDefaultLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        viewModel.onRefreshDefaultLauncherStatus()
+    }
 
     private val pickWidgetLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -144,45 +151,67 @@ class MainActivity : ComponentActivity() {
 
             BroeskiLauncherTheme(fontFamily = uiState.activeFontFamily) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    if (uiState.isSettingsOpen) {
-                        SettingsScreen(
-                            uiState = uiState,
-                            onClose = viewModel::onCloseSettings,
-                            onSelectEditingLayoutTarget = viewModel::onSelectEditingLayoutTarget,
-                            onToggleIndependentLayouts = viewModel::onToggleIndependentLayouts,
-                            onSelectSystemFont = viewModel::onSelectSystemFont,
-                            onImportCustomFont = viewModel::onImportCustomFont,
-                            onUpdateRowSpacing = viewModel::onUpdateRowSpacing,
-                            onSelectTextAlignment = viewModel::onSelectTextAlignment,
-                            onSelectScrollbarSide = viewModel::onSelectScrollbarSide,
-                            onSelectIconStyle = viewModel::onSelectIconStyle,
-                            onSelectIconPack = viewModel::onSelectIconPack,
-                            onRefreshIconPacks = viewModel::refreshIconPacks,
-                            onToggleShowHomeDock = viewModel::onToggleShowHomeDock,
-                            onAddWidgetPage = viewModel::onAddWidgetPage,
-                            onRemoveWidgetPage = viewModel::onRemoveWidgetPage,
-                            onMoveWidgetPage = viewModel::onMoveWidgetPage,
-                            onSetExtraWidgetPageCount = viewModel::onSetExtraWidgetPageCount,
-                            onOpenAccessibilitySettings = viewModel::onOpenAccessibilitySettings,
-                            onOpenNotificationListenerSettings = viewModel::onOpenNotificationListenerSettings,
-                            onUpdateAppOverride = { appKey, customLabel, isHidden, isPinnedFavorite ->
-                                viewModel.onUpdateAppOverride(
-                                    appKey = appKey,
-                                    customLabel = customLabel,
-                                    isHidden = isHidden,
-                                    isPinnedFavorite = isPinnedFavorite,
-                                    useActiveLayout = false,
-                                )
-                            },
-                            onSaveAppPolicy = viewModel::onSaveAppPolicy,
-                            onResetAppPolicyCooldown = viewModel::onResetAppPolicyCooldown,
-                            onResetCurrentTheme = viewModel::onResetCurrentTheme,
-                            onExportThemeToUri = viewModel::onExportThemeToUri,
-                            onImportThemeFromUri = viewModel::onImportThemeFromUri,
-                            onClearStatusMessage = viewModel::onClearStatusMessage,
-                        )
-                    } else {
-                        LauncherScreen(
+                    when {
+                        uiState.isOnboardingOpen -> {
+                            OnboardingScreen(
+                                uiState = uiState,
+                                isExpandedLayout = isExpandedLayout,
+                                canDismissBack = uiState.hasCompletedOnboarding,
+                                onRequestDefaultLauncher = ::launchDefaultLauncherRequest,
+                                onRefreshDefaultLauncher = viewModel::onRefreshDefaultLauncherStatus,
+                                onOpenNotificationListenerSettings = viewModel::onOpenNotificationListenerSettings,
+                                onRefreshNotificationListener = viewModel::onRefreshNotificationListenerStatus,
+                                onOpenUsageAccessSettings = viewModel::onOpenUsageAccessSettings,
+                                onRefreshUsageAccess = viewModel::onRefreshUsageStats,
+                                onFinish = viewModel::onCompleteOnboarding,
+                                onDismiss = viewModel::onDismissOnboarding,
+                            )
+                        }
+
+                        uiState.isSettingsOpen -> {
+                            SettingsScreen(
+                                uiState = uiState,
+                                onClose = viewModel::onCloseSettings,
+                                onOpenOnboarding = viewModel::onOpenOnboarding,
+                                onRequestDefaultLauncher = ::launchDefaultLauncherRequest,
+                                onOpenUsageAccessSettings = viewModel::onOpenUsageAccessSettings,
+                                onSelectEditingLayoutTarget = viewModel::onSelectEditingLayoutTarget,
+                                onToggleIndependentLayouts = viewModel::onToggleIndependentLayouts,
+                                onSelectSystemFont = viewModel::onSelectSystemFont,
+                                onImportCustomFont = viewModel::onImportCustomFont,
+                                onUpdateRowSpacing = viewModel::onUpdateRowSpacing,
+                                onSelectTextAlignment = viewModel::onSelectTextAlignment,
+                                onSelectScrollbarSide = viewModel::onSelectScrollbarSide,
+                                onSelectIconStyle = viewModel::onSelectIconStyle,
+                                onSelectIconPack = viewModel::onSelectIconPack,
+                                onRefreshIconPacks = viewModel::refreshIconPacks,
+                                onToggleShowHomeDock = viewModel::onToggleShowHomeDock,
+                                onAddWidgetPage = viewModel::onAddWidgetPage,
+                                onRemoveWidgetPage = viewModel::onRemoveWidgetPage,
+                                onMoveWidgetPage = viewModel::onMoveWidgetPage,
+                                onSetExtraWidgetPageCount = viewModel::onSetExtraWidgetPageCount,
+                                onOpenAccessibilitySettings = viewModel::onOpenAccessibilitySettings,
+                                onOpenNotificationListenerSettings = viewModel::onOpenNotificationListenerSettings,
+                                onUpdateAppOverride = { appKey, customLabel, isHidden, isPinnedFavorite ->
+                                    viewModel.onUpdateAppOverride(
+                                        appKey = appKey,
+                                        customLabel = customLabel,
+                                        isHidden = isHidden,
+                                        isPinnedFavorite = isPinnedFavorite,
+                                        useActiveLayout = false,
+                                    )
+                                },
+                                onSaveAppPolicy = viewModel::onSaveAppPolicy,
+                                onResetAppPolicyCooldown = viewModel::onResetAppPolicyCooldown,
+                                onResetCurrentTheme = viewModel::onResetCurrentTheme,
+                                onExportThemeToUri = viewModel::onExportThemeToUri,
+                                onImportThemeFromUri = viewModel::onImportThemeFromUri,
+                                onClearStatusMessage = viewModel::onClearStatusMessage,
+                            )
+                        }
+
+                        else -> {
+                            LauncherScreen(
                             windowSizeClass = windowSizeClass,
                             uiState = uiState,
                             widgetHost = launcherWidgetHost,
@@ -230,6 +259,7 @@ class MainActivity : ComponentActivity() {
                             onSaveAppPolicy = viewModel::onSaveAppPolicy,
                             onResetAppPolicyCooldown = viewModel::onResetAppPolicyCooldown,
                         )
+                        }
                     }
 
                     fallbackPickerProviders?.let { providers ->
@@ -282,6 +312,21 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         viewModel.onRefreshAccessibilityStatus()
         viewModel.onRefreshNotificationListenerStatus()
+        viewModel.onRefreshDefaultLauncherStatus()
+        viewModel.onRefreshUsageStats()
+    }
+
+    private fun launchDefaultLauncherRequest() {
+        val roleIntent = viewModel.createDefaultLauncherRoleIntent()
+        if (roleIntent != null) {
+            runCatching {
+                requestDefaultLauncher.launch(roleIntent)
+            }.onFailure {
+                viewModel.onOpenFallbackHomeSettings()
+            }
+        } else {
+            viewModel.onOpenFallbackHomeSettings()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

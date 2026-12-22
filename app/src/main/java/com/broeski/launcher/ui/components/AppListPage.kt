@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -30,7 +31,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -61,6 +64,9 @@ fun AppListPage(
     onOpenSettings: () -> Unit,
     onSwipeDown: () -> Unit,
     modifier: Modifier = Modifier,
+    searchFocusNonce: Int = 0,
+    isSearchFocusAllowed: Boolean = true,
+    onRequestSearchFocus: () -> Unit = {},
 ) {
     val scrollbarOnLeft = activeTheme.scrollbarSide == ScrollbarSide.LEFT
     val listScrollbarPadding = if (scrollbarOnLeft) {
@@ -85,9 +91,15 @@ fun AppListPage(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = "Apps",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = 0.5f),
+                            offset = Offset(0f, 1.5f),
+                            blurRadius = 6f,
+                        ),
+                    ),
                     fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.92f),
+                    color = Color.White.copy(alpha = 0.94f),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
@@ -104,16 +116,29 @@ fun AppListPage(
                 }
             }
 
-            IconButton(
-                onClick = onOpenSettings,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = "Launcher settings",
-                    tint = Color.White.copy(alpha = 0.80f),
-                    modifier = Modifier.size(20.dp),
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onRequestSearchFocus,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search apps",
+                        tint = Color.White.copy(alpha = 0.86f),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Launcher settings",
+                        tint = Color.White.copy(alpha = 0.86f),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
 
@@ -137,6 +162,7 @@ fun AppListPage(
                     SearchResultsList(
                         apps = uiState.filteredApps,
                         appPolicies = uiState.appPolicies,
+                        resolveUsageBadge = uiState::restrictedUsageBadgeFor,
                         query = uiState.searchQuery,
                         activeTheme = activeTheme,
                         onLaunchApp = onLaunchApp,
@@ -150,6 +176,7 @@ fun AppListPage(
                     AlphabeticalAppList(
                         apps = uiState.allApps,
                         appPolicies = uiState.appPolicies,
+                        resolveUsageBadge = uiState::restrictedUsageBadgeFor,
                         activeLetter = uiState.activeAlphabetLetter,
                         activeTheme = activeTheme,
                         onLaunchApp = onLaunchApp,
@@ -185,6 +212,8 @@ fun AppListPage(
             onQueryChange = onSearchQueryChange,
             onClear = onClearSearch,
             onSubmit = onSubmitSearch,
+            focusRequestNonce = searchFocusNonce,
+            isFocusAllowed = isSearchFocusAllowed,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
         )
     }
@@ -194,6 +223,7 @@ fun AppListPage(
 private fun AlphabeticalAppList(
     apps: List<AppInfo>,
     appPolicies: Map<String, AppPolicy>,
+    resolveUsageBadge: (AppInfo) -> String?,
     activeLetter: Char?,
     activeTheme: LauncherTheme,
     onLaunchApp: (AppInfo) -> Unit,
@@ -201,6 +231,9 @@ private fun AlphabeticalAppList(
     onOpenSettings: () -> Unit,
     onSwipeDown: () -> Unit,
     modifier: Modifier = Modifier,
+    searchFocusNonce: Int = 0,
+    isSearchFocusAllowed: Boolean = true,
+    onRequestSearchFocus: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val textAlign = activeTheme.textAlignment.toTextAlign()
@@ -255,7 +288,13 @@ private fun AlphabeticalAppList(
                 is DrawerItem.Header -> {
                     Text(
                         text = item.letter.toString(),
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.55f),
+                                offset = Offset(0f, 1f),
+                                blurRadius = 4f,
+                            ),
+                        ),
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
                         textAlign = textAlign,
@@ -276,6 +315,7 @@ private fun AlphabeticalAppList(
                         iconStyle = activeTheme.iconStyle,
                         textAlignment = activeTheme.textAlignment,
                         isPolicyActive = appPolicies[item.app.policyKey]?.isActivePolicy == true,
+                        usageBadge = resolveUsageBadge(item.app),
                         onClick = { onLaunchApp(item.app) },
                         onLongClick = { onAppLongClick(item.app) },
                     )
@@ -289,6 +329,7 @@ private fun AlphabeticalAppList(
 private fun SearchResultsList(
     apps: List<AppInfo>,
     appPolicies: Map<String, AppPolicy>,
+    resolveUsageBadge: (AppInfo) -> String?,
     query: String,
     activeTheme: LauncherTheme,
     onLaunchApp: (AppInfo) -> Unit,
@@ -331,6 +372,7 @@ private fun SearchResultsList(
                 iconStyle = activeTheme.iconStyle,
                 textAlignment = activeTheme.textAlignment,
                 isPolicyActive = appPolicies[app.policyKey]?.isActivePolicy == true,
+                usageBadge = resolveUsageBadge(app),
                 onClick = { onLaunchApp(app) },
                 onLongClick = { onAppLongClick(app) },
             )

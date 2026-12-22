@@ -98,6 +98,7 @@ import com.broeski.launcher.data.model.ThemeLayoutTarget
 import com.broeski.launcher.ui.LauncherUiState
 import com.broeski.launcher.ui.components.AppOverrideDialog
 import com.broeski.launcher.ui.components.AppRowItem
+import com.broeski.launcher.ui.components.ScreenTimeBadge
 import com.broeski.launcher.ui.theme.BroeskiLauncherTheme
 import kotlin.math.roundToInt
 
@@ -106,6 +107,9 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     uiState: LauncherUiState,
     onClose: () -> Unit,
+    onOpenOnboarding: () -> Unit,
+    onRequestDefaultLauncher: () -> Unit,
+    onOpenUsageAccessSettings: () -> Unit,
     onSelectEditingLayoutTarget: (ThemeLayoutTarget) -> Unit,
     onToggleIndependentLayouts: (Boolean) -> Unit,
     onSelectSystemFont: (SystemFont) -> Unit,
@@ -272,6 +276,51 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            // 0. Setup & Permissions (Re-openable Onboarding)
+            item(key = "section_setup_permissions") {
+                SettingsSectionCard(title = "Setup & Permissions") {
+                    Text(
+                        text = "Re-open the 4-step setup guide anytime to configure your default launcher and optional privacy-first permissions.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.7f),
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PermissionStatusPill(
+                            label = "Default Launcher",
+                            enabled = uiState.isDefaultLauncher,
+                        )
+                        PermissionStatusPill(
+                            label = "Notifications",
+                            enabled = uiState.isNotificationListenerEnabled,
+                        )
+                        PermissionStatusPill(
+                            label = "Usage Access",
+                            enabled = uiState.isUsageAccessGranted,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = onOpenOnboarding,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Open Setup Guide")
+                    }
+                    if (!uiState.isDefaultLauncher) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onRequestDefaultLauncher,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Set as Default Launcher")
+                        }
+                    }
+                }
+            }
+
             // 1. Independent Cover & Inner Layouts
             item(key = "section_foldable_layouts") {
                 SettingsSectionCard(title = "Foldable Layouts") {
@@ -983,12 +1032,25 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.7f),
                     )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    PermissionStatusPill(
+                        label = "Daily screen-time badges (Usage Access)",
+                        enabled = uiState.isUsageAccessGranted,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onOpenUsageAccessSettings,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Open Usage Access Settings")
+                    }
                     if (activePolicies.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(10.dp))
                         activePolicies.forEach { policy ->
                             val matchingApp = uiState.rawApps.firstOrNull {
                                 it.policyKey == policy.packageName
                             }
+                            val usageBadge = matchingApp?.let { uiState.restrictedUsageBadgeFor(it) }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
@@ -1023,6 +1085,12 @@ fun SettingsScreen(
                                             text = "${policy.challengeType.displayName} • ${policy.cooldownMinutes}m cooldown",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    if (usageBadge != null) {
+                                        ScreenTimeBadge(
+                                            label = usageBadge,
+                                            modifier = Modifier.padding(end = 8.dp),
                                         )
                                     }
                                     Icon(
@@ -1287,6 +1355,49 @@ private fun LiveThemePreviewCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PermissionStatusPill(
+    label: String,
+    enabled: Boolean,
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (enabled) {
+            Color(0xFF1F3B2C)
+        } else {
+            Color.White.copy(alpha = 0.08f)
+        },
+        border = BorderStroke(
+            1.dp,
+            if (enabled) {
+                Color(0xFF66D19E).copy(alpha = 0.55f)
+            } else {
+                Color.White.copy(alpha = 0.14f)
+            },
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (enabled) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = Color(0xFF66D19E),
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+            Text(
+                text = if (enabled) "$label: On" else "$label: Off",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (enabled) Color(0xFFA7F3D0) else Color.White.copy(alpha = 0.78f),
+            )
         }
     }
 }

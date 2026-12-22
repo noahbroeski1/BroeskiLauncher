@@ -1,5 +1,6 @@
 package com.broeski.launcher.ui
 
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -26,12 +27,15 @@ import com.broeski.launcher.data.repository.AppPolicyRepository
 import com.broeski.launcher.data.repository.AppRepository
 import com.broeski.launcher.data.repository.LaunchDecision
 import com.broeski.launcher.data.repository.NotificationStatsRepository
+import com.broeski.launcher.data.repository.OnboardingRepository
 import com.broeski.launcher.data.repository.PinnedShortcutRepository
 import com.broeski.launcher.data.repository.ThemeRepository
 import com.broeski.launcher.data.repository.WidgetStackRepository
+import com.broeski.launcher.system.DefaultLauncherController
 import com.broeski.launcher.system.LauncherWidgetHost
 import com.broeski.launcher.system.NotificationShadeController
 import com.broeski.launcher.system.PromoNotificationController
+import com.broeski.launcher.system.UsageStatsHelper
 import com.broeski.launcher.ui.challenge.ActiveChallengeSession
 import com.broeski.launcher.ui.challenge.LaunchChallengeRegistry
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -56,6 +60,9 @@ class LauncherViewModel @Inject constructor(
     private val notificationShadeController: NotificationShadeController,
     private val notificationStatsRepository: NotificationStatsRepository,
     private val promoNotificationController: PromoNotificationController,
+    private val onboardingRepository: OnboardingRepository,
+    private val defaultLauncherController: DefaultLauncherController,
+    private val usageStatsHelper: UsageStatsHelper,
 ) : ViewModel() {
 
     data class PendingWidgetAddRequest(
@@ -129,9 +136,26 @@ class LauncherViewModel @Inject constructor(
                 }
             }
         }
+        viewModelScope.launch {
+            onboardingRepository.hasCompletedOnboarding.collect { completed ->
+                _uiState.update { state ->
+                    if (!state.isOnboardingChecked) {
+                        state.copy(
+                            isOnboardingChecked = true,
+                            hasCompletedOnboarding = completed,
+                            isOnboardingOpen = !completed,
+                        )
+                    } else {
+                        state.copy(hasCompletedOnboarding = completed)
+                    }
+                }
+            }
+        }
         refreshIconPacks()
         onRefreshAccessibilityStatus()
         onRefreshNotificationListenerStatus()
+        onRefreshDefaultLauncherStatus()
+        onRefreshUsageStats()
     }
 
     private suspend fun applyThemeConfig(config: LauncherThemeConfig) {
@@ -325,6 +349,94 @@ class LauncherViewModel @Inject constructor(
 
     fun onOpenNotificationListenerSettings() {
         promoNotificationController.openNotificationListenerSettings()
+    }
+
+    fun onOpenOnboarding() {
+        onRefreshDefaultLauncherStatus()
+        onRefreshNotificationListenerStatus()
+        onRefreshUsageStats()
+        _uiState.update { state ->
+            state.copy(
+                isSettingsOpen = false,
+                isOnboardingOpen = true,
+            )
+        }
+    }
+
+    fun onCompleteOnboarding() {
+        _uiState.update { state ->
+            state.copy(
+                isOnboardingOpen = false,
+                hasCompletedOnboarding = true,
+                isOnboardingChecked = true,
+            )
+        }
+        viewModelScope.launch {
+            onboardingRepository.setOnboardingCompleted(true)
+        }
+        onRefreshUsageStats()
+    }
+
+    fun onDismissOnboarding() {
+        if (_uiState.value.hasCompletedOnboarding) {
+            _uiState.update { state ->
+                state.copy(isOnboardingOpen = false)
+            }
+        } else {
+            onCompleteOnboarding()
+        }
+    }
+
+    fun onRefreshDefaultLauncherStatus() {
+        val isDefault = defaultLauncherController.isDefaultLauncher()
+        _uiState.update { state ->
+            if (state.isDefaultLauncher == isDefault) {
+                state
+            } else {
+                state.copy(isDefaultLauncher = isDefault)
+            }
+        }
+    }
+
+    fun createDefaultLauncherRoleIntent(): Intent? =
+        defaultLauncherController.createRoleRequestIntent()
+
+    fun onOpenFallbackHomeSettings() {
+        defaultLauncherController.openFallbackHomeSettings()
+    }
+
+    fun onRefreshUsageStats() {
+        val granted = usageStatsHelper.hasUsageAccessPermission()
+        if (!granted) {
+            _uiState.update { state ->
+                if (!state.isUsageAccessGranted && state.todayUsageMillisByPackage.isEmpty()) {
+                    state
+                } else {
+                    state.copy(
+                        isUsageAccessGranted = false,
+                        todayUsageMillisByPackage = emptyMap(),
+                    )
+                }
+            }
+            return
+        }
+        _uiState.update { state ->
+            if (state.isUsageAccessGranted) state else state.copy(isUsageAccessGranted = true)
+        }
+        viewModelScope.launch {
+            val totals = usageStatsHelper.queryTodayUsageMillis()
+            _uiState.update { state ->
+                if (!state.isUsageAccessGranted) {
+                    state
+                } else {
+                    state.copy(todayUsageMillisByPackage = totals)
+                }
+            }
+        }
+    }
+
+    fun onOpenUsageAccessSettings() {
+        usageStatsHelper.openUsageAccessSettings()
     }
 
     fun onTurnOffPromoChannel(offender: PromoOffenderItem) {

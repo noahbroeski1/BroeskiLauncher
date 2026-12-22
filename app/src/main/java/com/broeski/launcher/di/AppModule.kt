@@ -10,8 +10,10 @@ import com.broeski.launcher.data.local.WidgetStackDao
 import com.broeski.launcher.data.repository.AndroidAppRepository
 import com.broeski.launcher.data.repository.AppPolicyRepository
 import com.broeski.launcher.data.repository.AppRepository
+import com.broeski.launcher.data.repository.DataStoreOnboardingRepository
 import com.broeski.launcher.data.repository.DataStoreThemeRepository
 import com.broeski.launcher.data.repository.NotificationStatsRepository
+import com.broeski.launcher.data.repository.OnboardingRepository
 import com.broeski.launcher.data.repository.PinnedShortcutRepository
 import com.broeski.launcher.data.repository.RoomAppPolicyRepository
 import com.broeski.launcher.data.repository.RoomNotificationStatsRepository
@@ -50,6 +52,12 @@ abstract class AppBindModule {
     @Binds
     @Singleton
     abstract fun bindThemeRepository(impl: DataStoreThemeRepository): ThemeRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindOnboardingRepository(
+        impl: DataStoreOnboardingRepository,
+    ): OnboardingRepository
 
     @Binds
     @Singleton

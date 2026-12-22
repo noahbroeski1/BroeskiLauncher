@@ -47,6 +47,7 @@ fun AppRowItem(
     iconStyle: IconStyle = IconStyle.FULL_COLOR,
     textAlignment: LauncherTextAlignment = LauncherTextAlignment.LEFT,
     isPolicyActive: Boolean = false,
+    usageBadge: String? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
     val monochromeFilter = remember {
@@ -88,14 +89,20 @@ fun AppRowItem(
             Spacer(modifier = Modifier.width(spacing))
         }
 
-        if (textAlignment == LauncherTextAlignment.RIGHT && isPolicyActive) {
-            Icon(
-                imageVector = Icons.Rounded.Lock,
-                contentDescription = "Protected by Challenge Gate",
-                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                modifier = Modifier.size(14.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
+        if (textAlignment == LauncherTextAlignment.RIGHT) {
+            if (usageBadge != null) {
+                ScreenTimeBadge(label = usageBadge)
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+            if (isPolicyActive) {
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = "Protected by Challenge Gate",
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
         }
 
         Text(
@@ -111,16 +118,23 @@ fun AppRowItem(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = labelAlign,
+            modifier = Modifier.weight(1f, fill = false),
         )
 
-        if (textAlignment != LauncherTextAlignment.RIGHT && isPolicyActive) {
-            Spacer(modifier = Modifier.width(6.dp))
-            Icon(
-                imageVector = Icons.Rounded.Lock,
-                contentDescription = "Protected by Challenge Gate",
-                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                modifier = Modifier.size(14.dp),
-            )
+        if (textAlignment != LauncherTextAlignment.RIGHT) {
+            if (isPolicyActive) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = "Protected by Challenge Gate",
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            if (usageBadge != null) {
+                Spacer(modifier = Modifier.width(6.dp))
+                ScreenTimeBadge(label = usageBadge)
+            }
         }
 
         if (textAlignment == LauncherTextAlignment.RIGHT) {

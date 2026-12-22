@@ -121,6 +121,8 @@ fun HomeHubPage(
     onAddWidgetStack: () -> Unit,
     onEditWidgetStack: (WidgetStackUi) -> Unit,
     modifier: Modifier = Modifier,
+    resolveUsageBadge: (AppInfo) -> String? = { null },
+    onRequestSearch: (() -> Unit)? = null,
 ) {
     val nowMillis = rememberCurrentTimeMillis()
     val batteryPercent = rememberBatteryPercent()
@@ -320,9 +322,11 @@ fun HomeHubPage(
                 favoriteApps = favoriteApps.take(if (isWideLayout) 6 else 5),
                 iconStyle = activeTheme.iconStyle,
                 showAppListShortcut = showAppListShortcut,
+                resolveUsageBadge = resolveUsageBadge,
                 onLaunchApp = onLaunchApp,
                 onAppLongClick = onAppLongClick,
                 onOpenAppList = onOpenAppList,
+                onRequestSearch = onRequestSearch,
             )
         }
     }
@@ -443,9 +447,11 @@ private fun HomeDockBar(
     favoriteApps: List<AppInfo>,
     iconStyle: IconStyle,
     showAppListShortcut: Boolean,
+    resolveUsageBadge: (AppInfo) -> String?,
     onLaunchApp: (AppInfo) -> Unit,
     onAppLongClick: (AppInfo) -> Unit,
     onOpenAppList: () -> Unit,
+    onRequestSearch: (() -> Unit)? = null,
 ) {
     val monochromeFilter = remember {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
@@ -465,6 +471,7 @@ private fun HomeDockBar(
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             favoriteApps.forEach { app ->
+                val usageBadge = resolveUsageBadge(app)
                 when (iconStyle) {
                     IconStyle.TEXT_ONLY_DOT -> {
                         Surface(
@@ -502,7 +509,11 @@ private fun HomeDockBar(
                                     color = Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
+                                if (usageBadge != null) {
+                                    ScreenTimeBadge(label = usageBadge, compact = true)
+                                }
                             }
                         }
                     }
@@ -514,7 +525,7 @@ private fun HomeDockBar(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(52.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .combinedClickable(
                                     onClick = { onLaunchApp(app) },
@@ -547,6 +558,15 @@ private fun HomeDockBar(
                                     )
                                 }
                             }
+                            if (usageBadge != null) {
+                                ScreenTimeBadge(
+                                    label = usageBadge,
+                                    compact = true,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 1.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -559,7 +579,13 @@ private fun HomeDockBar(
                     modifier = Modifier
                         .size(42.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onOpenAppList),
+                        .clickable(onClick = {
+                            if (onRequestSearch != null) {
+                                onRequestSearch()
+                            } else {
+                                onOpenAppList()
+                            }
+                        }),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(

@@ -10,6 +10,7 @@ import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.LauncherThemeConfig
 import com.broeski.launcher.data.model.ThemeLayoutTarget
 import com.broeski.launcher.data.model.WidgetStackUi
+import com.broeski.launcher.system.UsageStatsHelper
 import com.broeski.launcher.ui.challenge.ActiveChallengeSession
 
 @Immutable
@@ -55,7 +56,20 @@ data class LauncherUiState(
     val contextMenu: AppContextMenuState? = null,
     val widgetStacks: List<WidgetStackUi> = emptyList(),
     val editingWidgetStackId: String? = null,
+    val isOnboardingChecked: Boolean = false,
+    val hasCompletedOnboarding: Boolean = false,
+    val isOnboardingOpen: Boolean = false,
+    val isDefaultLauncher: Boolean = false,
+    val isUsageAccessGranted: Boolean = false,
+    val todayUsageMillisByPackage: Map<String, Long> = emptyMap(),
 ) {
+    fun restrictedUsageBadgeFor(app: AppInfo): String? {
+        if (!isUsageAccessGranted || app.isPinnedShortcut) return null
+        if (appPolicies[app.policyKey]?.isRestricted != true) return null
+        val millis = todayUsageMillisByPackage[app.packageName] ?: return null
+        return UsageStatsHelper.formatDurationPill(millis)
+    }
+
     val activeWidgetStacks: List<WidgetStackUi>
         get() = widgetStacks.filter { it.displayTarget.matchesLayout(isExpandedLayout) }
 
