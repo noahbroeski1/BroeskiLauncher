@@ -132,6 +132,38 @@ class MainActivity : ComponentActivity() {
                                 onSelectIconPack = viewModel::onSelectIconPack,
                                 onRefreshIconPacks = viewModel::refreshIconPacks,
                                 onToggleShowHomeDock = viewModel::onToggleShowHomeDock,
+                                onSelectDrawerSortMode = viewModel::onSelectDrawerSortMode,
+                                onSaveCustomAppOrder = viewModel::onSaveCustomAppOrder,
+                                onResetCustomAppOrder = viewModel::onResetCustomAppOrder,
+                                onCreateDrawerFolder = { name, iconOverride ->
+                                    viewModel.onCreateDrawerFolder(
+                                        name = name,
+                                        iconOverride = iconOverride,
+                                        initialAppKey = null,
+                                    )
+                                },
+                                onUpdateDrawerFolder = viewModel::onUpdateDrawerFolder,
+                                onDeleteDrawerFolder = viewModel::onDeleteDrawerFolder,
+                                onReorderDrawerFolders = viewModel::onReorderDrawerFolders,
+                                onUpdateDockConfig = { transform ->
+                                    viewModel.onUpdateDockConfig(
+                                        useActiveLayout = false,
+                                        transform = transform,
+                                    )
+                                },
+                                onAddAppToDock = { app ->
+                                    viewModel.onAddAppToDock(app, useActiveLayout = false)
+                                },
+                                onRemoveAppFromDock = { app ->
+                                    viewModel.onRemoveAppFromDock(app, useActiveLayout = false)
+                                },
+                                onMoveDockItem = { appKey, moveLeft ->
+                                    viewModel.onMoveDockItem(
+                                        appKey = appKey,
+                                        moveLeft = moveLeft,
+                                        useActiveLayout = false,
+                                    )
+                                },
                                 onAddWidgetPage = viewModel::onAddWidgetPage,
                                 onRemoveWidgetPage = viewModel::onRemoveWidgetPage,
                                 onMoveWidgetPage = viewModel::onMoveWidgetPage,
@@ -215,6 +247,27 @@ class MainActivity : ComponentActivity() {
                             },
                             onSaveAppPolicy = viewModel::onSaveAppPolicy,
                             onResetAppPolicyCooldown = viewModel::onResetAppPolicyCooldown,
+                            onToggleFolderExpanded = viewModel::onToggleDrawerFolderExpanded,
+                            onCreateDrawerFolder = viewModel::onCreateDrawerFolder,
+                            onUpdateDrawerFolder = viewModel::onUpdateDrawerFolder,
+                            onDeleteDrawerFolder = viewModel::onDeleteDrawerFolder,
+                            onMoveAppToFolder = viewModel::onMoveAppToFolder,
+                            onSaveCustomAppOrder = viewModel::onSaveCustomAppOrder,
+                            onResetCustomAppOrder = viewModel::onResetCustomAppOrder,
+                            onOpenUsageAccessSettings = viewModel::onOpenUsageAccessSettings,
+                            onAddAppToDock = { app ->
+                                viewModel.onAddAppToDock(app, useActiveLayout = true)
+                            },
+                            onRemoveAppFromDock = { app ->
+                                viewModel.onRemoveAppFromDock(app, useActiveLayout = true)
+                            },
+                            onMoveDockItem = { appKey, moveLeft ->
+                                viewModel.onMoveDockItem(
+                                    appKey = appKey,
+                                    moveLeft = moveLeft,
+                                    useActiveLayout = true,
+                                )
+                            },
                         )
                         }
                     }

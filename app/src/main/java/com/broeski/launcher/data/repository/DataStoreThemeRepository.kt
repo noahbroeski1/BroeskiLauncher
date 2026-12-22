@@ -122,6 +122,8 @@ class DataStoreThemeRepository @Inject constructor(
                     "appOverrides",
                     "homePages",
                     "showHomeDock",
+                    "drawerSortMode",
+                    "dockConfig",
                 )
 
                 val decoded = when {
@@ -177,7 +179,18 @@ class DataStoreThemeRepository @Inject constructor(
     private fun decodeTheme(raw: String?): LauncherTheme {
         if (raw.isNullOrBlank()) return LauncherTheme()
         return runCatching {
-            json.decodeFromString<LauncherTheme>(raw).sanitized()
+            val rootObject = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
+            val decoded = json.decodeFromString<LauncherTheme>(raw)
+            val normalized = if (
+                rootObject != null &&
+                !rootObject.containsKey("dockConfig") &&
+                !decoded.showHomeDock
+            ) {
+                decoded.copy(dockConfig = decoded.dockConfig.copy(isEnabled = false))
+            } else {
+                decoded
+            }
+            normalized.sanitized()
         }.getOrDefault(LauncherTheme())
     }
 

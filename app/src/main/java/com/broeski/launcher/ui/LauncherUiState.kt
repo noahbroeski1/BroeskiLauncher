@@ -5,6 +5,7 @@ import androidx.compose.ui.text.font.FontFamily
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.AppShortcutItem
+import com.broeski.launcher.data.model.DrawerFolderUi
 import com.broeski.launcher.data.model.HomeGridItem
 import com.broeski.launcher.data.model.HomeGridItemUi
 import com.broeski.launcher.data.model.IconPackInfo
@@ -12,6 +13,7 @@ import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.LauncherThemeConfig
 import com.broeski.launcher.data.model.ThemeLayoutTarget
 import com.broeski.launcher.data.model.WidgetStackUi
+import com.broeski.launcher.system.AppUsageMetrics
 import com.broeski.launcher.system.UsageStatsHelper
 import com.broeski.launcher.ui.challenge.ActiveChallengeSession
 
@@ -22,6 +24,10 @@ data class AppContextMenuState(
     val isLoadingShortcuts: Boolean = false,
     val homeGridItemId: String? = null,
     val homeGridPageIndex: Int? = null,
+    val isFromDock: Boolean = false,
+    val dockIndex: Int? = null,
+    val currentFolderId: String? = null,
+    val currentFolderName: String? = null,
 )
 
 @Immutable
@@ -71,6 +77,12 @@ data class LauncherUiState(
     val isDefaultLauncher: Boolean = false,
     val isUsageAccessGranted: Boolean = false,
     val todayUsageMillisByPackage: Map<String, Long> = emptyMap(),
+    val drawerFolders: List<DrawerFolderUi> = emptyList(),
+    val ungroupedDrawerApps: List<AppInfo> = emptyList(),
+    val appFolderIdByKey: Map<String, String> = emptyMap(),
+    val customOrderByKey: Map<String, Int> = emptyMap(),
+    val appUsageMetricsByPackage: Map<String, AppUsageMetrics> = emptyMap(),
+    val dockApps: List<AppInfo> = emptyList(),
 ) {
     fun restrictedUsageBadgeFor(app: AppInfo): String? {
         if (!isUsageAccessGranted || app.isPinnedShortcut) return null

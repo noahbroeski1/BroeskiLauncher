@@ -25,6 +25,9 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.List
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
@@ -68,6 +71,10 @@ fun AppContextMenuDialog(
     isHidden: Boolean,
     activePolicy: AppPolicy?,
     homePageCount: Int = 1,
+    currentFolderName: String? = null,
+    isInDock: Boolean = false,
+    canMoveDockLeft: Boolean = false,
+    canMoveDockRight: Boolean = false,
     onDismiss: () -> Unit,
     onLaunchShortcut: (AppShortcutItem) -> Unit,
     onOpenAppInfo: () -> Unit,
@@ -77,6 +84,10 @@ fun AppContextMenuDialog(
     onRename: () -> Unit,
     onToggleHide: () -> Unit,
     onSetChallenge: () -> Unit,
+    onMoveToFolder: (() -> Unit)? = null,
+    onToggleDock: (() -> Unit)? = null,
+    onMoveDockLeft: (() -> Unit)? = null,
+    onMoveDockRight: (() -> Unit)? = null,
     onAddToHomePage: (() -> Unit)? = null,
     onRemoveFromHomePage: (() -> Unit)? = null,
     onMoveHomePage: (() -> Unit)? = null,
@@ -274,6 +285,37 @@ fun AppContextMenuDialog(
                         tint = if (isPinnedFavorite) MaterialTheme.colorScheme.primary else Color.White,
                         onClick = onTogglePin,
                     )
+                    if (onMoveToFolder != null) {
+                        ContextMenuActionRow(
+                            icon = Icons.Rounded.List,
+                            label = "Move to Folder",
+                            subtitle = currentFolderName?.let { "In: $it" },
+                            tint = if (currentFolderName != null) MaterialTheme.colorScheme.primary else Color.White,
+                            onClick = onMoveToFolder,
+                        )
+                    }
+                    if (onToggleDock != null) {
+                        ContextMenuActionRow(
+                            icon = Icons.Rounded.Home,
+                            label = if (isInDock) "Remove from Dock" else "Add to Dock",
+                            tint = if (isInDock) MaterialTheme.colorScheme.primary else Color.White,
+                            onClick = onToggleDock,
+                        )
+                    }
+                    if (isInDock && canMoveDockLeft && onMoveDockLeft != null) {
+                        ContextMenuActionRow(
+                            icon = Icons.Rounded.KeyboardArrowLeft,
+                            label = "Move Left in Dock",
+                            onClick = onMoveDockLeft,
+                        )
+                    }
+                    if (isInDock && canMoveDockRight && onMoveDockRight != null) {
+                        ContextMenuActionRow(
+                            icon = Icons.Rounded.KeyboardArrowRight,
+                            label = "Move Right in Dock",
+                            onClick = onMoveDockRight,
+                        )
+                    }
                     ContextMenuActionRow(
                         icon = Icons.Rounded.Edit,
                         label = "Rename",

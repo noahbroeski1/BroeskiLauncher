@@ -79,6 +79,54 @@ data class AppOverride(
         get() = customLabel.isNullOrBlank() && !isHidden && !isPinnedFavorite
 }
 
+@Serializable
+enum class DrawerSortMode(val displayName: String) {
+    ALPHABETICAL("Alphabetical"),
+    RECENTLY_USED("Recently Used"),
+    MOST_USED("Most Used"),
+    CUSTOM_ORDER("Custom Order"),
+}
+
+@Serializable
+enum class DockBackgroundStyle(val displayName: String) {
+    TRANSPARENT("Transparent"),
+    FROSTED_GLASS("Frosted Glass"),
+    SOLID_SURFACE("Solid Surface"),
+}
+
+@Immutable
+@Serializable
+data class DockConfig(
+    val isEnabled: Boolean = true,
+    val maxItems: Int = DEFAULT_MAX_ITEMS,
+    val showLabels: Boolean = false,
+    val backgroundStyle: DockBackgroundStyle = DockBackgroundStyle.FROSTED_GLASS,
+    val cornerRadiusDp: Float = DEFAULT_CORNER_RADIUS_DP,
+    val pinnedEntries: List<String> = emptyList(),
+) {
+    fun sanitized(): DockConfig {
+        val cleanedEntries = pinnedEntries
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(MAX_ITEMS)
+        return copy(
+            maxItems = maxItems.coerceIn(MIN_ITEMS, MAX_ITEMS),
+            cornerRadiusDp = cornerRadiusDp.coerceIn(MIN_CORNER_RADIUS_DP, MAX_CORNER_RADIUS_DP),
+            pinnedEntries = cleanedEntries,
+        )
+    }
+
+    companion object {
+        const val MIN_ITEMS = 3
+        const val MAX_ITEMS = 6
+        const val DEFAULT_MAX_ITEMS = 5
+        const val MIN_CORNER_RADIUS_DP = 0f
+        const val MAX_CORNER_RADIUS_DP = 36f
+        const val DEFAULT_CORNER_RADIUS_DP = 28f
+    }
+}
+
 @Immutable
 @Serializable
 data class LauncherTheme(
@@ -91,6 +139,8 @@ data class LauncherTheme(
     val appOverrides: Map<String, AppOverride> = emptyMap(),
     val homePages: List<HomePageConfig> = defaultHomePages(),
     val showHomeDock: Boolean = true,
+    val drawerSortMode: DrawerSortMode = DrawerSortMode.ALPHABETICAL,
+    val dockConfig: DockConfig = DockConfig(),
 ) {
     fun sanitized(): LauncherTheme {
         val cleanedOverrides = buildMap {
@@ -139,11 +189,14 @@ data class LauncherTheme(
             widgetCounter++
         }
 
+        val cleanedDockConfig = dockConfig.sanitized()
         return copy(
             rowSpacingDp = rowSpacingDp.coerceIn(MIN_ROW_SPACING_DP, MAX_ROW_SPACING_DP),
             iconPackPackageName = iconPackPackageName?.trim()?.takeIf { it.isNotEmpty() },
             appOverrides = cleanedOverrides,
             homePages = listOf(normalizedMainHub) + cleanedWidgetPages,
+            dockConfig = cleanedDockConfig,
+            showHomeDock = cleanedDockConfig.isEnabled,
         )
     }
 

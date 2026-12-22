@@ -19,6 +19,11 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 
+data class AppUsageMetrics(
+    val lastTimeUsed: Long,
+    val totalTimeInForeground: Long,
+)
+
 @Singleton
 class UsageStatsHelper @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -144,6 +149,40 @@ class UsageStatsHelper @Inject constructor(
             totals
         }.getOrDefault(emptyMap())
     }
+
+    suspend fun queryAppUsageMetrics(lookbackDays: Int = 30): Map<String, AppUsageMetrics> =
+        withContext(ioDispatcher) {
+            if (!hasUsageAccessPermission()) return@withContext emptyMap()
+
+            val usageStatsManager = context.getSystemService(UsageStatsManager::class.java)
+                ?: return@withContext emptyMap()
+
+            val nowMillis = System.currentTimeMillis()
+            val startMillis = nowMillis - (lookbackDays.coerceAtLeast(1) * 24L * 60L * 60L * 1000L)
+
+            runCatching {
+                val stats = usageStatsManager.queryUsageStats(
+                    UsageStatsManager.INTERVAL_DAILY,
+                    startMillis,
+                    nowMillis,
+                ).orEmpty()
+                val metrics = HashMap<String, AppUsageMetrics>()
+                for (stat in stats) {
+                    val pkg = stat.packageName ?: continue
+                    val prev = metrics[pkg]
+                    val nextLastUsed = maxOf(prev?.lastTimeUsed ?: 0L, stat.lastTimeUsed)
+                    val nextTotal = (prev?.totalTimeInForeground ?: 0L) +
+                        stat.totalTimeInForeground.coerceAtLeast(0L)
+                    if (nextLastUsed > 0L || nextTotal > 0L) {
+                        metrics[pkg] = AppUsageMetrics(
+                            lastTimeUsed = nextLastUsed,
+                            totalTimeInForeground = nextTotal,
+                        )
+                    }
+                }
+                metrics
+            }.getOrDefault(emptyMap())
+        }
 
     companion object {
         private const val EVENT_MOVE_TO_FOREGROUND = 1

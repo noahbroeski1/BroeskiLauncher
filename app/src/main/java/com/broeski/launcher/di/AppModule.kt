@@ -3,6 +3,7 @@ package com.broeski.launcher.di
 import android.content.Context
 import androidx.room.Room
 import com.broeski.launcher.data.local.AppPolicyDao
+import com.broeski.launcher.data.local.DrawerDao
 import com.broeski.launcher.data.local.HomeGridDao
 import com.broeski.launcher.data.local.LauncherDatabase
 import com.broeski.launcher.data.local.NotificationStatsDao
@@ -13,11 +14,13 @@ import com.broeski.launcher.data.repository.AppPolicyRepository
 import com.broeski.launcher.data.repository.AppRepository
 import com.broeski.launcher.data.repository.DataStoreOnboardingRepository
 import com.broeski.launcher.data.repository.DataStoreThemeRepository
+import com.broeski.launcher.data.repository.DrawerRepository
 import com.broeski.launcher.data.repository.HomeGridRepository
 import com.broeski.launcher.data.repository.NotificationStatsRepository
 import com.broeski.launcher.data.repository.OnboardingRepository
 import com.broeski.launcher.data.repository.PinnedShortcutRepository
 import com.broeski.launcher.data.repository.RoomAppPolicyRepository
+import com.broeski.launcher.data.repository.RoomDrawerRepository
 import com.broeski.launcher.data.repository.RoomHomeGridRepository
 import com.broeski.launcher.data.repository.RoomNotificationStatsRepository
 import com.broeski.launcher.data.repository.RoomPinnedShortcutRepository
@@ -91,6 +94,12 @@ abstract class AppBindModule {
     ): HomeGridRepository
 
     @Binds
+    @Singleton
+    abstract fun bindDrawerRepository(
+        impl: RoomDrawerRepository,
+    ): DrawerRepository
+
+    @Binds
     @IntoSet
     abstract fun bindDelayBreatheChallengePlugin(
         impl: DelayBreatheChallengePlugin,
@@ -136,6 +145,7 @@ object AppProvideModule {
             LauncherDatabase.MIGRATION_2_3,
             LauncherDatabase.MIGRATION_3_4,
             LauncherDatabase.MIGRATION_4_5,
+            LauncherDatabase.MIGRATION_5_6,
         )
         .build()
 
@@ -162,4 +172,9 @@ object AppProvideModule {
     @Singleton
     fun provideHomeGridDao(database: LauncherDatabase): HomeGridDao =
         database.homeGridDao()
+
+    @Provides
+    @Singleton
+    fun provideDrawerDao(database: LauncherDatabase): DrawerDao =
+        database.drawerDao()
 }

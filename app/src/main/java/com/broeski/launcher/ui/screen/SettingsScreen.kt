@@ -24,11 +24,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -52,6 +54,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -67,6 +70,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -86,6 +90,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.DockBackgroundStyle
+import com.broeski.launcher.data.model.DockConfig
+import com.broeski.launcher.data.model.DrawerFolderUi
+import com.broeski.launcher.data.model.DrawerSortMode
 import com.broeski.launcher.data.model.FontChoice
 import com.broeski.launcher.data.model.HomePageType
 import com.broeski.launcher.data.model.IconPackInfo
@@ -98,6 +106,9 @@ import com.broeski.launcher.data.model.ThemeLayoutTarget
 import com.broeski.launcher.ui.LauncherUiState
 import com.broeski.launcher.ui.components.AppOverrideDialog
 import com.broeski.launcher.ui.components.AppRowItem
+import com.broeski.launcher.ui.components.CreateOrEditFolderDialog
+import com.broeski.launcher.ui.components.CustomAppOrderDialog
+import com.broeski.launcher.ui.components.HomeDockBar
 import com.broeski.launcher.ui.components.ScreenTimeBadge
 import com.broeski.launcher.ui.theme.BroeskiLauncherTheme
 import kotlin.math.roundToInt
@@ -121,6 +132,17 @@ fun SettingsScreen(
     onSelectIconPack: (String?) -> Unit,
     onRefreshIconPacks: () -> Unit,
     onToggleShowHomeDock: (Boolean) -> Unit,
+    onSelectDrawerSortMode: (DrawerSortMode) -> Unit,
+    onSaveCustomAppOrder: (orderedAppKeys: List<String>) -> Unit,
+    onResetCustomAppOrder: () -> Unit,
+    onCreateDrawerFolder: (name: String, iconOverride: String?) -> Unit,
+    onUpdateDrawerFolder: (folderId: String, name: String, iconOverride: String?) -> Unit,
+    onDeleteDrawerFolder: (folderId: String) -> Unit,
+    onReorderDrawerFolders: (orderedFolderIds: List<String>) -> Unit,
+    onUpdateDockConfig: ((DockConfig) -> DockConfig) -> Unit,
+    onAddAppToDock: (AppInfo) -> Unit,
+    onRemoveAppFromDock: (AppInfo) -> Unit,
+    onMoveDockItem: (appKey: String, moveLeft: Boolean) -> Unit,
     onAddWidgetPage: () -> Unit,
     onRemoveWidgetPage: (String) -> Unit,
     onMoveWidgetPage: (pageId: String, moveEarlier: Boolean) -> Unit,
@@ -147,6 +169,10 @@ fun SettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var appFilterQuery by remember { mutableStateOf("") }
     var editingApp by remember { mutableStateOf<AppInfo?>(null) }
+    var isCustomOrderDialogOpen by remember { mutableStateOf(false) }
+    var isCreateFolderDialogOpen by remember { mutableStateOf(false) }
+    var editingFolder by remember { mutableStateOf<DrawerFolderUi?>(null) }
+    var isDockAppPickerOpen by remember { mutableStateOf(false) }
 
     val fontPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -399,9 +425,10 @@ fun SettingsScreen(
                 }
             }
 
-            // 2b. Home Pages & Dock
-            item(key = "section_home_pages") {
-                SettingsSectionCard(title = "Home Pages & Dock") {
+            // 2b. Bottom Bar (Dock)
+            item(key = "section_bottom_bar") {
+                val dockConfig = editingTheme.dockConfig
+                SettingsSectionCard(title = "Bottom Bar") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -409,26 +436,456 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(
-                                text = "Show Home Hub Dock",
+                                text = "Enable Bottom Bar (Dock)",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = Color.White,
                             )
                             Text(
-                                text = "Display pinned favorite apps at the bottom of the Home page.",
+                                text = "Show pinned quick-launch apps at the bottom of the Home screen.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.7f),
                             )
                         }
                         Switch(
-                            checked = editingTheme.showHomeDock,
-                            onCheckedChange = onToggleShowHomeDock,
+                            checked = dockConfig.isEnabled,
+                            onCheckedChange = { enabled ->
+                                onUpdateDockConfig { it.copy(isEnabled = enabled) }
+                            },
                         )
+                    }
+
+                    if (dockConfig.isEnabled) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(Color(0xFF1E2233), Color(0xFF2B2444)),
+                                    ),
+                                )
+                                .padding(horizontal = 12.dp, vertical = 14.dp),
+                        ) {
+                            HomeDockBar(
+                                dockApps = uiState.dockApps.ifEmpty { previewApps },
+                                dockConfig = dockConfig,
+                                iconStyle = editingTheme.iconStyle,
+                                showAppListShortcut = !uiState.isExpandedLayout,
+                                resolveUsageBadge = { null },
+                                onLaunchApp = {},
+                                onDockAppLongClick = { _, _ -> },
+                                onOpenAppList = {},
+                                applyNavigationBarsPadding = false,
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "Slots (${dockConfig.maxItems})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            (DockConfig.MIN_ITEMS..DockConfig.MAX_ITEMS).forEach { count ->
+                                FilterChip(
+                                    selected = dockConfig.maxItems == count,
+                                    onClick = {
+                                        onUpdateDockConfig { it.copy(maxItems = count) }
+                                    },
+                                    label = { Text("$count") },
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Show app labels",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White,
+                            )
+                            Switch(
+                                checked = dockConfig.showLabels,
+                                onCheckedChange = { show ->
+                                    onUpdateDockConfig { it.copy(showLabels = show) }
+                                },
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "Background style",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            DockBackgroundStyle.entries.forEach { style ->
+                                FilterChip(
+                                    selected = dockConfig.backgroundStyle == style,
+                                    onClick = {
+                                        onUpdateDockConfig { it.copy(backgroundStyle = style) }
+                                    },
+                                    label = { Text(style.displayName) },
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Corner radius",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White,
+                            )
+                            Text(
+                                text = "${dockConfig.cornerRadiusDp.roundToInt()} dp",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Slider(
+                            value = dockConfig.cornerRadiusDp,
+                            onValueChange = { radius ->
+                                onUpdateDockConfig { it.copy(cornerRadiusDp = radius) }
+                            },
+                            valueRange = DockConfig.MIN_CORNER_RADIUS_DP..DockConfig.MAX_CORNER_RADIUS_DP,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Pinned apps (${uiState.dockApps.size}/${dockConfig.maxItems})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White,
+                            )
+                            if (dockConfig.pinnedEntries.isNotEmpty()) {
+                                TextButton(
+                                    onClick = {
+                                        onUpdateDockConfig { it.copy(pinnedEntries = emptyList()) }
+                                    },
+                                ) {
+                                    Text("Use favorites")
+                                }
+                            }
+                        }
+
+                        uiState.dockApps.forEachIndexed { idx, app ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.White.copy(alpha = 0.05f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (app.icon != null) {
+                                        Image(
+                                            bitmap = app.icon,
+                                            contentDescription = app.label,
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(RoundedCornerShape(7.dp)),
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                    }
+                                    Text(
+                                        text = app.label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    IconButton(
+                                        onClick = { onMoveDockItem(app.appKey, true) },
+                                        enabled = idx > 0,
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                                            contentDescription = "Move earlier",
+                                            tint = if (idx > 0) Color.White else Color.White.copy(alpha = 0.25f),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onMoveDockItem(app.appKey, false) },
+                                        enabled = idx < uiState.dockApps.lastIndex,
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = "Move later",
+                                            tint = if (idx < uiState.dockApps.lastIndex) {
+                                                Color.White
+                                            } else {
+                                                Color.White.copy(alpha = 0.25f)
+                                            },
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onRemoveAppFromDock(app) },
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Remove from dock",
+                                            tint = Color.White.copy(alpha = 0.78f),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { isDockAppPickerOpen = true },
+                            enabled = uiState.dockApps.size < dockConfig.maxItems,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                if (uiState.dockApps.size >= dockConfig.maxItems) {
+                                    "Dock Full (${dockConfig.maxItems}/${dockConfig.maxItems})"
+                                } else {
+                                    "Add App to Dock"
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2c. App Drawer Sorting & Folders
+            item(key = "section_drawer_sort_folders") {
+                val sortMode = editingTheme.drawerSortMode
+                SettingsSectionCard(title = "App Drawer & Folders") {
+                    Text(
+                        text = "Sort order",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        DrawerSortMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = sortMode == mode,
+                                onClick = { onSelectDrawerSortMode(mode) },
+                                label = { Text(mode.displayName) },
+                            )
+                        }
+                    }
+
+                    if ((sortMode == DrawerSortMode.RECENTLY_USED || sortMode == DrawerSortMode.MOST_USED) &&
+                        !uiState.isUsageAccessGranted
+                    ) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Usage Access permission is required for ${sortMode.displayName}. Falling back to alphabetical order.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = onOpenUsageAccessSettings,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Enable Usage Access")
+                        }
+                    }
+
+                    if (sortMode == DrawerSortMode.CUSTOM_ORDER) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { isCustomOrderDialogOpen = true },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Reorder Apps")
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
                     HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
                     Spacer(modifier = Modifier.height(12.dp))
 
+                    Text(
+                        text = "Folders (${uiState.drawerFolders.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Folders appear at the top of the App Drawer. Long-press any app to move it into a folder.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.65f),
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    uiState.drawerFolders.forEachIndexed { idx, folder ->
+                        val folderIds = uiState.drawerFolders.map { it.folderId }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.White.copy(alpha = 0.05f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = folder.iconOverride?.takeIf { it.isNotBlank() } ?: "📁",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(end = 10.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = folder.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${folder.apps.size} ${if (folder.apps.size == 1) "app" else "apps"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.58f),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (idx > 0) {
+                                            val next = folderIds.toMutableList()
+                                            val moved = next.removeAt(idx)
+                                            next.add(idx - 1, moved)
+                                            onReorderDrawerFolders(next)
+                                        }
+                                    },
+                                    enabled = idx > 0,
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                                        contentDescription = "Move folder up",
+                                        tint = if (idx > 0) Color.White else Color.White.copy(alpha = 0.25f),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (idx < uiState.drawerFolders.lastIndex) {
+                                            val next = folderIds.toMutableList()
+                                            val moved = next.removeAt(idx)
+                                            next.add(idx + 1, moved)
+                                            onReorderDrawerFolders(next)
+                                        }
+                                    },
+                                    enabled = idx < uiState.drawerFolders.lastIndex,
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "Move folder down",
+                                        tint = if (idx < uiState.drawerFolders.lastIndex) {
+                                            Color.White
+                                        } else {
+                                            Color.White.copy(alpha = 0.25f)
+                                        },
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { editingFolder = folder },
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Edit folder",
+                                        tint = Color.White.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDeleteDrawerFolder(folder.folderId) },
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Delete folder",
+                                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.88f),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { isCreateFolderDialogOpen = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("New Folder")
+                    }
+                }
+            }
+
+            // 2d. Home Pages
+            item(key = "section_home_pages") {
+                SettingsSectionCard(title = "Home Pages") {
                     val homePages = editingTheme.homePages
                     val extraCount = homePages.count { it.type == HomePageType.WIDGET_PAGE }
                     val totalPages = homePages.size + 1
@@ -1252,6 +1709,110 @@ fun SettingsScreen(
             },
             onSavePolicy = onSaveAppPolicy,
             onResetPolicyCooldown = onResetAppPolicyCooldown,
+        )
+    }
+
+    if (isCustomOrderDialogOpen) {
+        CustomAppOrderDialog(
+            apps = uiState.ungroupedDrawerApps,
+            onSave = onSaveCustomAppOrder,
+            onReset = onResetCustomAppOrder,
+            onDismiss = { isCustomOrderDialogOpen = false },
+        )
+    }
+
+    if (isCreateFolderDialogOpen) {
+        CreateOrEditFolderDialog(
+            title = "New Folder",
+            confirmLabel = "Create",
+            onConfirm = { name, iconOverride ->
+                onCreateDrawerFolder(name, iconOverride)
+            },
+            onDismiss = { isCreateFolderDialogOpen = false },
+        )
+    }
+
+    editingFolder?.let { folder ->
+        CreateOrEditFolderDialog(
+            title = "Edit Folder",
+            initialName = folder.name,
+            initialIconOverride = folder.iconOverride,
+            confirmLabel = "Save",
+            onConfirm = { name, iconOverride ->
+                onUpdateDrawerFolder(folder.folderId, name, iconOverride)
+            },
+            onDismiss = { editingFolder = null },
+        )
+    }
+
+    if (isDockAppPickerOpen) {
+        val dockedKeys = uiState.dockApps.map { it.appKey }.toSet()
+        val availableApps = uiState.allApps.filterNot { it.appKey in dockedKeys }
+        var pickerQuery by remember { mutableStateOf("") }
+        val filtered = remember(availableApps, pickerQuery) {
+            val q = pickerQuery.trim()
+            if (q.isEmpty()) availableApps
+            else availableApps.filter { it.label.contains(q, ignoreCase = true) }
+        }
+        AlertDialog(
+            onDismissRequest = { isDockAppPickerOpen = false },
+            title = { Text("Add App to Dock") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = pickerQuery,
+                        onValueChange = { pickerQuery = it },
+                        singleLine = true,
+                        placeholder = { Text("Search apps...") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        items(
+                            items = filtered,
+                            key = { "dockpick_${it.appKey}" },
+                        ) { app ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        onAddAppToDock(app)
+                                        isDockAppPickerOpen = false
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (app.icon != null) {
+                                    Image(
+                                        bitmap = app.icon,
+                                        contentDescription = app.label,
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(RoundedCornerShape(6.dp)),
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                }
+                                Text(
+                                    text = app.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { isDockAppPickerOpen = false }) {
+                    Text("Close")
+                }
+            },
         )
     }
 }

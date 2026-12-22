@@ -1,6 +1,7 @@
 package com.broeski.launcher.ui.screen
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
@@ -14,15 +15,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -65,6 +69,7 @@ import androidx.compose.ui.zIndex
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.AppShortcutItem
+import com.broeski.launcher.data.model.DrawerFolderUi
 import com.broeski.launcher.data.model.HomeGridItemType
 import com.broeski.launcher.data.model.HomeGridItemUi
 import com.broeski.launcher.data.model.HomePageType
@@ -75,10 +80,15 @@ import com.broeski.launcher.ui.PromoOffenderItem
 import com.broeski.launcher.ui.components.AppContextMenuDialog
 import com.broeski.launcher.ui.components.AppListPage
 import com.broeski.launcher.ui.components.AppPolicyConfigDialog
+import com.broeski.launcher.ui.components.CreateOrEditFolderDialog
+import com.broeski.launcher.ui.components.CustomAppOrderDialog
+import com.broeski.launcher.ui.components.DrawerFolderSheet
 import com.broeski.launcher.ui.components.EditWidgetStackDialog
+import com.broeski.launcher.ui.components.HomeDockBar
 import com.broeski.launcher.ui.components.HomeGridDropMetrics
 import com.broeski.launcher.ui.components.HomeHubPage
 import com.broeski.launcher.ui.components.HomeWidgetContextMenuDialog
+import com.broeski.launcher.ui.components.MoveToFolderDialog
 import com.broeski.launcher.ui.components.RenameAppDialog
 import com.broeski.launcher.ui.components.SelectHomePageDialog
 import com.broeski.launcher.ui.components.WidgetCanvasPage
@@ -99,7 +109,13 @@ fun LauncherScreen(
     onAlphabetScrub: (Char) -> Unit,
     onAlphabetScrubEnd: () -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
-    onOpenAppContextMenu: (app: AppInfo, homeGridItemId: String?, homeGridPageIndex: Int?) -> Unit,
+    onOpenAppContextMenu: (
+        app: AppInfo,
+        homeGridItemId: String?,
+        homeGridPageIndex: Int?,
+        isFromDock: Boolean,
+        dockIndex: Int?,
+    ) -> Unit,
     onDismissAppContextMenu: () -> Unit,
     onLaunchShortcut: (AppInfo, AppShortcutItem) -> Unit,
     onOpenAppInfo: (AppInfo) -> Unit,
@@ -137,6 +153,17 @@ fun LauncherScreen(
     ) -> Unit,
     onSaveAppPolicy: (AppPolicy) -> Unit,
     onResetAppPolicyCooldown: (String) -> Unit,
+    onToggleFolderExpanded: (folderId: String, isExpanded: Boolean) -> Unit,
+    onCreateDrawerFolder: (name: String, iconOverride: String?, initialAppKey: String?) -> Unit,
+    onUpdateDrawerFolder: (folderId: String, name: String, iconOverride: String?) -> Unit,
+    onDeleteDrawerFolder: (folderId: String) -> Unit,
+    onMoveAppToFolder: (app: AppInfo, folderId: String?) -> Unit,
+    onSaveCustomAppOrder: (orderedAppKeys: List<String>) -> Unit,
+    onResetCustomAppOrder: () -> Unit,
+    onOpenUsageAccessSettings: () -> Unit,
+    onAddAppToDock: (AppInfo) -> Unit,
+    onRemoveAppFromDock: (AppInfo) -> Unit,
+    onMoveDockItem: (appKey: String, moveLeft: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val activeTheme = uiState.activeTheme
@@ -152,6 +179,11 @@ fun LauncherScreen(
     var appForRename by remember { mutableStateOf<AppInfo?>(null) }
     var appForPolicyConfig by remember { mutableStateOf<AppInfo?>(null) }
     var appForAddToPage by remember { mutableStateOf<AppInfo?>(null) }
+    var appForMoveFolder by remember { mutableStateOf<AppInfo?>(null) }
+    var newFolderForApp by remember { mutableStateOf<AppInfo?>(null) }
+    var openFolderSheetId by remember { mutableStateOf<String?>(null) }
+    var editingFolder by remember { mutableStateOf<DrawerFolderUi?>(null) }
+    var isCustomOrderDialogOpen by remember { mutableStateOf(false) }
     var gridItemForMovePage by remember { mutableStateOf<HomeGridItemUi?>(null) }
     var searchFocusNonce by remember { mutableIntStateOf(0) }
 
@@ -202,7 +234,11 @@ fun LauncherScreen(
                     detectTapGestures(onLongPress = { onOpenSettings() })
                 }
             }
-            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
+            .windowInsetsPadding(
+                WindowInsets.statusBars
+                    .union(WindowInsets.displayCutout)
+                    .union(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal)),
+            )
             .imePadding(),
     ) {
         when (windowSizeClass.widthSizeClass) {
@@ -279,9 +315,9 @@ fun LauncherScreen(
                                         gridMetricsByPage[metrics.pageIndex] = metrics
                                     },
                                     onLaunchApp = onLaunchApp,
-                                    onAppLongClick = { app -> onOpenAppContextMenu(app, null, null) },
+                                    onAppLongClick = { app -> onOpenAppContextMenu(app, null, null, false, null) },
                                     onOpenAppGridContextMenu = { item, app ->
-                                        onOpenAppContextMenu(app, item.id, item.pageIndex)
+                                        onOpenAppContextMenu(app, item.id, item.pageIndex, false, null)
                                     },
                                     onOpenWidgetContextMenu = { item -> onOpenWidgetContextMenu(item.id) },
                                     onResizeItem = onResizeHomeGridItem,
@@ -312,7 +348,7 @@ fun LauncherScreen(
                                     },
                                     onLaunchApp = onLaunchApp,
                                     onOpenAppGridContextMenu = { item, app ->
-                                        onOpenAppContextMenu(app, item.id, item.pageIndex)
+                                        onOpenAppContextMenu(app, item.id, item.pageIndex, false, null)
                                     },
                                     onOpenWidgetContextMenu = { item -> onOpenWidgetContextMenu(item.id) },
                                     onResizeItem = onResizeHomeGridItem,
@@ -331,11 +367,31 @@ fun LauncherScreen(
                                 pageCount = homePages.size,
                                 currentPage = pagerState.currentPage,
                                 appListPageIndex = null,
+                                applyNavigationBarsPadding = false,
                                 onSelectPage = { target ->
                                     coroutineScope.launch { pagerState.animateScrollToPage(target) }
                                 },
                                 onSwipeDown = onExpandNotificationShade,
                             )
+                        }
+
+                        if (activeTheme.dockConfig.isEnabled && uiState.dockApps.isNotEmpty()) {
+                            HomeDockBar(
+                                dockApps = uiState.dockApps,
+                                dockConfig = activeTheme.dockConfig,
+                                iconStyle = activeTheme.iconStyle,
+                                showAppListShortcut = false,
+                                resolveUsageBadge = uiState::restrictedUsageBadgeFor,
+                                onLaunchApp = onLaunchApp,
+                                onDockAppLongClick = { app, idx ->
+                                    onOpenAppContextMenu(app, null, null, true, idx)
+                                },
+                                onOpenAppList = {},
+                                applyNavigationBarsPadding = true,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars))
                         }
                     }
 
@@ -358,12 +414,17 @@ fun LauncherScreen(
                         onAlphabetScrub = onAlphabetScrub,
                         onAlphabetScrubEnd = onAlphabetScrubEnd,
                         onLaunchApp = onLaunchApp,
-                        onAppLongClick = { app -> onOpenAppContextMenu(app, null, null) },
+                        onAppLongClick = { app -> onOpenAppContextMenu(app, null, null, false, null) },
                         onOpenSettings = onOpenSettings,
                         onSwipeDown = onExpandNotificationShade,
                         searchFocusNonce = searchFocusNonce,
                         isSearchFocusAllowed = true,
                         onRequestSearchFocus = { searchFocusNonce++ },
+                        applyBottomNavBarPadding = true,
+                        onToggleFolderExpanded = onToggleFolderExpanded,
+                        onOpenFolderSheet = { folder -> openFolderSheetId = folder.folderId },
+                        onOpenCustomOrder = { isCustomOrderDialogOpen = true },
+                        onOpenUsageAccessSettings = onOpenUsageAccessSettings,
                         onAppDragStart = { app, rootPos ->
                             draggedApp = app
                             dragRootPosition = rootPos
@@ -514,9 +575,9 @@ fun LauncherScreen(
                                             gridMetricsByPage[metrics.pageIndex] = metrics
                                         },
                                         onLaunchApp = onLaunchApp,
-                                        onAppLongClick = { app -> onOpenAppContextMenu(app, null, null) },
+                                        onAppLongClick = { app -> onOpenAppContextMenu(app, null, null, false, null) },
                                         onOpenAppGridContextMenu = { item, app ->
-                                            onOpenAppContextMenu(app, item.id, item.pageIndex)
+                                            onOpenAppContextMenu(app, item.id, item.pageIndex, false, null)
                                         },
                                         onOpenWidgetContextMenu = { item -> onOpenWidgetContextMenu(item.id) },
                                         onResizeItem = onResizeHomeGridItem,
@@ -552,7 +613,7 @@ fun LauncherScreen(
                                         },
                                         onLaunchApp = onLaunchApp,
                                         onOpenAppGridContextMenu = { item, app ->
-                                            onOpenAppContextMenu(app, item.id, item.pageIndex)
+                                            onOpenAppContextMenu(app, item.id, item.pageIndex, false, null)
                                         },
                                         onOpenWidgetContextMenu = { item -> onOpenWidgetContextMenu(item.id) },
                                         onResizeItem = onResizeHomeGridItem,
@@ -575,12 +636,17 @@ fun LauncherScreen(
                                     onAlphabetScrub = onAlphabetScrub,
                                     onAlphabetScrubEnd = onAlphabetScrubEnd,
                                     onLaunchApp = onLaunchApp,
-                                    onAppLongClick = { app -> onOpenAppContextMenu(app, null, null) },
+                                    onAppLongClick = { app -> onOpenAppContextMenu(app, null, null, false, null) },
                                     onOpenSettings = onOpenSettings,
                                     onSwipeDown = onExpandNotificationShade,
                                     searchFocusNonce = searchFocusNonce,
                                     isSearchFocusAllowed = pagerState.settledPage == appListPageIndex,
                                     onRequestSearchFocus = { searchFocusNonce++ },
+                                    applyBottomNavBarPadding = false,
+                                    onToggleFolderExpanded = onToggleFolderExpanded,
+                                    onOpenFolderSheet = { folder -> openFolderSheetId = folder.folderId },
+                                    onOpenCustomOrder = { isCustomOrderDialogOpen = true },
+                                    onOpenUsageAccessSettings = onOpenUsageAccessSettings,
                                     onAppDragStart = { app, rootPos ->
                                         draggedApp = app
                                         dragRootPosition = rootPos
@@ -617,15 +683,55 @@ fun LauncherScreen(
                         }
                     }
 
+                    val isOnHomePage = pagerState.currentPage < homePages.size
+                    val showDock = isOnHomePage && activeTheme.dockConfig.isEnabled
+
                     PagerIndicatorBar(
                         pageCount = totalPages,
                         currentPage = pagerState.currentPage,
                         appListPageIndex = appListPageIndex,
+                        applyNavigationBarsPadding = !showDock,
                         onSelectPage = { target ->
                             coroutineScope.launch { pagerState.animateScrollToPage(target) }
                         },
                         onSwipeDown = onExpandNotificationShade,
                     )
+
+                    AnimatedVisibility(visible = showDock) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = if (isMedium) 24.dp else 16.dp,
+                                    end = if (isMedium) 24.dp else 16.dp,
+                                    bottom = 8.dp,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            HomeDockBar(
+                                dockApps = uiState.dockApps,
+                                dockConfig = activeTheme.dockConfig,
+                                iconStyle = activeTheme.iconStyle,
+                                showAppListShortcut = true,
+                                resolveUsageBadge = uiState::restrictedUsageBadgeFor,
+                                onLaunchApp = onLaunchApp,
+                                onDockAppLongClick = { app, idx ->
+                                    onOpenAppContextMenu(app, null, null, true, idx)
+                                },
+                                onOpenAppList = {
+                                    coroutineScope.launch {
+                                        pagerState.animateScrollToPage(appListPageIndex)
+                                    }
+                                },
+                                applyNavigationBarsPadding = true,
+                                modifier = if (isMedium) {
+                                    Modifier.widthIn(max = 600.dp)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -676,6 +782,8 @@ fun LauncherScreen(
         val override = activeTheme.appOverrides[app.appKey]
         val isPinnedFavorite = override?.isPinnedFavorite ?: false
         val isHidden = override?.isHidden ?: false
+        val dockIndex = menuState.dockIndex
+        val isInDock = dockIndex != null
         AppContextMenuDialog(
             menuState = menuState,
             iconStyle = activeTheme.iconStyle,
@@ -683,6 +791,10 @@ fun LauncherScreen(
             isHidden = isHidden,
             activePolicy = uiState.appPolicies[app.policyKey],
             homePageCount = homePages.size,
+            currentFolderName = menuState.currentFolderName,
+            isInDock = isInDock,
+            canMoveDockLeft = isInDock && dockIndex > 0,
+            canMoveDockRight = isInDock && dockIndex < uiState.dockApps.lastIndex,
             onDismiss = onDismissAppContextMenu,
             onLaunchShortcut = { shortcut -> onLaunchShortcut(app, shortcut) },
             onOpenAppInfo = { onOpenAppInfo(app) },
@@ -716,6 +828,34 @@ fun LauncherScreen(
                 onDismissAppContextMenu()
                 appForPolicyConfig = app
             },
+            onMoveToFolder = {
+                onDismissAppContextMenu()
+                appForMoveFolder = app
+            },
+            onToggleDock = {
+                onDismissAppContextMenu()
+                if (isInDock) {
+                    onRemoveAppFromDock(app)
+                } else {
+                    onAddAppToDock(app)
+                }
+            },
+            onMoveDockLeft = if (isInDock && dockIndex > 0) {
+                {
+                    onMoveDockItem(app.appKey, true)
+                    onDismissAppContextMenu()
+                }
+            } else {
+                null
+            },
+            onMoveDockRight = if (isInDock && dockIndex < uiState.dockApps.lastIndex) {
+                {
+                    onMoveDockItem(app.appKey, false)
+                    onDismissAppContextMenu()
+                }
+            } else {
+                null
+            },
             onAddToHomePage = {
                 onDismissAppContextMenu()
                 if (homePages.size <= 1) {
@@ -734,6 +874,79 @@ fun LauncherScreen(
                     gridItemForMovePage = item
                 }
             },
+        )
+    }
+
+    appForMoveFolder?.let { app ->
+        MoveToFolderDialog(
+            app = app,
+            folders = uiState.drawerFolders,
+            currentFolderId = uiState.appFolderIdByKey[app.appKey],
+            onSelectFolder = { folderId ->
+                onMoveAppToFolder(app, folderId)
+            },
+            onCreateNewFolder = {
+                newFolderForApp = app
+            },
+            onDismiss = { appForMoveFolder = null },
+        )
+    }
+
+    newFolderForApp?.let { app ->
+        CreateOrEditFolderDialog(
+            title = "New Folder",
+            confirmLabel = "Create",
+            onConfirm = { name, iconOverride ->
+                onCreateDrawerFolder(name, iconOverride, app.appKey)
+            },
+            onDismiss = { newFolderForApp = null },
+        )
+    }
+
+    editingFolder?.let { folder ->
+        CreateOrEditFolderDialog(
+            title = "Edit Folder",
+            initialName = folder.name,
+            initialIconOverride = folder.iconOverride,
+            confirmLabel = "Save",
+            onConfirm = { name, iconOverride ->
+                onUpdateDrawerFolder(folder.folderId, name, iconOverride)
+            },
+            onDismiss = { editingFolder = null },
+        )
+    }
+
+    openFolderSheetId?.let { folderId ->
+        val folder = uiState.drawerFolders.firstOrNull { it.folderId == folderId }
+        if (folder != null) {
+            DrawerFolderSheet(
+                folder = folder,
+                activeTheme = activeTheme,
+                appPolicies = uiState.appPolicies,
+                resolveUsageBadge = uiState::restrictedUsageBadgeFor,
+                onLaunchApp = onLaunchApp,
+                onAppLongClick = { app -> onOpenAppContextMenu(app, null, null, false, null) },
+                onEditFolder = {
+                    openFolderSheetId = null
+                    editingFolder = folder
+                },
+                onDeleteFolder = {
+                    openFolderSheetId = null
+                    onDeleteDrawerFolder(folder.folderId)
+                },
+                onDismiss = { openFolderSheetId = null },
+            )
+        } else {
+            openFolderSheetId = null
+        }
+    }
+
+    if (isCustomOrderDialogOpen) {
+        CustomAppOrderDialog(
+            apps = uiState.ungroupedDrawerApps,
+            onSave = onSaveCustomAppOrder,
+            onReset = onResetCustomAppOrder,
+            onDismiss = { isCustomOrderDialogOpen = false },
         )
     }
 
@@ -857,6 +1070,7 @@ private fun PagerIndicatorBar(
     pageCount: Int,
     currentPage: Int,
     appListPageIndex: Int?,
+    applyNavigationBarsPadding: Boolean = true,
     onSelectPage: (Int) -> Unit,
     onSwipeDown: () -> Unit,
 ) {
@@ -864,6 +1078,13 @@ private fun PagerIndicatorBar(
         modifier = Modifier
             .fillMaxWidth()
             .swipeDownNotificationGesture(onTrigger = onSwipeDown)
+            .then(
+                if (applyNavigationBarsPadding) {
+                    Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                } else {
+                    Modifier
+                },
+            )
             .padding(top = 2.dp, bottom = 10.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,

@@ -11,6 +11,10 @@ import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppOverride
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.AppShortcutItem
+import com.broeski.launcher.data.model.DockConfig
+import com.broeski.launcher.data.model.DrawerFolderUi
+import com.broeski.launcher.data.model.DrawerFolderWithApps
+import com.broeski.launcher.data.model.DrawerSortMode
 import com.broeski.launcher.data.model.FontChoice
 import com.broeski.launcher.data.model.HomeGridItem
 import com.broeski.launcher.data.model.HomeGridItemType
@@ -33,6 +37,7 @@ import com.broeski.launcher.data.model.WidgetStackItemUi
 import com.broeski.launcher.data.model.WidgetStackUi
 import com.broeski.launcher.data.repository.AppPolicyRepository
 import com.broeski.launcher.data.repository.AppRepository
+import com.broeski.launcher.data.repository.DrawerRepository
 import com.broeski.launcher.data.repository.HomeGridRepository
 import com.broeski.launcher.data.repository.LaunchDecision
 import com.broeski.launcher.data.repository.NotificationStatsRepository
@@ -40,6 +45,7 @@ import com.broeski.launcher.data.repository.OnboardingRepository
 import com.broeski.launcher.data.repository.PinnedShortcutRepository
 import com.broeski.launcher.data.repository.ThemeRepository
 import com.broeski.launcher.data.repository.WidgetStackRepository
+import com.broeski.launcher.system.AppUsageMetrics
 import com.broeski.launcher.system.DefaultLauncherController
 import com.broeski.launcher.system.LauncherWidgetHost
 import com.broeski.launcher.system.NotificationShadeController
@@ -63,6 +69,7 @@ class LauncherViewModel @Inject constructor(
     private val appPolicyRepository: AppPolicyRepository,
     private val widgetStackRepository: WidgetStackRepository,
     private val homeGridRepository: HomeGridRepository,
+    private val drawerRepository: DrawerRepository,
     private val launcherWidgetHost: LauncherWidgetHost,
     private val challengeRegistry: LaunchChallengeRegistry,
     private val iconPackManager: IconPackManager,
@@ -93,6 +100,9 @@ class LauncherViewModel @Inject constructor(
     private var cachedRawSystemApps: List<AppInfo> = emptyList()
     private var cachedPinnedShortcuts: List<AppInfo> = emptyList()
     private var cachedPromoOffenderStats: List<NotificationStats> = emptyList()
+    private var cachedFoldersWithApps: List<DrawerFolderWithApps> = emptyList()
+    private var cachedCustomOrderByKey: Map<String, Int> = emptyMap()
+    private var cachedUsageMetrics: Map<String, AppUsageMetrics> = emptyMap()
     private var loadedIconPackPackage: String? = null
     private var hasLoadedAppsOnce: Boolean = false
     private var nextChallengeSessionId: Long = 1L
@@ -114,6 +124,22 @@ class LauncherViewModel @Inject constructor(
         viewModelScope.launch {
             pinnedShortcutRepository.observePinnedShortcuts().collect { shortcuts ->
                 cachedPinnedShortcuts = shortcuts
+                if (hasLoadedAppsOnce) {
+                    reapplyOverrides(_uiState.value.activeTheme)
+                }
+            }
+        }
+        viewModelScope.launch {
+            drawerRepository.observeFoldersWithApps().collect { folders ->
+                cachedFoldersWithApps = folders
+                if (hasLoadedAppsOnce) {
+                    reapplyOverrides(_uiState.value.activeTheme)
+                }
+            }
+        }
+        viewModelScope.launch {
+            drawerRepository.observeCustomAppOrders().collect { orders ->
+                cachedCustomOrderByKey = orders
                 if (hasLoadedAppsOnce) {
                     reapplyOverrides(_uiState.value.activeTheme)
                 }
@@ -274,32 +300,132 @@ class LauncherViewModel @Inject constructor(
         }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
 
         val visibleApps = transformed.filterNot { it.isHidden }
+        val sortedVisibleApps = sortApps(
+            apps = visibleApps,
+            sortMode = activeTheme.drawerSortMode,
+            usageMetrics = cachedUsageMetrics,
+            customOrderByKey = cachedCustomOrderByKey,
+        )
         val pinnedFavorites = visibleApps.filter { it.isPinnedFavorite }
         val favorites = if (pinnedFavorites.isNotEmpty()) {
             pinnedFavorites
         } else {
             visibleApps.take(DEFAULT_FAVORITES_COUNT)
         }
-        val letters = visibleApps
-            .map { it.firstLetter }
-            .distinct()
-            .sortedWith(
-                compareBy<Char> { if (it == '#') 1 else 0 }.thenBy { it },
+
+        val appsByKey = visibleApps.associateBy { it.appKey }
+        val appsByPackage = visibleApps
+            .filterNot { it.isPinnedShortcut }
+            .groupBy { it.packageName }
+            .mapValues { (_, list) -> list.first() }
+
+        val folderIdByAppKey = mutableMapOf<String, String>()
+        val resolvedFolders = cachedFoldersWithApps.map { folderWithApps ->
+            val memberApps = folderWithApps.appRefs
+                .mapNotNull { ref ->
+                    appsByKey[ref.packageName] ?: appsByPackage[ref.packageName]
+                }
+                .distinctBy { it.appKey }
+            val sortedMembers = sortApps(
+                apps = memberApps,
+                sortMode = activeTheme.drawerSortMode,
+                usageMetrics = cachedUsageMetrics,
+                customOrderByKey = cachedCustomOrderByKey,
             )
+            for (member in sortedMembers) {
+                folderIdByAppKey[member.appKey] = folderWithApps.folder.folderId
+            }
+            DrawerFolderUi(
+                folderId = folderWithApps.folder.folderId,
+                name = folderWithApps.folder.name,
+                sortOrder = folderWithApps.folder.sortOrder,
+                iconOverride = folderWithApps.folder.iconOverride,
+                isExpanded = folderWithApps.folder.isExpanded,
+                apps = sortedMembers,
+            )
+        }
+
+        val ungroupedApps = sortedVisibleApps.filterNot { it.appKey in folderIdByAppKey }
+
+        val letters = if (activeTheme.drawerSortMode == DrawerSortMode.ALPHABETICAL) {
+            ungroupedApps
+                .map { it.firstLetter }
+                .distinct()
+                .sortedWith(
+                    compareBy<Char> { if (it == '#') 1 else 0 }.thenBy { it },
+                )
+        } else {
+            emptyList()
+        }
+
+        val dockConfig = activeTheme.dockConfig
+        val resolvedDockApps = if (dockConfig.pinnedEntries.isNotEmpty()) {
+            dockConfig.pinnedEntries
+                .mapNotNull { entry ->
+                    appsByKey[entry] ?: appsByPackage[entry]
+                }
+                .distinctBy { it.appKey }
+                .take(dockConfig.maxItems)
+        } else {
+            favorites.take(dockConfig.maxItems)
+        }
 
         _uiState.update { state ->
             state.copy(
                 isLoading = false,
                 rawApps = transformed,
-                allApps = visibleApps,
+                allApps = sortedVisibleApps,
                 favoriteApps = favorites,
                 availableLetters = letters,
+                drawerFolders = resolvedFolders,
+                ungroupedDrawerApps = ungroupedApps,
+                appFolderIdByKey = folderIdByAppKey,
+                customOrderByKey = cachedCustomOrderByKey,
+                appUsageMetricsByPackage = cachedUsageMetrics,
+                dockApps = resolvedDockApps,
                 promoOffenders = resolvePromoOffenders(cachedPromoOffenderStats, transformed),
                 resolvedHomeGridItems = resolveHomeGridItems(
                     gridItems = state.homeGridItems,
                     rawApps = transformed,
                     widgetStacks = state.widgetStacks,
                 ),
+            )
+        }
+    }
+
+    private fun sortApps(
+        apps: List<AppInfo>,
+        sortMode: DrawerSortMode,
+        usageMetrics: Map<String, AppUsageMetrics>,
+        customOrderByKey: Map<String, Int>,
+    ): List<AppInfo> = when (sortMode) {
+        DrawerSortMode.ALPHABETICAL -> {
+            apps.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
+        }
+
+        DrawerSortMode.RECENTLY_USED -> {
+            apps.sortedWith(
+                compareByDescending<AppInfo> { app ->
+                    if (app.isPinnedShortcut) 0L else usageMetrics[app.packageName]?.lastTimeUsed ?: 0L
+                }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label },
+            )
+        }
+
+        DrawerSortMode.MOST_USED -> {
+            apps.sortedWith(
+                compareByDescending<AppInfo> { app ->
+                    if (app.isPinnedShortcut) 0L else usageMetrics[app.packageName]?.totalTimeInForeground ?: 0L
+                }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label },
+            )
+        }
+
+        DrawerSortMode.CUSTOM_ORDER -> {
+            apps.sortedWith(
+                compareBy<AppInfo> { app ->
+                    customOrderByKey[app.appKey]
+                        ?: if (!app.isPinnedShortcut) customOrderByKey[app.packageName] else null
+                        ?: Int.MAX_VALUE
+                }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label },
             )
         }
     }
@@ -530,15 +656,20 @@ class LauncherViewModel @Inject constructor(
     fun onRefreshUsageStats() {
         val granted = usageStatsHelper.hasUsageAccessPermission()
         if (!granted) {
+            cachedUsageMetrics = emptyMap()
             _uiState.update { state ->
-                if (!state.isUsageAccessGranted && state.todayUsageMillisByPackage.isEmpty()) {
+                if (!state.isUsageAccessGranted && state.todayUsageMillisByPackage.isEmpty() && state.appUsageMetricsByPackage.isEmpty()) {
                     state
                 } else {
                     state.copy(
                         isUsageAccessGranted = false,
                         todayUsageMillisByPackage = emptyMap(),
+                        appUsageMetricsByPackage = emptyMap(),
                     )
                 }
+            }
+            if (hasLoadedAppsOnce) {
+                reapplyOverrides(_uiState.value.activeTheme)
             }
             return
         }
@@ -547,12 +678,20 @@ class LauncherViewModel @Inject constructor(
         }
         viewModelScope.launch {
             val totals = usageStatsHelper.queryTodayUsageMillis()
+            val metrics = usageStatsHelper.queryAppUsageMetrics()
+            cachedUsageMetrics = metrics
             _uiState.update { state ->
                 if (!state.isUsageAccessGranted) {
                     state
                 } else {
-                    state.copy(todayUsageMillisByPackage = totals)
+                    state.copy(
+                        todayUsageMillisByPackage = totals,
+                        appUsageMetricsByPackage = metrics,
+                    )
                 }
+            }
+            if (hasLoadedAppsOnce) {
+                reapplyOverrides(_uiState.value.activeTheme)
             }
         }
     }
@@ -644,10 +783,18 @@ class LauncherViewModel @Inject constructor(
         app: AppInfo,
         homeGridItemId: String? = null,
         homeGridPageIndex: Int? = null,
+        isFromDock: Boolean = false,
+        dockIndex: Int? = null,
     ) {
         if (_uiState.value.activeChallenge != null) return
         val shouldLoadShortcuts = !app.isPinnedShortcut
         _uiState.update { state ->
+            val folderId = state.appFolderIdByKey[app.appKey]
+            val folderName = folderId?.let { id ->
+                state.drawerFolders.firstOrNull { it.folderId == id }?.name
+            }
+            val resolvedDockIndex = dockIndex ?: state.dockApps.indexOfFirst { it.appKey == app.appKey }
+                .takeIf { it >= 0 }
             state.copy(
                 contextMenu = AppContextMenuState(
                     app = app,
@@ -655,6 +802,10 @@ class LauncherViewModel @Inject constructor(
                     isLoadingShortcuts = shouldLoadShortcuts,
                     homeGridItemId = homeGridItemId,
                     homeGridPageIndex = homeGridPageIndex,
+                    isFromDock = isFromDock || resolvedDockIndex != null,
+                    dockIndex = resolvedDockIndex,
+                    currentFolderId = folderId,
+                    currentFolderName = folderName,
                 ),
             )
         }
@@ -747,11 +898,18 @@ class LauncherViewModel @Inject constructor(
         viewModelScope.launch {
             pinnedShortcutRepository.deletePinnedShortcut(shortcutKey)
             homeGridRepository.removeItemsForKey(app.appKey)
+            drawerRepository.removeAppFromAllFolders(app.appKey)
             appPolicyRepository.deletePolicy(app.policyKey)
             themeRepository.updateTheme(activeTarget) { theme ->
                 val updatedOverrides = theme.appOverrides.toMutableMap()
                 updatedOverrides.remove(app.appKey)
-                theme.copy(appOverrides = updatedOverrides)
+                val updatedDock = theme.dockConfig.copy(
+                    pinnedEntries = theme.dockConfig.pinnedEntries.filterNot { it == app.appKey },
+                )
+                theme.copy(
+                    appOverrides = updatedOverrides,
+                    dockConfig = updatedDock,
+                )
             }
             postStatus("Removed \"${app.label}\"")
         }
@@ -909,8 +1067,187 @@ class LauncherViewModel @Inject constructor(
     }
 
     fun onToggleShowHomeDock(enabled: Boolean) {
+        onUpdateDockConfig(useActiveLayout = false) { config ->
+            config.copy(isEnabled = enabled)
+        }
+    }
+
+    fun onSelectDrawerSortMode(mode: DrawerSortMode) {
         updateEditingTheme { theme ->
-            theme.copy(showHomeDock = enabled)
+            theme.copy(drawerSortMode = mode)
+        }
+        if (mode == DrawerSortMode.RECENTLY_USED || mode == DrawerSortMode.MOST_USED) {
+            onRefreshUsageStats()
+        }
+    }
+
+    fun onSaveCustomAppOrder(orderedAppKeys: List<String>) {
+        viewModelScope.launch {
+            drawerRepository.saveCustomAppOrder(orderedAppKeys)
+            postStatus("Saved custom app order")
+        }
+    }
+
+    fun onResetCustomAppOrder() {
+        viewModelScope.launch {
+            drawerRepository.clearCustomAppOrder()
+            postStatus("Reset custom app order to A–Z")
+        }
+    }
+
+    fun onCreateDrawerFolder(
+        name: String,
+        iconOverride: String? = null,
+        initialAppKey: String? = null,
+    ) {
+        viewModelScope.launch {
+            val folderId = drawerRepository.createFolder(name = name, iconOverride = iconOverride)
+            if (initialAppKey != null) {
+                drawerRepository.moveAppToFolder(appKey = initialAppKey, folderId = folderId)
+            }
+            postStatus("Created folder \"${name.trim().ifEmpty { "Folder" }}\"")
+        }
+    }
+
+    fun onUpdateDrawerFolder(
+        folderId: String,
+        name: String,
+        iconOverride: String? = null,
+    ) {
+        viewModelScope.launch {
+            drawerRepository.updateFolder(
+                folderId = folderId,
+                name = name,
+                iconOverride = iconOverride,
+            )
+            postStatus("Updated folder \"${name.trim().ifEmpty { "Folder" }}\"")
+        }
+    }
+
+    fun onToggleDrawerFolderExpanded(folderId: String, isExpanded: Boolean) {
+        viewModelScope.launch {
+            drawerRepository.setFolderExpanded(folderId, isExpanded)
+        }
+    }
+
+    fun onDeleteDrawerFolder(folderId: String) {
+        val folderName = _uiState.value.drawerFolders
+            .firstOrNull { it.folderId == folderId }
+            ?.name
+        viewModelScope.launch {
+            drawerRepository.deleteFolder(folderId)
+            if (folderName != null) {
+                postStatus("Deleted folder \"$folderName\"")
+            }
+        }
+    }
+
+    fun onReorderDrawerFolders(orderedFolderIds: List<String>) {
+        viewModelScope.launch {
+            drawerRepository.reorderFolders(orderedFolderIds)
+        }
+    }
+
+    fun onMoveAppToFolder(app: AppInfo, folderId: String?) {
+        val folderName = folderId?.let { id ->
+            _uiState.value.drawerFolders.firstOrNull { it.folderId == id }?.name
+        }
+        viewModelScope.launch {
+            drawerRepository.moveAppToFolder(appKey = app.appKey, folderId = folderId)
+            if (folderName != null) {
+                postStatus("Moved \"${app.label}\" to $folderName")
+            } else {
+                postStatus("Removed \"${app.label}\" from folder")
+            }
+        }
+    }
+
+    fun onUpdateDockConfig(
+        useActiveLayout: Boolean = false,
+        transform: (DockConfig) -> DockConfig,
+    ) {
+        val target = if (useActiveLayout) currentActiveTarget() else currentEditingTarget()
+        viewModelScope.launch {
+            themeRepository.updateTheme(target) { theme ->
+                val updated = transform(theme.dockConfig).sanitized()
+                theme.copy(
+                    dockConfig = updated,
+                    showHomeDock = updated.isEnabled,
+                )
+            }
+        }
+    }
+
+    fun onAddAppToDock(app: AppInfo, useActiveLayout: Boolean = true) {
+        val state = _uiState.value
+        val theme = if (useActiveLayout) state.activeTheme else state.editingTheme
+        val config = theme.dockConfig
+        val currentEntries = if (config.pinnedEntries.isNotEmpty()) {
+            config.pinnedEntries.toMutableList()
+        } else {
+            state.dockApps.map { it.appKey }.toMutableList()
+        }
+        if (app.appKey in currentEntries || (!app.isPinnedShortcut && app.packageName in currentEntries)) {
+            postStatus("\"${app.label}\" is already in the Dock")
+            return
+        }
+        if (currentEntries.size >= config.maxItems) {
+            postStatus("Dock is full (${config.maxItems}/${config.maxItems} slots)")
+            return
+        }
+        currentEntries.add(app.appKey)
+        onUpdateDockConfig(useActiveLayout = useActiveLayout) { current ->
+            current.copy(pinnedEntries = currentEntries)
+        }
+        postStatus("Added \"${app.label}\" to Dock")
+    }
+
+    fun onRemoveAppFromDock(app: AppInfo, useActiveLayout: Boolean = true) {
+        val state = _uiState.value
+        val theme = if (useActiveLayout) state.activeTheme else state.editingTheme
+        val config = theme.dockConfig
+        val baseEntries = if (config.pinnedEntries.isNotEmpty()) {
+            config.pinnedEntries
+        } else {
+            state.dockApps.map { it.appKey }
+        }
+        val updatedEntries = baseEntries.filterNot { entry ->
+            entry == app.appKey || (!app.isPinnedShortcut && entry == app.packageName)
+        }
+        onUpdateDockConfig(useActiveLayout = useActiveLayout) { current ->
+            current.copy(pinnedEntries = updatedEntries)
+        }
+        postStatus("Removed \"${app.label}\" from Dock")
+    }
+
+    fun onMoveDockItem(
+        appKey: String,
+        moveLeft: Boolean,
+        useActiveLayout: Boolean = true,
+    ) {
+        val state = _uiState.value
+        val theme = if (useActiveLayout) state.activeTheme else state.editingTheme
+        val config = theme.dockConfig
+        val entries = (if (config.pinnedEntries.isNotEmpty()) {
+            config.pinnedEntries
+        } else {
+            state.dockApps.map { it.appKey }
+        }).toMutableList()
+        val index = entries.indexOfFirst { it == appKey }
+        if (index < 0) return
+        val targetIndex = if (moveLeft) index - 1 else index + 1
+        if (targetIndex !in entries.indices) return
+        val tmp = entries[index]
+        entries[index] = entries[targetIndex]
+        entries[targetIndex] = tmp
+        onUpdateDockConfig(useActiveLayout = useActiveLayout) { current ->
+            current.copy(pinnedEntries = entries)
+        }
+    }
+
+    fun onReorderDockEntries(orderedKeys: List<String>, useActiveLayout: Boolean = false) {
+        onUpdateDockConfig(useActiveLayout = useActiveLayout) { current ->
+            current.copy(pinnedEntries = orderedKeys)
         }
     }
 

@@ -7,7 +7,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,15 +20,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DateRange
-import androidx.compose.material.icons.rounded.List
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -342,20 +337,6 @@ fun HomeHubPage(
                 )
             }
         }
-
-        // Optional Compact Dock
-        if (activeTheme.showHomeDock && (favoriteApps.isNotEmpty() || showAppListShortcut)) {
-            HomeDockBar(
-                favoriteApps = favoriteApps.take(if (isWideLayout) 6 else 5),
-                iconStyle = activeTheme.iconStyle,
-                showAppListShortcut = showAppListShortcut,
-                resolveUsageBadge = resolveUsageBadge,
-                onLaunchApp = onLaunchApp,
-                onAppLongClick = onAppLongClick,
-                onOpenAppList = onOpenAppList,
-                onRequestSearch = onRequestSearch,
-            )
-        }
     }
 }
 
@@ -460,166 +441,6 @@ private fun HubCard(
                             contentDescription = null,
                             tint = Color.White.copy(alpha = 0.85f),
                             modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun HomeDockBar(
-    favoriteApps: List<AppInfo>,
-    iconStyle: IconStyle,
-    showAppListShortcut: Boolean,
-    resolveUsageBadge: (AppInfo) -> String?,
-    onLaunchApp: (AppInfo) -> Unit,
-    onAppLongClick: (AppInfo) -> Unit,
-    onOpenAppList: () -> Unit,
-    onRequestSearch: (() -> Unit)? = null,
-) {
-    val monochromeFilter = remember {
-        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
-    }
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        color = Color.Black.copy(alpha = 0.34f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly,
-        ) {
-            favoriteApps.forEach { app ->
-                val usageBadge = resolveUsageBadge(app)
-                when (iconStyle) {
-                    IconStyle.TEXT_ONLY_DOT -> {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color.White.copy(alpha = 0.08f),
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .padding(horizontal = 3.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .combinedClickable(
-                                    onClick = { onLaunchApp(app) },
-                                    onLongClick = { onAppLongClick(app) },
-                                ),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (app.isPinnedFavorite) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                Color.White.copy(alpha = 0.8f)
-                                            },
-                                        ),
-                                )
-                                Text(
-                                    text = app.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                if (usageBadge != null) {
-                                    ScreenTimeBadge(label = usageBadge, compact = true)
-                                }
-                            }
-                        }
-                    }
-
-                    IconStyle.FULL_COLOR,
-                    IconStyle.MONOCHROME,
-                    -> {
-                        val filter = if (iconStyle == IconStyle.MONOCHROME) monochromeFilter else null
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(52.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .combinedClickable(
-                                    onClick = { onLaunchApp(app) },
-                                    onLongClick = { onAppLongClick(app) },
-                                ),
-                        ) {
-                            if (app.icon != null) {
-                                Image(
-                                    bitmap = app.icon,
-                                    contentDescription = app.label,
-                                    contentScale = ContentScale.Fit,
-                                    colorFilter = filter,
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(RoundedCornerShape(12.dp)),
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Color.White.copy(alpha = 0.22f)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = app.firstLetter.toString(),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color.White,
-                                    )
-                                }
-                            }
-                            if (usageBadge != null) {
-                                ScreenTimeBadge(
-                                    label = usageBadge,
-                                    compact = true,
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .padding(bottom = 1.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (showAppListShortcut) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.14f),
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = {
-                            if (onRequestSearch != null) {
-                                onRequestSearch()
-                            } else {
-                                onOpenAppList()
-                            }
-                        }),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.List,
-                            contentDescription = "Open App List",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }

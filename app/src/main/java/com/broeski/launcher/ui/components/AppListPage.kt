@@ -1,6 +1,7 @@
 package com.broeski.launcher.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,11 +9,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -40,12 +46,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.DrawerFolderUi
+import com.broeski.launcher.data.model.DrawerSortMode
 import com.broeski.launcher.data.model.LauncherTextAlignment
 import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.ScrollbarSide
 import com.broeski.launcher.ui.LauncherUiState
 
 private sealed interface DrawerItem {
+    data class Folder(val folder: DrawerFolderUi) : DrawerItem
     data class Header(val letter: Char) : DrawerItem
     data class App(val app: AppInfo) : DrawerItem
 }
@@ -67,17 +76,29 @@ fun AppListPage(
     searchFocusNonce: Int = 0,
     isSearchFocusAllowed: Boolean = true,
     onRequestSearchFocus: () -> Unit = {},
+    applyBottomNavBarPadding: Boolean = false,
+    onToggleFolderExpanded: (folderId: String, isExpanded: Boolean) -> Unit = { _, _ -> },
+    onOpenFolderSheet: (DrawerFolderUi) -> Unit = {},
+    onOpenCustomOrder: () -> Unit = {},
+    onOpenUsageAccessSettings: () -> Unit = {},
     onAppDragStart: ((AppInfo, Offset) -> Unit)? = null,
     onAppDragMove: ((Offset) -> Unit)? = null,
     onAppDragEnd: (() -> Unit)? = null,
     onAppDragCancel: (() -> Unit)? = null,
 ) {
+    val sortMode = activeTheme.drawerSortMode
+    val showAlphaScrollbar = sortMode == DrawerSortMode.ALPHABETICAL &&
+        uiState.availableLetters.isNotEmpty()
     val scrollbarOnLeft = activeTheme.scrollbarSide == ScrollbarSide.LEFT
-    val listScrollbarPadding = if (scrollbarOnLeft) {
+    val listScrollbarPadding = if (!showAlphaScrollbar) {
+        Modifier
+    } else if (scrollbarOnLeft) {
         Modifier.padding(start = 36.dp)
     } else {
         Modifier.padding(end = 36.dp)
     }
+    val needsUsageHint = (sortMode == DrawerSortMode.RECENTLY_USED || sortMode == DrawerSortMode.MOST_USED) &&
+        !uiState.isUsageAccessGranted
 
     Column(modifier = modifier.fillMaxSize()) {
         // Minimal top header kept outside LazyColumn so gear icon never overlaps wave scrollbar
@@ -117,6 +138,36 @@ fun AppListPage(
                         color = Color.White.copy(alpha = 0.78f),
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )
+                }
+                if (sortMode != DrawerSortMode.ALPHABETICAL) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    val sortChipLabel = when (sortMode) {
+                        DrawerSortMode.RECENTLY_USED -> "Recent"
+                        DrawerSortMode.MOST_USED -> "Most Used"
+                        DrawerSortMode.CUSTOM_ORDER -> "Custom"
+                        DrawerSortMode.ALPHABETICAL -> ""
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier.clickable {
+                            when (sortMode) {
+                                DrawerSortMode.CUSTOM_ORDER -> onOpenCustomOrder()
+                                DrawerSortMode.RECENTLY_USED,
+                                DrawerSortMode.MOST_USED,
+                                -> if (!uiState.isUsageAccessGranted) onOpenUsageAccessSettings() else onOpenSettings()
+                                DrawerSortMode.ALPHABETICAL -> Unit
+                            }
+                        },
+                    ) {
+                        Text(
+                            text = sortChipLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
                 }
             }
 
@@ -181,28 +232,54 @@ fun AppListPage(
                 }
 
                 else -> {
-                    AlphabeticalAppList(
-                        apps = uiState.allApps,
-                        appPolicies = uiState.appPolicies,
-                        resolveUsageBadge = uiState::restrictedUsageBadgeFor,
-                        activeLetter = uiState.activeAlphabetLetter,
-                        activeTheme = activeTheme,
-                        onLaunchApp = onLaunchApp,
-                        onAppLongClick = onAppLongClick,
-                        onOpenSettings = onOpenSettings,
-                        onSwipeDown = onSwipeDown,
-                        onAppDragStart = onAppDragStart,
-                        onAppDragMove = onAppDragMove,
-                        onAppDragEnd = onAppDragEnd,
-                        onAppDragCancel = onAppDragCancel,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(listScrollbarPadding),
-                    )
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        if (needsUsageHint) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.Black.copy(alpha = 0.34f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .clickable(onClick = onOpenUsageAccessSettings),
+                            ) {
+                                Text(
+                                    text = "Usage access needed for ${sortMode.displayName.lowercase()} — showing A–Z. Tap to enable.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
+
+                        DrawerAppList(
+                            folders = uiState.drawerFolders,
+                            apps = uiState.ungroupedDrawerApps,
+                            sortMode = sortMode,
+                            appPolicies = uiState.appPolicies,
+                            resolveUsageBadge = uiState::restrictedUsageBadgeFor,
+                            activeLetter = uiState.activeAlphabetLetter,
+                            activeTheme = activeTheme,
+                            onToggleFolderExpanded = onToggleFolderExpanded,
+                            onOpenFolderSheet = onOpenFolderSheet,
+                            onLaunchApp = onLaunchApp,
+                            onAppLongClick = onAppLongClick,
+                            onOpenSettings = onOpenSettings,
+                            onSwipeDown = onSwipeDown,
+                            onAppDragStart = onAppDragStart,
+                            onAppDragMove = onAppDragMove,
+                            onAppDragEnd = onAppDragEnd,
+                            onAppDragCancel = onAppDragCancel,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .then(listScrollbarPadding),
+                        )
+                    }
                 }
             }
 
-            if (!uiState.isLoading && !uiState.isSearching) {
+            if (!uiState.isLoading && !uiState.isSearching && showAlphaScrollbar) {
                 AlphabetWaveScrollbar(
                     letters = uiState.availableLetters,
                     activeLetter = uiState.activeAlphabetLetter,
@@ -219,6 +296,14 @@ fun AppListPage(
             }
         }
 
+        val searchBarPaddingModifier = if (applyBottomNavBarPadding) {
+            Modifier
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        } else {
+            Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+        }
+
         BottomSearchBar(
             query = uiState.searchQuery,
             onQueryChange = onSearchQueryChange,
@@ -226,26 +311,27 @@ fun AppListPage(
             onSubmit = onSubmitSearch,
             focusRequestNonce = searchFocusNonce,
             isFocusAllowed = isSearchFocusAllowed,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = searchBarPaddingModifier,
         )
     }
 }
 
 @Composable
-private fun AlphabeticalAppList(
+private fun DrawerAppList(
+    folders: List<DrawerFolderUi>,
     apps: List<AppInfo>,
+    sortMode: DrawerSortMode,
     appPolicies: Map<String, AppPolicy>,
     resolveUsageBadge: (AppInfo) -> String?,
     activeLetter: Char?,
     activeTheme: LauncherTheme,
+    onToggleFolderExpanded: (folderId: String, isExpanded: Boolean) -> Unit,
+    onOpenFolderSheet: (DrawerFolderUi) -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
     onAppLongClick: (AppInfo) -> Unit,
     onOpenSettings: () -> Unit,
     onSwipeDown: () -> Unit,
     modifier: Modifier = Modifier,
-    searchFocusNonce: Int = 0,
-    isSearchFocusAllowed: Boolean = true,
-    onRequestSearchFocus: () -> Unit = {},
     onAppDragStart: ((AppInfo, Offset) -> Unit)? = null,
     onAppDragMove: ((Offset) -> Unit)? = null,
     onAppDragEnd: (() -> Unit)? = null,
@@ -254,17 +340,26 @@ private fun AlphabeticalAppList(
     val listState = rememberLazyListState()
     val textAlign = activeTheme.textAlignment.toTextAlign()
 
-    val (drawerItems, letterIndexMap) = remember(apps) {
+    val (drawerItems, letterIndexMap) = remember(folders, apps, sortMode) {
         val items = mutableListOf<DrawerItem>()
         val indexMap = mutableMapOf<Char, Int>()
-        var lastLetter: Char? = null
-        for (app in apps) {
-            if (app.firstLetter != lastLetter) {
-                lastLetter = app.firstLetter
-                indexMap[app.firstLetter] = items.size
-                items.add(DrawerItem.Header(app.firstLetter))
+        for (folder in folders) {
+            items.add(DrawerItem.Folder(folder))
+        }
+        if (sortMode == DrawerSortMode.ALPHABETICAL) {
+            var lastLetter: Char? = null
+            for (app in apps) {
+                if (app.firstLetter != lastLetter) {
+                    lastLetter = app.firstLetter
+                    indexMap[app.firstLetter] = items.size
+                    items.add(DrawerItem.Header(app.firstLetter))
+                }
+                items.add(DrawerItem.App(app))
             }
-            items.add(DrawerItem.App(app))
+        } else {
+            for (app in apps) {
+                items.add(DrawerItem.App(app))
+            }
         }
         items to indexMap
     }
@@ -295,12 +390,33 @@ private fun AlphabeticalAppList(
             items = drawerItems,
             key = { item ->
                 when (item) {
+                    is DrawerItem.Folder -> "folder_${item.folder.folderId}"
                     is DrawerItem.Header -> "header_${item.letter}"
                     is DrawerItem.App -> "app_${item.app.appKey}:${item.app.userHandle.hashCode()}"
                 }
             },
         ) { item ->
             when (item) {
+                is DrawerItem.Folder -> {
+                    DrawerFolderCard(
+                        folder = item.folder,
+                        activeTheme = activeTheme,
+                        appPolicies = appPolicies,
+                        resolveUsageBadge = resolveUsageBadge,
+                        onToggleExpanded = {
+                            onToggleFolderExpanded(item.folder.folderId, !item.folder.isExpanded)
+                        },
+                        onOpenSheet = { onOpenFolderSheet(item.folder) },
+                        onLaunchApp = onLaunchApp,
+                        onAppLongClick = onAppLongClick,
+                        onAppDragStart = onAppDragStart,
+                        onAppDragMove = onAppDragMove,
+                        onAppDragEnd = onAppDragEnd,
+                        onAppDragCancel = onAppDragCancel,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+
                 is DrawerItem.Header -> {
                     Text(
                         text = item.letter.toString(),

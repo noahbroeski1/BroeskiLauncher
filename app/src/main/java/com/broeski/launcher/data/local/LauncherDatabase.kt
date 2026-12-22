@@ -6,6 +6,9 @@ import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.DrawerAppOrderEntity
+import com.broeski.launcher.data.model.DrawerFolder
+import com.broeski.launcher.data.model.DrawerFolderAppCrossRef
 import com.broeski.launcher.data.model.HomeGridItem
 import com.broeski.launcher.data.model.NotificationStats
 import com.broeski.launcher.data.model.PinnedShortcutEntity
@@ -20,8 +23,11 @@ import com.broeski.launcher.data.model.WidgetStackEntity
         WidgetStackEntity::class,
         WidgetItemEntity::class,
         HomeGridItem::class,
+        DrawerFolder::class,
+        DrawerFolderAppCrossRef::class,
+        DrawerAppOrderEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 @TypeConverters(PolicyTypeConverters::class, WidgetTypeConverters::class)
@@ -31,6 +37,7 @@ abstract class LauncherDatabase : RoomDatabase() {
     abstract fun notificationStatsDao(): NotificationStatsDao
     abstract fun widgetStackDao(): WidgetStackDao
     abstract fun homeGridDao(): HomeGridDao
+    abstract fun drawerDao(): DrawerDao
 
     companion object {
         const val DATABASE_NAME = "broeski_launcher.db"
@@ -154,6 +161,48 @@ abstract class LauncherDatabase : RoomDatabase() {
                         END,
                         `displayTarget`
                     FROM `widget_stacks`
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `drawer_folders` (
+                        `folderId` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `iconOverride` TEXT,
+                        `isExpanded` INTEGER NOT NULL,
+                        PRIMARY KEY(`folderId`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `drawer_folder_apps` (
+                        `folderId` TEXT NOT NULL,
+                        `packageName` TEXT NOT NULL,
+                        PRIMARY KEY(`folderId`, `packageName`),
+                        FOREIGN KEY(`folderId`) REFERENCES `drawer_folders`(`folderId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_drawer_folder_apps_folderId` ON `drawer_folder_apps` (`folderId`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_drawer_folder_apps_packageName` ON `drawer_folder_apps` (`packageName`)",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `drawer_app_orders` (
+                        `packageName` TEXT NOT NULL,
+                        `customOrderIndex` INTEGER NOT NULL,
+                        PRIMARY KEY(`packageName`)
+                    )
                     """.trimIndent(),
                 )
             }
