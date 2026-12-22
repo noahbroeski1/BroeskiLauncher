@@ -100,7 +100,7 @@ private fun rememberBatteryPercent(): Int? {
 
 @Composable
 fun HomeHubPage(
-    pageIndex: Int,
+    pageId: String,
     favoriteApps: List<AppInfo>,
     promoOffenders: List<PromoOffenderItem>,
     gridItems: List<HomeGridItemUi>,
@@ -237,7 +237,7 @@ fun HomeHubPage(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 HomeGridCanvas(
-                    pageIndex = pageIndex,
+                    pageId = pageId,
                     gridSpec = gridSpec,
                     items = gridItems,
                     activeTheme = activeTheme,

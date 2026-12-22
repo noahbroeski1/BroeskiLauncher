@@ -1,5 +1,6 @@
 package com.broeski.launcher.data.repository
 
+import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.WidgetDisplayTarget
 import com.broeski.launcher.data.model.WidgetStackEntity
 import com.broeski.launcher.data.model.WidgetStackUi
@@ -10,7 +11,7 @@ interface WidgetStackRepository {
 
     suspend fun addWidgetToStack(
         stackId: String?,
-        pageIndex: Int = 0,
+        pageId: String = LauncherTheme.MAIN_HUB_PAGE_ID,
         displayTarget: WidgetDisplayTarget = WidgetDisplayTarget.BOTH,
         heightDp: Int = WidgetStackEntity.DEFAULT_HEIGHT_DP,
         appWidgetId: Int,
@@ -26,5 +27,7 @@ interface WidgetStackRepository {
 
     suspend fun updateStackDisplayTarget(stackId: String, displayTarget: WidgetDisplayTarget)
 
-    suspend fun updateStackPageIndex(stackId: String, pageIndex: Int)
+    suspend fun updateStackPageId(stackId: String, pageId: String)
+
+    suspend fun remapPageId(oldPageId: String, newPageId: String)
 }

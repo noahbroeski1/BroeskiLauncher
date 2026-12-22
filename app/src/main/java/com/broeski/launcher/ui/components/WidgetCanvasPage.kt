@@ -36,14 +36,14 @@ import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.HomeGridItemUi
 import com.broeski.launcher.data.model.HomeGridSpec
-import com.broeski.launcher.data.model.HomePageConfig
+import com.broeski.launcher.data.model.LauncherPage
 import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.system.LauncherWidgetHost
 
 @Composable
 fun WidgetCanvasPage(
-    page: HomePageConfig,
-    pageIndex: Int,
+    page: LauncherPage,
+    pageNumber: Int,
     gridItems: List<HomeGridItemUi>,
     activeTheme: LauncherTheme,
     appPolicies: Map<String, AppPolicy>,
@@ -137,7 +137,7 @@ fun WidgetCanvasPage(
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                 ) {
                     Text(
-                        text = "Page ${pageIndex + 1}",
+                        text = "Page $pageNumber",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.78f),
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -148,7 +148,7 @@ fun WidgetCanvasPage(
 
         if (gridItems.isNotEmpty() || isDraggingExternalApp) {
             HomeGridCanvas(
-                pageIndex = pageIndex,
+                pageId = page.pageId,
                 gridSpec = gridSpec,
                 items = gridItems,
                 activeTheme = activeTheme,

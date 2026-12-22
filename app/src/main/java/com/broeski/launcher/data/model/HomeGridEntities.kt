@@ -14,11 +14,11 @@ enum class HomeGridItemType {
 
 @Entity(
     tableName = "home_grid_items",
-    indices = [Index(value = ["pageIndex"])],
+    indices = [Index(value = ["pageId"])],
 )
 data class HomeGridItem(
     @PrimaryKey val id: String,
-    val pageIndex: Int = 0,
+    val pageId: String = LauncherTheme.MAIN_HUB_PAGE_ID,
     val itemType: HomeGridItemType,
     val packageOrStackId: String,
     val cellX: Int = 0,
@@ -47,7 +47,7 @@ data class HomeGridSpec(
 @Immutable
 data class HomeGridItemUi(
     val id: String,
-    val pageIndex: Int,
+    val pageId: String,
     val itemType: HomeGridItemType,
     val packageOrStackId: String,
     val cellX: Int,

@@ -5,6 +5,7 @@ import com.broeski.launcher.data.local.WidgetStackDao
 import com.broeski.launcher.data.model.HomeGridItem
 import com.broeski.launcher.data.model.HomeGridItemType
 import com.broeski.launcher.data.model.HomeGridLayoutEngine
+import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.WidgetDisplayTarget
 import com.broeski.launcher.di.IoDispatcher
 import com.broeski.launcher.system.LauncherWidgetHost
@@ -31,15 +32,15 @@ class RoomHomeGridRepository @Inject constructor(
     override suspend fun addAppOrShortcut(
         packageOrKey: String,
         isShortcut: Boolean,
-        pageIndex: Int,
+        pageId: String,
         preferredCellX: Int?,
         preferredCellY: Int?,
         columns: Int,
         baseRows: Int,
         displayTarget: WidgetDisplayTarget,
     ): HomeGridItem = withContext(ioDispatcher) {
-        val safePageIndex = pageIndex.coerceAtLeast(0)
-        val existingItems = homeGridDao.getItemsForPage(safePageIndex)
+        val safePageId = pageId.trim().ifEmpty { LauncherTheme.MAIN_HUB_PAGE_ID }
+        val existingItems = homeGridDao.getItemsForPage(safePageId)
         val (cellX, cellY) = if (preferredCellX != null && preferredCellY != null) {
             HomeGridLayoutEngine.findNearestFreeCell(
                 items = existingItems,
@@ -62,7 +63,7 @@ class RoomHomeGridRepository @Inject constructor(
         }
         val item = HomeGridItem(
             id = "app_${UUID.randomUUID()}",
-            pageIndex = safePageIndex,
+            pageId = safePageId,
             itemType = if (isShortcut) HomeGridItemType.SHORTCUT else HomeGridItemType.APP,
             packageOrStackId = packageOrKey,
             cellX = cellX,
@@ -77,7 +78,7 @@ class RoomHomeGridRepository @Inject constructor(
 
     override suspend fun addSingleWidget(
         appWidgetId: Int,
-        pageIndex: Int,
+        pageId: String,
         preferredCellX: Int?,
         preferredCellY: Int?,
         spanX: Int,
@@ -86,10 +87,10 @@ class RoomHomeGridRepository @Inject constructor(
         baseRows: Int,
         displayTarget: WidgetDisplayTarget,
     ): HomeGridItem = withContext(ioDispatcher) {
-        val safePageIndex = pageIndex.coerceAtLeast(0)
+        val safePageId = pageId.trim().ifEmpty { LauncherTheme.MAIN_HUB_PAGE_ID }
         val safeSpanX = spanX.coerceIn(1, columns.coerceAtLeast(1))
         val safeSpanY = spanY.coerceAtLeast(1)
-        val existingItems = homeGridDao.getItemsForPage(safePageIndex)
+        val existingItems = homeGridDao.getItemsForPage(safePageId)
         val (cellX, cellY) = if (preferredCellX != null && preferredCellY != null) {
             HomeGridLayoutEngine.findNearestFreeCell(
                 items = existingItems,
@@ -112,7 +113,7 @@ class RoomHomeGridRepository @Inject constructor(
         }
         val item = HomeGridItem(
             id = "widget_$appWidgetId",
-            pageIndex = safePageIndex,
+            pageId = safePageId,
             itemType = HomeGridItemType.WIDGET,
             packageOrStackId = appWidgetId.toString(),
             cellX = cellX,
@@ -135,13 +136,13 @@ class RoomHomeGridRepository @Inject constructor(
 
         val newStackId = widgetStackRepository.addWidgetToStack(
             stackId = null,
-            pageIndex = existing.pageIndex,
+            pageId = existing.pageId,
             displayTarget = existing.displayTarget,
             appWidgetId = originalWidgetId,
         )
         widgetStackRepository.addWidgetToStack(
             stackId = newStackId,
-            pageIndex = existing.pageIndex,
+            pageId = existing.pageId,
             displayTarget = existing.displayTarget,
             appWidgetId = newAppWidgetId,
         )
@@ -156,7 +157,7 @@ class RoomHomeGridRepository @Inject constructor(
 
     override suspend fun addWidgetToStack(
         stackId: String,
-        pageIndex: Int,
+        pageId: String,
         displayTarget: WidgetDisplayTarget,
         appWidgetId: Int,
         spanX: Int,
@@ -164,18 +165,18 @@ class RoomHomeGridRepository @Inject constructor(
         columns: Int,
         baseRows: Int,
     ): String = withContext(ioDispatcher) {
+        val safePageId = pageId.trim().ifEmpty { LauncherTheme.MAIN_HUB_PAGE_ID }
         val resolvedStackId = widgetStackRepository.addWidgetToStack(
             stackId = stackId,
-            pageIndex = pageIndex,
+            pageId = safePageId,
             displayTarget = displayTarget,
             appWidgetId = appWidgetId,
         )
         val existingGridItem = homeGridDao.getItemByStackId(resolvedStackId)
         if (existingGridItem == null) {
-            val safePageIndex = pageIndex.coerceAtLeast(0)
             val safeSpanX = spanX.coerceIn(1, columns.coerceAtLeast(1))
             val safeSpanY = spanY.coerceAtLeast(1)
-            val pageItems = homeGridDao.getItemsForPage(safePageIndex)
+            val pageItems = homeGridDao.getItemsForPage(safePageId)
             val (cellX, cellY) = HomeGridLayoutEngine.findNextFreeCell(
                 items = pageItems,
                 spanX = safeSpanX,
@@ -186,7 +187,7 @@ class RoomHomeGridRepository @Inject constructor(
             homeGridDao.upsertItem(
                 HomeGridItem(
                     id = "stack_$resolvedStackId",
-                    pageIndex = safePageIndex,
+                    pageId = safePageId,
                     itemType = HomeGridItemType.WIDGET_STACK,
                     packageOrStackId = resolvedStackId,
                     cellX = cellX,
@@ -220,15 +221,15 @@ class RoomHomeGridRepository @Inject constructor(
 
     override suspend fun moveItemToPage(
         id: String,
-        targetPageIndex: Int,
+        targetPageId: String,
         columns: Int,
         baseRows: Int,
     ) {
         withContext(ioDispatcher) {
             val existing = homeGridDao.getItemById(id) ?: return@withContext
-            val safePage = targetPageIndex.coerceAtLeast(0)
-            if (existing.pageIndex == safePage) return@withContext
-            val pageItems = homeGridDao.getItemsForPage(safePage)
+            val safePageId = targetPageId.trim().ifEmpty { LauncherTheme.MAIN_HUB_PAGE_ID }
+            if (existing.pageId == safePageId) return@withContext
+            val pageItems = homeGridDao.getItemsForPage(safePageId)
             val (cellX, cellY) = HomeGridLayoutEngine.findNextFreeCell(
                 items = pageItems,
                 spanX = existing.spanX,
@@ -238,12 +239,29 @@ class RoomHomeGridRepository @Inject constructor(
             )
             homeGridDao.updatePageAndPosition(
                 id = id,
-                pageIndex = safePage,
+                pageId = safePageId,
                 cellX = cellX,
                 cellY = cellY,
             )
             if (existing.itemType == HomeGridItemType.WIDGET_STACK) {
-                widgetStackRepository.updateStackPageIndex(existing.packageOrStackId, safePage)
+                widgetStackRepository.updateStackPageId(existing.packageOrStackId, safePageId)
+            }
+        }
+    }
+
+    override suspend fun remapPageId(oldPageId: String, newPageId: String) {
+        withContext(ioDispatcher) {
+            if (oldPageId == newPageId) return@withContext
+            homeGridDao.remapPageId(oldPageId, newPageId)
+            widgetStackRepository.remapPageId(oldPageId, newPageId)
+        }
+    }
+
+    override suspend fun removeItemsForPage(pageId: String) {
+        withContext(ioDispatcher) {
+            val items = homeGridDao.getItemsForPage(pageId)
+            for (item in items) {
+                removeGridItem(item.id)
             }
         }
     }

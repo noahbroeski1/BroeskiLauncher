@@ -13,14 +13,14 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface WidgetStackDao {
     @Transaction
-    @Query("SELECT * FROM widget_stacks ORDER BY pageIndex ASC, sortOrder ASC, stackId ASC")
+    @Query("SELECT * FROM widget_stacks ORDER BY pageId ASC, sortOrder ASC, stackId ASC")
     fun observeAllStacksWithItems(): Flow<List<WidgetStackWithItems>>
 
     @Query("SELECT * FROM widget_stacks WHERE stackId = :stackId LIMIT 1")
     suspend fun getStackById(stackId: String): WidgetStackEntity?
 
-    @Query("SELECT MAX(sortOrder) FROM widget_stacks WHERE pageIndex = :pageIndex")
-    suspend fun getMaxStackSortOrder(pageIndex: Int): Int?
+    @Query("SELECT MAX(sortOrder) FROM widget_stacks WHERE pageId = :pageId")
+    suspend fun getMaxStackSortOrder(pageId: String): Int?
 
     @Query("SELECT MAX(sortOrder) FROM widget_items WHERE stackId = :stackId")
     suspend fun getMaxItemSortOrder(stackId: String): Int?
@@ -52,8 +52,11 @@ interface WidgetStackDao {
     @Query("UPDATE widget_stacks SET displayTarget = :displayTarget WHERE stackId = :stackId")
     suspend fun updateStackDisplayTarget(stackId: String, displayTarget: WidgetDisplayTarget)
 
-    @Query("UPDATE widget_stacks SET pageIndex = :pageIndex WHERE stackId = :stackId")
-    suspend fun updateStackPageIndex(stackId: String, pageIndex: Int)
+    @Query("UPDATE widget_stacks SET pageId = :pageId WHERE stackId = :stackId")
+    suspend fun updateStackPageId(stackId: String, pageId: String)
+
+    @Query("UPDATE widget_stacks SET pageId = :newPageId WHERE pageId = :oldPageId")
+    suspend fun remapPageId(oldPageId: String, newPageId: String)
 
     @Transaction
     suspend fun reorderItems(stackId: String, orderedWidgetIds: List<Int>) {

@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.broeski.launcher.data.model.CustomIconPackConfig
 import com.broeski.launcher.data.model.CustomIconPackPreset
+import com.broeski.launcher.data.model.LauncherPage
+import com.broeski.launcher.data.model.LauncherPageType
 import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.LauncherThemeConfig
 import com.broeski.launcher.data.model.ThemeLayoutTarget
@@ -28,7 +30,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 private val Context.themeDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "launcher_theme_prefs",
@@ -150,6 +156,8 @@ class DataStoreThemeRepository @Inject constructor(
                     "iconStyle",
                     "iconPackPackageName",
                     "appOverrides",
+                    "pages",
+                    "homePageId",
                     "homePages",
                     "showHomeDock",
                     "drawerSortMode",
@@ -162,10 +170,23 @@ class DataStoreThemeRepository @Inject constructor(
                 val isConfigPayload = rootObject.keys.any { it in configKeys }
                 val decoded = when {
                     isConfigPayload -> {
-                        json.decodeFromString<LauncherThemeConfig>(trimmed)
+                        val rawConfig = json.decodeFromString<LauncherThemeConfig>(trimmed)
+                        val compactObj = rootObject["compactTheme"]?.let { element ->
+                            runCatching { element.jsonObject }.getOrNull()
+                        }
+                        val expandedObj = rootObject["expandedTheme"]?.let { element ->
+                            runCatching { element.jsonObject }.getOrNull()
+                        }
+                        rawConfig.copy(
+                            compactTheme = migrateLegacyThemeJson(compactObj, rawConfig.compactTheme),
+                            expandedTheme = migrateLegacyThemeJson(expandedObj, rawConfig.expandedTheme),
+                        )
                     }
                     rootObject.keys.any { it in themeKeys } -> {
-                        val theme = json.decodeFromString<LauncherTheme>(trimmed)
+                        val theme = migrateLegacyThemeJson(
+                            rootObject = rootObject,
+                            decoded = json.decodeFromString<LauncherTheme>(trimmed),
+                        )
                         LauncherThemeConfig(
                             compactTheme = theme,
                             expandedTheme = theme,
@@ -218,17 +239,88 @@ class DataStoreThemeRepository @Inject constructor(
         return runCatching {
             val rootObject = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
             val decoded = json.decodeFromString<LauncherTheme>(raw)
-            val normalized = if (
-                rootObject != null &&
-                !rootObject.containsKey("dockConfig") &&
-                !decoded.showHomeDock
-            ) {
-                decoded.copy(dockConfig = decoded.dockConfig.copy(isEnabled = false))
-            } else {
-                decoded
-            }
-            normalized.sanitized()
+            migrateLegacyThemeJson(rootObject, decoded)
         }.getOrDefault(LauncherTheme())
+    }
+
+    private fun migrateLegacyThemeJson(
+        rootObject: JsonObject?,
+        decoded: LauncherTheme,
+    ): LauncherTheme {
+        var normalized = if (
+            rootObject != null &&
+            !rootObject.containsKey("dockConfig") &&
+            !decoded.showHomeDock
+        ) {
+            decoded.copy(dockConfig = decoded.dockConfig.copy(isEnabled = false))
+        } else {
+            decoded
+        }
+
+        if (rootObject != null &&
+            !rootObject.containsKey("pages") &&
+            rootObject.containsKey("homePages")
+        ) {
+            val legacyArray = runCatching { rootObject["homePages"]?.jsonArray }.getOrNull()
+            val legacyObjects = legacyArray?.mapNotNull { element ->
+                runCatching { element.jsonObject }.getOrNull()
+            }.orEmpty()
+
+            val mainHubObj = legacyObjects.firstOrNull { obj ->
+                obj["type"]?.jsonPrimitive?.contentOrNull == "MAIN_HUB"
+            }
+            val normalizedMainHub = LauncherPage(
+                pageId = mainHubObj?.get("id")?.jsonPrimitive?.contentOrNull
+                    ?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: LauncherTheme.MAIN_HUB_PAGE_ID,
+                pageType = LauncherPageType.WIDGET_HUB,
+                title = mainHubObj?.get("title")?.jsonPrimitive?.contentOrNull
+                    ?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: "Home",
+            )
+
+            val orderedWidgetHubs = mutableListOf(normalizedMainHub)
+            var widgetCounter = 1
+            for (obj in legacyObjects) {
+                val type = obj["type"]?.jsonPrimitive?.contentOrNull
+                if (type != "WIDGET_PAGE") continue
+                val id = obj["id"]?.jsonPrimitive?.contentOrNull
+                    ?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: "widget_$widgetCounter"
+                val title = obj["title"]?.jsonPrimitive?.contentOrNull
+                    ?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: "Widget Page $widgetCounter"
+                orderedWidgetHubs.add(
+                    LauncherPage(
+                        pageId = id,
+                        pageType = LauncherPageType.WIDGET_HUB,
+                        title = title,
+                    ),
+                )
+                widgetCounter++
+            }
+
+            val migratedPages = orderedWidgetHubs + LauncherPage(
+                pageId = LauncherTheme.APP_LIST_PAGE_ID,
+                pageType = LauncherPageType.APP_LIST,
+                title = "App List",
+            )
+
+            val migratedHomePageId = if (rootObject.containsKey("homePageId")) {
+                normalized.homePageId
+            } else {
+                val legacyDefaultIndex = rootObject["defaultHomePageIndex"]
+                    ?.jsonPrimitive?.intOrNull ?: 0
+                orderedWidgetHubs.getOrNull(legacyDefaultIndex)?.pageId ?: normalizedMainHub.pageId
+            }
+
+            normalized = normalized.copy(
+                pages = migratedPages,
+                homePageId = migratedHomePageId,
+            )
+        }
+
+        return normalized.sanitized()
     }
 
     private fun decodePresets(raw: String?): List<CustomIconPackPreset> {

@@ -27,7 +27,7 @@ import com.broeski.launcher.data.model.WidgetStackEntity
         DrawerFolderAppCrossRef::class,
         DrawerAppOrderEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = false,
 )
 @TypeConverters(PolicyTypeConverters::class, WidgetTypeConverters::class)
@@ -212,6 +212,74 @@ abstract class LauncherDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     "ALTER TABLE `app_policies` ADD COLUMN `difficulty` TEXT NOT NULL DEFAULT 'EASY'",
+                )
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `home_grid_items_new` (
+                        `id` TEXT NOT NULL,
+                        `pageId` TEXT NOT NULL,
+                        `itemType` TEXT NOT NULL,
+                        `packageOrStackId` TEXT NOT NULL,
+                        `cellX` INTEGER NOT NULL,
+                        `cellY` INTEGER NOT NULL,
+                        `spanX` INTEGER NOT NULL,
+                        `spanY` INTEGER NOT NULL,
+                        `displayTarget` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `home_grid_items_new` (
+                        `id`,
+                        `pageId`,
+                        `itemType`,
+                        `packageOrStackId`,
+                        `cellX`,
+                        `cellY`,
+                        `spanX`,
+                        `spanY`,
+                        `displayTarget`
+                    )
+                    SELECT
+                        `id`,
+                        CASE
+                            WHEN `pageIndex` <= 0 THEN 'main_hub'
+                            ELSE 'legacy_page_' || `pageIndex`
+                        END,
+                        `itemType`,
+                        `packageOrStackId`,
+                        `cellX`,
+                        `cellY`,
+                        `spanX`,
+                        `spanY`,
+                        `displayTarget`
+                    FROM `home_grid_items`
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `home_grid_items`")
+                db.execSQL("ALTER TABLE `home_grid_items_new` RENAME TO `home_grid_items`")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_home_grid_items_pageId` ON `home_grid_items` (`pageId`)",
+                )
+
+                db.execSQL(
+                    "ALTER TABLE `widget_stacks` ADD COLUMN `pageId` TEXT NOT NULL DEFAULT 'main_hub'",
+                )
+                db.execSQL(
+                    """
+                    UPDATE `widget_stacks`
+                    SET `pageId` = CASE
+                        WHEN `pageIndex` <= 0 THEN 'main_hub'
+                        ELSE 'legacy_page_' || `pageIndex`
+                    END
+                    """.trimIndent(),
                 )
             }
         }

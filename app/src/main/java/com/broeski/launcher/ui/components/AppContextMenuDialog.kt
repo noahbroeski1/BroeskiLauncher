@@ -60,8 +60,8 @@ import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.AppShortcutItem
 import com.broeski.launcher.data.model.ChallengeType
-import com.broeski.launcher.data.model.HomePageConfig
 import com.broeski.launcher.data.model.IconStyle
+import com.broeski.launcher.data.model.LauncherPage
 import com.broeski.launcher.ui.AppContextMenuState
 
 @Composable
@@ -72,7 +72,8 @@ fun AppContextMenuDialog(
     isPinnedFavorite: Boolean,
     isHidden: Boolean,
     activePolicy: AppPolicy?,
-    homePageCount: Int = 1,
+    widgetHubPageCount: Int = 1,
+    currentPageLabel: String? = null,
     currentFolderName: String? = null,
     isInDock: Boolean = false,
     canMoveDockLeft: Boolean = false,
@@ -270,11 +271,11 @@ fun AppContextMenuDialog(
                             onClick = onAddToHomePage,
                         )
                     } else if (menuState.homeGridItemId != null) {
-                        if (homePageCount > 1 && onMoveHomePage != null) {
+                        if (widgetHubPageCount > 1 && onMoveHomePage != null) {
                             ContextMenuActionRow(
                                 icon = Icons.Rounded.Home,
                                 label = "Move to Page",
-                                subtitle = menuState.homeGridPageIndex?.let { "Currently on Page ${it + 1}" },
+                                subtitle = currentPageLabel?.let { "Currently on $it" },
                                 onClick = onMoveHomePage,
                             )
                         }
@@ -526,9 +527,9 @@ fun RenameAppDialog(
 @Composable
 fun SelectHomePageDialog(
     title: String,
-    homePages: List<HomePageConfig>,
-    currentPageIndex: Int? = null,
-    onSelectPage: (Int) -> Unit,
+    pages: List<LauncherPage>,
+    currentPageId: String? = null,
+    onSelectPage: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     Dialog(onDismissRequest = onDismiss) {
@@ -551,14 +552,14 @@ fun SelectHomePageDialog(
                 )
                 HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
                 Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                    homePages.forEachIndexed { index, page ->
-                        val isCurrent = currentPageIndex == index
+                    pages.forEachIndexed { index, page ->
+                        val isCurrent = currentPageId == page.pageId
                         ContextMenuActionRow(
                             icon = Icons.Rounded.Home,
                             label = "Page ${index + 1}: ${page.title}",
                             subtitle = if (isCurrent) "Current page" else null,
                             tint = if (isCurrent) MaterialTheme.colorScheme.primary else Color.White,
-                            onClick = { onSelectPage(index) },
+                            onClick = { onSelectPage(page.pageId) },
                         )
                     }
                 }

@@ -147,6 +147,7 @@ object AppProvideModule {
             LauncherDatabase.MIGRATION_4_5,
             LauncherDatabase.MIGRATION_5_6,
             LauncherDatabase.MIGRATION_6_7,
+            LauncherDatabase.MIGRATION_7_8,
         )
         .build()
 

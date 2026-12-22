@@ -10,7 +10,7 @@ interface HomeGridRepository {
     suspend fun addAppOrShortcut(
         packageOrKey: String,
         isShortcut: Boolean,
-        pageIndex: Int,
+        pageId: String,
         preferredCellX: Int? = null,
         preferredCellY: Int? = null,
         columns: Int = 4,
@@ -20,7 +20,7 @@ interface HomeGridRepository {
 
     suspend fun addSingleWidget(
         appWidgetId: Int,
-        pageIndex: Int,
+        pageId: String,
         preferredCellX: Int? = null,
         preferredCellY: Int? = null,
         spanX: Int = 2,
@@ -37,7 +37,7 @@ interface HomeGridRepository {
 
     suspend fun addWidgetToStack(
         stackId: String,
-        pageIndex: Int,
+        pageId: String,
         displayTarget: WidgetDisplayTarget,
         appWidgetId: Int,
         spanX: Int = 2,
@@ -56,10 +56,14 @@ interface HomeGridRepository {
 
     suspend fun moveItemToPage(
         id: String,
-        targetPageIndex: Int,
+        targetPageId: String,
         columns: Int = 4,
         baseRows: Int = 5,
     )
+
+    suspend fun remapPageId(oldPageId: String, newPageId: String)
+
+    suspend fun removeItemsForPage(pageId: String)
 
     suspend fun updateItemDisplayTarget(
         id: String,

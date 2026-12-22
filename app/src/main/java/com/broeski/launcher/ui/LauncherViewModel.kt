@@ -25,9 +25,9 @@ import com.broeski.launcher.data.model.HomeGridItemType
 import com.broeski.launcher.data.model.HomeGridItemUi
 import com.broeski.launcher.data.model.HomeGridLayoutEngine
 import com.broeski.launcher.data.model.HomeGridSpec
-import com.broeski.launcher.data.model.HomePageConfig
-import com.broeski.launcher.data.model.HomePageType
 import com.broeski.launcher.data.model.IconStyle
+import com.broeski.launcher.data.model.LauncherPage
+import com.broeski.launcher.data.model.LauncherPageType
 import com.broeski.launcher.data.model.LauncherTextAlignment
 import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.LauncherThemeConfig
@@ -92,7 +92,7 @@ class LauncherViewModel @Inject constructor(
     data class PendingWidgetAddRequest(
         val stackId: String?,
         val promoteGridItemId: String?,
-        val pageIndex: Int,
+        val pageId: String,
         val displayTarget: WidgetDisplayTarget,
         val preferredCellX: Int?,
         val preferredCellY: Int?,
@@ -114,6 +114,7 @@ class LauncherViewModel @Inject constructor(
     private var loadedCustomIconPackHash: Int? = null
     private var loadAppsJob: Job? = null
     private var hasLoadedAppsOnce: Boolean = false
+    private var hasLoadedThemeConfig: Boolean = false
     private var nextChallengeSessionId: Long = 1L
     private var pendingWidgetAdd: PendingWidgetAddRequest? = null
 
@@ -189,6 +190,7 @@ class LauncherViewModel @Inject constructor(
                         ),
                     )
                 }
+                migrateLegacyPageIdsIfNeeded()
             }
         }
         viewModelScope.launch {
@@ -211,6 +213,7 @@ class LauncherViewModel @Inject constructor(
                         ),
                     )
                 }
+                migrateLegacyPageIdsIfNeeded()
             }
         }
         viewModelScope.launch {
@@ -260,14 +263,17 @@ class LauncherViewModel @Inject constructor(
             fontLoader.resolveFontFamily(editingTheme.fontChoice)
         }
 
+        hasLoadedThemeConfig = true
         _uiState.update { current ->
             current.copy(
                 themeConfig = config,
+                isThemeLoaded = true,
                 editingLayoutTarget = effectiveEditingTarget,
                 activeFontFamily = activeFontFamily,
                 editingFontFamily = editingFontFamily,
             )
         }
+        migrateLegacyPageIdsIfNeeded()
 
         val targetIconPack = activeTheme.iconPackPackageName
         val targetCustomPack = activeTheme.customIconPack
@@ -477,7 +483,7 @@ class LauncherViewModel @Inject constructor(
                     val app = appsByKey[item.packageOrStackId] ?: return@mapNotNull null
                     HomeGridItemUi(
                         id = item.id,
-                        pageIndex = item.pageIndex,
+                        pageId = item.pageId,
                         itemType = item.itemType,
                         packageOrStackId = item.packageOrStackId,
                         cellX = item.cellX,
@@ -493,7 +499,7 @@ class LauncherViewModel @Inject constructor(
                     val stack = stacksById[item.packageOrStackId] ?: return@mapNotNull null
                     HomeGridItemUi(
                         id = item.id,
-                        pageIndex = item.pageIndex,
+                        pageId = item.pageId,
                         itemType = item.itemType,
                         packageOrStackId = item.packageOrStackId,
                         cellX = item.cellX,
@@ -520,7 +526,7 @@ class LauncherViewModel @Inject constructor(
                     )
                     HomeGridItemUi(
                         id = item.id,
-                        pageIndex = item.pageIndex,
+                        pageId = item.pageId,
                         itemType = item.itemType,
                         packageOrStackId = item.packageOrStackId,
                         cellX = item.cellX,
@@ -814,7 +820,7 @@ class LauncherViewModel @Inject constructor(
     fun onOpenAppContextMenu(
         app: AppInfo,
         homeGridItemId: String? = null,
-        homeGridPageIndex: Int? = null,
+        homeGridPageId: String? = null,
         isFromDock: Boolean = false,
         dockIndex: Int? = null,
     ) {
@@ -833,7 +839,7 @@ class LauncherViewModel @Inject constructor(
                     shortcuts = emptyList(),
                     isLoadingShortcuts = shouldLoadShortcuts,
                     homeGridItemId = homeGridItemId,
-                    homeGridPageIndex = homeGridPageIndex,
+                    homeGridPageId = homeGridPageId,
                     isFromDock = isFromDock || resolvedDockIndex != null,
                     dockIndex = resolvedDockIndex,
                     currentFolderId = folderId,
@@ -1341,25 +1347,28 @@ class LauncherViewModel @Inject constructor(
         }
     }
 
-    fun onAddWidgetPage() {
+    fun onAddPage() {
         updateEditingTheme { theme ->
-            if (theme.homePages.size >= LauncherTheme.MAX_HOME_PAGES) {
+            if (theme.pages.size >= LauncherTheme.MAX_PAGES) {
                 return@updateEditingTheme theme
             }
-            val existingCount = theme.homePages.count { it.type == HomePageType.WIDGET_PAGE }
+            val existingCount = theme.pages.count { it.pageType == LauncherPageType.WIDGET_HUB }
             val nextNumber = existingCount + 1
-            val newPage = HomePageConfig(
-                id = "widget_${System.currentTimeMillis()}_$nextNumber",
+            val newPage = LauncherPage(
+                pageId = "widget_${System.currentTimeMillis()}_$nextNumber",
+                pageType = LauncherPageType.WIDGET_HUB,
                 title = "Widget Page $nextNumber",
-                type = HomePageType.WIDGET_PAGE,
             )
-            theme.copy(homePages = theme.homePages + newPage)
+            theme.copy(pages = theme.pages + newPage)
         }
     }
 
-    fun onSetDefaultHomePage(pageIndex: Int) {
+    fun onSetHomePage(pageId: String) {
         updateEditingTheme { theme ->
-            theme.copy(defaultHomePageIndex = pageIndex)
+            if (theme.pages.none { it.pageId == pageId }) {
+                return@updateEditingTheme theme
+            }
+            theme.copy(homePageId = pageId)
         }
     }
 
@@ -1369,84 +1378,56 @@ class LauncherViewModel @Inject constructor(
         }
     }
 
-    fun onRemoveWidgetPage(pageId: String) {
-        updateEditingTheme { theme ->
-            val removedIndex = theme.homePages.indexOfFirst {
-                it.type == HomePageType.WIDGET_PAGE && it.id == pageId
+    fun onDeletePage(pageId: String) {
+        val state = _uiState.value
+        val editingTheme = state.editingTheme
+        val targetPage = editingTheme.pages.firstOrNull { it.pageId == pageId } ?: return
+        if (targetPage.pageType == LauncherPageType.APP_LIST || editingTheme.pages.size <= 1) {
+            return
+        }
+        val target = currentEditingTarget()
+        viewModelScope.launch {
+            var shouldDeleteItems = false
+            themeRepository.updateTheme(target) { theme ->
+                val candidate = theme.pages.firstOrNull { it.pageId == pageId }
+                    ?: return@updateTheme theme
+                if (candidate.pageType == LauncherPageType.APP_LIST || theme.pages.size <= 1) {
+                    return@updateTheme theme
+                }
+                val updated = theme.pages.filterNot { it.pageId == pageId }
+                shouldDeleteItems = true
+                theme.copy(pages = updated)
             }
-            if (removedIndex < 0) return@updateEditingTheme theme
-            val updated = theme.homePages.filterNot {
-                it.type == HomePageType.WIDGET_PAGE && it.id == pageId
+            if (shouldDeleteItems) {
+                val config = _uiState.value.themeConfig
+                val otherStillUsesPage = if (config.independentCoverAndInnerLayouts) {
+                    val otherTheme = if (target == ThemeLayoutTarget.EXPANDED) {
+                        config.compactTheme
+                    } else {
+                        config.expandedTheme
+                    }
+                    otherTheme.pages.any { it.pageId == pageId }
+                } else {
+                    false
+                }
+                if (!otherStillUsesPage) {
+                    homeGridRepository.removeItemsForPage(pageId)
+                }
             }
-            val nextDefault = if (removedIndex < theme.defaultHomePageIndex) {
-                theme.defaultHomePageIndex - 1
-            } else {
-                theme.defaultHomePageIndex
-            }
-            theme.copy(
-                homePages = updated,
-                defaultHomePageIndex = nextDefault,
-            )
         }
     }
 
-    fun onMoveWidgetPage(pageId: String, moveEarlier: Boolean) {
+    fun onMovePage(pageId: String, moveEarlier: Boolean) {
         updateEditingTheme { theme ->
-            val pages = theme.homePages.toMutableList()
-            val index = pages.indexOfFirst {
-                it.type == HomePageType.WIDGET_PAGE && it.id == pageId
-            }
-            if (index <= 0) return@updateEditingTheme theme
+            val pages = theme.pages.toMutableList()
+            val index = pages.indexOfFirst { it.pageId == pageId }
+            if (index < 0) return@updateEditingTheme theme
             val targetIndex = if (moveEarlier) index - 1 else index + 1
-            if (targetIndex < 1 || targetIndex > pages.lastIndex) return@updateEditingTheme theme
+            if (targetIndex !in pages.indices) return@updateEditingTheme theme
             val temp = pages[index]
             pages[index] = pages[targetIndex]
             pages[targetIndex] = temp
-            val nextDefault = when (theme.defaultHomePageIndex) {
-                index -> targetIndex
-                targetIndex -> index
-                else -> theme.defaultHomePageIndex
-            }
-            theme.copy(
-                homePages = pages,
-                defaultHomePageIndex = nextDefault,
-            )
-        }
-    }
-
-    fun onSetExtraWidgetPageCount(targetExtraCount: Int) {
-        val clamped = targetExtraCount.coerceIn(0, LauncherTheme.MAX_HOME_PAGES - 1)
-        updateEditingTheme { theme ->
-            val mainHub = theme.homePages.firstOrNull { it.type == HomePageType.MAIN_HUB }
-                ?: LauncherTheme.defaultHomePages().first()
-            val existingWidgets = theme.homePages
-                .filter { it.type == HomePageType.WIDGET_PAGE }
-                .toMutableList()
-
-            when {
-                existingWidgets.size > clamped -> {
-                    val trimmed = existingWidgets.take(clamped)
-                    theme.copy(homePages = listOf(mainHub) + trimmed)
-                }
-
-                existingWidgets.size < clamped -> {
-                    var nextNumber = existingWidgets.size + 1
-                    val now = System.currentTimeMillis()
-                    while (existingWidgets.size < clamped) {
-                        existingWidgets.add(
-                            HomePageConfig(
-                                id = "widget_${now}_$nextNumber",
-                                title = "Widget Page $nextNumber",
-                                type = HomePageType.WIDGET_PAGE,
-                            ),
-                        )
-                        nextNumber++
-                    }
-                    theme.copy(homePages = listOf(mainHub) + existingWidgets)
-                }
-
-                else -> theme
-            }
+            theme.copy(pages = pages)
         }
     }
 
@@ -1565,23 +1546,24 @@ class LauncherViewModel @Inject constructor(
 
     fun onAddAppToHomePage(
         app: AppInfo,
-        pageIndex: Int,
+        pageId: String,
         preferredCellX: Int? = null,
         preferredCellY: Int? = null,
     ) {
         val state = _uiState.value
-        val spec = gridSpecForPage(pageIndex, state)
+        val spec = gridSpecForPage(pageId, state)
+        val pageTitle = state.activeTheme.pages.firstOrNull { it.pageId == pageId }?.title ?: "Home"
         viewModelScope.launch {
             homeGridRepository.addAppOrShortcut(
                 packageOrKey = app.appKey,
                 isShortcut = app.isPinnedShortcut,
-                pageIndex = pageIndex,
+                pageId = pageId,
                 preferredCellX = preferredCellX,
                 preferredCellY = preferredCellY,
                 columns = spec.columns,
                 baseRows = spec.rows,
             )
-            postStatus("Added \"${app.label}\" to Page ${pageIndex + 1}")
+            postStatus("Added \"${app.label}\" to $pageTitle")
         }
     }
 
@@ -1629,14 +1611,14 @@ class LauncherViewModel @Inject constructor(
 
     fun onMoveHomeGridItemToPage(
         gridItemId: String,
-        targetPageIndex: Int,
+        targetPageId: String,
     ) {
         val state = _uiState.value
-        val spec = gridSpecForPage(targetPageIndex, state)
+        val spec = gridSpecForPage(targetPageId, state)
         viewModelScope.launch {
             homeGridRepository.moveItemToPage(
                 id = gridItemId,
-                targetPageIndex = targetPageIndex,
+                targetPageId = targetPageId,
                 columns = spec.columns,
                 baseRows = spec.rows,
             )
@@ -1654,7 +1636,7 @@ class LauncherViewModel @Inject constructor(
 
     fun prepareAddWidget(
         stackId: String?,
-        pageIndex: Int,
+        pageId: String,
         promoteGridItemId: String? = null,
         preferredCellX: Int? = null,
         preferredCellY: Int? = null,
@@ -1672,7 +1654,9 @@ class LauncherViewModel @Inject constructor(
         val request = PendingWidgetAddRequest(
             stackId = existingStack?.stackId,
             promoteGridItemId = promotedItem?.id,
-            pageIndex = existingStack?.pageIndex ?: promotedItem?.pageIndex ?: pageIndex.coerceAtLeast(0),
+            pageId = existingStack?.pageId
+                ?: promotedItem?.pageId
+                ?: pageId.trim().ifEmpty { LauncherTheme.MAIN_HUB_PAGE_ID },
             displayTarget = existingStack?.displayTarget ?: promotedItem?.displayTarget ?: WidgetDisplayTarget.BOTH,
             preferredCellX = preferredCellX,
             preferredCellY = preferredCellY,
@@ -1695,7 +1679,7 @@ class LauncherViewModel @Inject constructor(
     fun onSelectWidgetProvider(info: AppWidgetProviderInfo): PendingWidgetAddRequest? {
         val pending = pendingWidgetAdd ?: return null
         val state = _uiState.value
-        val spec = gridSpecForPage(pending.pageIndex, state)
+        val spec = gridSpecForPage(pending.pageId, state)
         val (cellWidthPx, cellHeightPx) = launcherWidgetHost.getDefaultCellSizePx()
         val bounds = HomeGridLayoutEngine.computeWidgetSpanBounds(
             providerInfos = listOf(info),
@@ -1731,7 +1715,9 @@ class LauncherViewModel @Inject constructor(
         val pending = pendingWidgetAdd
         val resolvedStackId = pending?.stackId
         val resolvedPromoteId = pending?.promoteGridItemId
-        val resolvedPageIndex = pending?.pageIndex ?: 0
+        val resolvedPageId = pending?.pageId
+            ?: _uiState.value.activeTheme.primaryHubPageId
+            ?: LauncherTheme.MAIN_HUB_PAGE_ID
         val resolvedDisplayTarget = pending?.displayTarget ?: WidgetDisplayTarget.BOTH
         val resolvedSpanX = pending?.spanX ?: 2
         val resolvedSpanY = pending?.spanY ?: 2
@@ -1740,7 +1726,7 @@ class LauncherViewModel @Inject constructor(
         pendingWidgetAdd = null
         _uiState.update { it.copy(isWidgetPickerOpen = false) }
 
-        val spec = gridSpecForPage(resolvedPageIndex, _uiState.value)
+        val spec = gridSpecForPage(resolvedPageId, _uiState.value)
         viewModelScope.launch {
             when {
                 resolvedPromoteId != null -> {
@@ -1753,7 +1739,7 @@ class LauncherViewModel @Inject constructor(
                 resolvedStackId != null -> {
                     homeGridRepository.addWidgetToStack(
                         stackId = resolvedStackId,
-                        pageIndex = resolvedPageIndex,
+                        pageId = resolvedPageId,
                         displayTarget = resolvedDisplayTarget,
                         appWidgetId = appWidgetId,
                         spanX = resolvedSpanX,
@@ -1766,7 +1752,7 @@ class LauncherViewModel @Inject constructor(
                 else -> {
                     homeGridRepository.addSingleWidget(
                         appWidgetId = appWidgetId,
-                        pageIndex = resolvedPageIndex,
+                        pageId = resolvedPageId,
                         preferredCellX = resolvedPreferredX,
                         preferredCellY = resolvedPreferredY,
                         spanX = resolvedSpanX,
@@ -1819,20 +1805,57 @@ class LauncherViewModel @Inject constructor(
         }
     }
 
-    fun onUpdateWidgetStackPageIndex(stackId: String, pageIndex: Int) {
+    fun onUpdateWidgetStackPageId(stackId: String, pageId: String) {
         val gridItem = _uiState.value.homeGridItems.firstOrNull { it.packageOrStackId == stackId }
         if (gridItem != null) {
-            onMoveHomeGridItemToPage(gridItem.id, pageIndex)
+            onMoveHomeGridItemToPage(gridItem.id, pageId)
         } else {
             viewModelScope.launch {
-                widgetStackRepository.updateStackPageIndex(stackId, pageIndex)
+                widgetStackRepository.updateStackPageId(stackId, pageId)
             }
         }
     }
 
-    private fun gridSpecForPage(pageIndex: Int, state: LauncherUiState): HomeGridSpec {
-        val page = state.activeTheme.homePages.getOrNull(pageIndex)
-        val isMainHub = page?.type == HomePageType.MAIN_HUB || pageIndex == 0
+    private fun migrateLegacyPageIdsIfNeeded() {
+        if (!hasLoadedThemeConfig) return
+        val state = _uiState.value
+        val legacyIds = buildSet {
+            for (item in state.homeGridItems) {
+                if (item.pageId.startsWith(LauncherTheme.LEGACY_PAGE_ID_PREFIX)) {
+                    add(item.pageId)
+                }
+            }
+            for (stack in state.widgetStacks) {
+                if (stack.pageId.startsWith(LauncherTheme.LEGACY_PAGE_ID_PREFIX)) {
+                    add(stack.pageId)
+                }
+            }
+        }
+        if (legacyIds.isEmpty()) return
+
+        val compactHubs = state.themeConfig.compactTheme.widgetHubPages
+        val expandedHubs = state.themeConfig.expandedTheme.widgetHubPages
+        val fallbackId = state.themeConfig.compactTheme.primaryHubPageId
+            ?: expandedHubs.firstOrNull()?.pageId
+            ?: LauncherTheme.MAIN_HUB_PAGE_ID
+
+        viewModelScope.launch {
+            for (legacyId in legacyIds) {
+                val legacyIndex = legacyId.removePrefix(LauncherTheme.LEGACY_PAGE_ID_PREFIX).toIntOrNull()
+                val targetPageId = if (legacyIndex != null) {
+                    compactHubs.getOrNull(legacyIndex)?.pageId
+                        ?: expandedHubs.getOrNull(legacyIndex)?.pageId
+                        ?: fallbackId
+                } else {
+                    fallbackId
+                }
+                homeGridRepository.remapPageId(legacyId, targetPageId)
+            }
+        }
+    }
+
+    private fun gridSpecForPage(pageId: String, state: LauncherUiState): HomeGridSpec {
+        val isMainHub = pageId == state.activeTheme.primaryHubPageId
         return HomeGridSpec.forPage(
             isMainHub = isMainHub,
             isWideLayout = state.isExpandedLayout,

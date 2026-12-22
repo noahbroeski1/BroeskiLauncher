@@ -1,6 +1,7 @@
 package com.broeski.launcher.data.repository
 
 import com.broeski.launcher.data.local.WidgetStackDao
+import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.WidgetDisplayTarget
 import com.broeski.launcher.data.model.WidgetItemEntity
 import com.broeski.launcher.data.model.WidgetStackEntity
@@ -32,27 +33,29 @@ class RoomWidgetStackRepository @Inject constructor(
 
     override suspend fun addWidgetToStack(
         stackId: String?,
-        pageIndex: Int,
+        pageId: String,
         displayTarget: WidgetDisplayTarget,
         heightDp: Int,
         appWidgetId: Int,
     ): String = withContext(ioDispatcher) {
+        val safePageId = pageId.trim().ifEmpty { LauncherTheme.MAIN_HUB_PAGE_ID }
         val existingStack = stackId?.let { widgetStackDao.getStackById(it) }
         val resolvedStackId = if (existingStack != null) {
             existingStack.stackId
         } else {
             val newStackId = stackId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
-            val nextSortOrder = (widgetStackDao.getMaxStackSortOrder(pageIndex) ?: -1) + 1
+            val nextSortOrder = (widgetStackDao.getMaxStackSortOrder(safePageId) ?: -1) + 1
             widgetStackDao.upsertStack(
                 WidgetStackEntity(
                     stackId = newStackId,
-                    pageIndex = pageIndex.coerceAtLeast(0),
+                    pageIndex = 0,
                     sortOrder = nextSortOrder,
                     displayTarget = displayTarget,
                     heightDp = heightDp.coerceIn(
                         WidgetStackEntity.MIN_HEIGHT_DP,
                         WidgetStackEntity.MAX_HEIGHT_DP,
                     ),
+                    pageId = safePageId,
                 ),
             )
             newStackId
@@ -117,9 +120,17 @@ class RoomWidgetStackRepository @Inject constructor(
         }
     }
 
-    override suspend fun updateStackPageIndex(stackId: String, pageIndex: Int) {
+    override suspend fun updateStackPageId(stackId: String, pageId: String) {
         withContext(ioDispatcher) {
-            widgetStackDao.updateStackPageIndex(stackId, pageIndex.coerceAtLeast(0))
+            val safePageId = pageId.trim().ifEmpty { LauncherTheme.MAIN_HUB_PAGE_ID }
+            widgetStackDao.updateStackPageId(stackId, safePageId)
+        }
+    }
+
+    override suspend fun remapPageId(oldPageId: String, newPageId: String) {
+        withContext(ioDispatcher) {
+            if (oldPageId == newPageId) return@withContext
+            widgetStackDao.remapPageId(oldPageId, newPageId)
         }
     }
 
@@ -141,7 +152,7 @@ class RoomWidgetStackRepository @Inject constructor(
             }
         return WidgetStackUi(
             stackId = stack.stackId,
-            pageIndex = stack.pageIndex,
+            pageId = stack.pageId,
             sortOrder = stack.sortOrder,
             displayTarget = stack.displayTarget,
             heightDp = stack.heightDp.coerceIn(

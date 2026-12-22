@@ -23,10 +23,9 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.List
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -45,7 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.DrawerFolderUi
 import com.broeski.launcher.data.model.DrawerSortMode
-import com.broeski.launcher.data.model.HomePageType
+import com.broeski.launcher.data.model.LauncherPageType
 import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.ThemeLayoutTarget
 import com.broeski.launcher.ui.LauncherUiState
@@ -54,21 +53,17 @@ import com.broeski.launcher.ui.LauncherUiState
 fun PageManagerSubScreen(
     uiState: LauncherUiState,
     onSelectEditingLayoutTarget: (ThemeLayoutTarget) -> Unit,
-    onSetDefaultHomePage: (Int) -> Unit,
-    onAddWidgetPage: () -> Unit,
-    onRemoveWidgetPage: (String) -> Unit,
-    onMoveWidgetPage: (pageId: String, moveEarlier: Boolean) -> Unit,
-    onSetExtraWidgetPageCount: (Int) -> Unit,
+    onSetHomePage: (String) -> Unit,
+    onAddPage: () -> Unit,
+    onDeletePage: (String) -> Unit,
+    onMovePage: (pageId: String, moveEarlier: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val editingTheme = uiState.editingTheme
-    val homePages = editingTheme.homePages
-    val extraCount = homePages.count { it.type == HomePageType.WIDGET_PAGE }
-    val totalPages = homePages.size + 1
-    val defaultHomeIndex = editingTheme.defaultHomePageIndex.coerceIn(
-        0,
-        (homePages.size - 1).coerceAtLeast(0),
-    )
+    val pages = editingTheme.pages
+    val homePageId = editingTheme.homePageId
+    val homePage = pages.firstOrNull { it.pageId == homePageId } ?: pages.firstOrNull()
+    val widgetHubCount = pages.count { it.pageType == LauncherPageType.WIDGET_HUB }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -86,142 +81,34 @@ fun PageManagerSubScreen(
         }
 
         item(key = "section_home_pages") {
-            SettingsSectionCard(title = "Home Pages") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Total Pages: $totalPages",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = Color.White,
-                        )
-                        Text(
-                            text = "Home: Page ${defaultHomeIndex + 1} • 1 Hub + $extraCount Widget + 1 App List",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.65f),
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = { onSetExtraWidgetPageCount(extraCount - 1) },
-                            enabled = extraCount > 0,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowLeft,
-                                contentDescription = "Decrease page count",
-                                tint = if (extraCount > 0) Color.White else Color.White.copy(alpha = 0.3f),
-                            )
-                        }
-                        Text(
-                            text = totalPages.toString(),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-                        IconButton(
-                            onClick = { onSetExtraWidgetPageCount(extraCount + 1) },
-                            enabled = homePages.size < LauncherTheme.MAX_HOME_PAGES,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowRight,
-                                contentDescription = "Increase page count",
-                                tint = if (homePages.size < LauncherTheme.MAX_HOME_PAGES) {
-                                    Color.White
-                                } else {
-                                    Color.White.copy(alpha = 0.3f)
-                                },
-                            )
-                        }
-                    }
+            SettingsSectionCard(title = "Pages & Home Screen") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Total Pages: ${pages.size} / ${LauncherTheme.MAX_PAGES}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                    )
+                    Text(
+                        text = "Home: ${homePage?.title ?: "Home"} • $widgetHubCount Widget Hub + 1 App List",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.65f),
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Tap the Home icon on any page to choose which screen opens when you press Home.",
+                    text = "Reorder any page—including the App List—using the up/down arrows. Tap the star icon to set the Home page opened on launch, Home press, or Back.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.65f),
                 )
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Page 1: Main Hub
-                val mainHub = homePages.firstOrNull { it.type == HomePageType.MAIN_HUB }
-                val isMainHubHome = defaultHomeIndex == 0
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isMainHubHome) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                    } else {
-                        Color.White.copy(alpha = 0.03f)
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        if (isMainHubHome) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
-                        } else {
-                            Color.White.copy(alpha = 0.08f)
-                        },
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 3.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = mainHub?.title ?: "Home Hub",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White,
-                            )
-                            Text(
-                                text = if (isMainHubHome) {
-                                    "Page 1 • Main Hub • Home Page"
-                                } else {
-                                    "Page 1 • Main Hub"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isMainHubHome) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    Color.White.copy(alpha = 0.55f)
-                                },
-                            )
-                        }
-                        IconButton(
-                            onClick = { onSetDefaultHomePage(0) },
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Home,
-                                contentDescription = if (isMainHubHome) {
-                                    "Current Home page"
-                                } else {
-                                    "Set as Home page"
-                                },
-                                tint = if (isMainHubHome) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    Color.White.copy(alpha = 0.45f)
-                                },
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                }
-
-                // Customizable widget pages
-                val widgetPages = homePages.filter { it.type == HomePageType.WIDGET_PAGE }
-                widgetPages.forEachIndexed { idx, page ->
-                    val pageIndex = idx + 1
-                    val pageNumber = pageIndex + 1
-                    val isHomePage = defaultHomeIndex == pageIndex
-                    val canMoveUp = idx > 0
-                    val canMoveDown = idx < widgetPages.lastIndex
+                pages.forEachIndexed { index, page ->
+                    val isHomePage = page.pageId == homePageId
+                    val isAppList = page.pageType == LauncherPageType.APP_LIST
+                    val canMoveUp = index > 0
+                    val canMoveDown = index < pages.lastIndex
+                    val canDelete = !isAppList && pages.size > 1
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (isHomePage) {
@@ -242,9 +129,20 @@ fun PageManagerSubScreen(
                             .padding(vertical = 3.dp),
                     ) {
                         Row(
-                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            Icon(
+                                imageVector = if (isAppList) Icons.Rounded.List else Icons.Rounded.Home,
+                                contentDescription = null,
+                                tint = if (isHomePage) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    Color.White.copy(alpha = 0.78f)
+                                },
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = page.title,
@@ -254,10 +152,12 @@ fun PageManagerSubScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = if (isHomePage) {
-                                        "Page $pageNumber • Widget Canvas • Home Page"
-                                    } else {
-                                        "Page $pageNumber • Widget Canvas"
+                                    text = buildString {
+                                        append("Position ${index + 1} • ")
+                                        append(page.pageType.displayName)
+                                        if (isHomePage) {
+                                            append(" • Home")
+                                        }
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isHomePage) {
@@ -265,31 +165,33 @@ fun PageManagerSubScreen(
                                     } else {
                                         Color.White.copy(alpha = 0.58f)
                                     },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             IconButton(
-                                onClick = { onSetDefaultHomePage(pageIndex) },
-                                modifier = Modifier.size(36.dp),
+                                onClick = { onSetHomePage(page.pageId) },
+                                modifier = Modifier.size(34.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Home,
+                                    imageVector = Icons.Rounded.Star,
                                     contentDescription = if (isHomePage) {
                                         "Current Home page"
                                     } else {
-                                        "Set as Home page"
+                                        "Set as Home"
                                     },
                                     tint = if (isHomePage) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
-                                        Color.White.copy(alpha = 0.45f)
+                                        Color.White.copy(alpha = 0.40f)
                                     },
                                     modifier = Modifier.size(19.dp),
                                 )
                             }
                             IconButton(
-                                onClick = { onMoveWidgetPage(page.id, true) },
+                                onClick = { onMovePage(page.pageId, true) },
                                 enabled = canMoveUp,
-                                modifier = Modifier.size(34.dp),
+                                modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.KeyboardArrowUp,
@@ -299,9 +201,9 @@ fun PageManagerSubScreen(
                                 )
                             }
                             IconButton(
-                                onClick = { onMoveWidgetPage(page.id, false) },
+                                onClick = { onMovePage(page.pageId, false) },
                                 enabled = canMoveDown,
-                                modifier = Modifier.size(34.dp),
+                                modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -311,13 +213,18 @@ fun PageManagerSubScreen(
                                 )
                             }
                             IconButton(
-                                onClick = { onRemoveWidgetPage(page.id) },
-                                modifier = Modifier.size(34.dp),
+                                onClick = { onDeletePage(page.pageId) },
+                                enabled = canDelete,
+                                modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Delete,
-                                    contentDescription = "Remove page",
-                                    tint = Color.White.copy(alpha = 0.78f),
+                                    contentDescription = "Delete page",
+                                    tint = if (canDelete) {
+                                        Color.White.copy(alpha = 0.78f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.20f)
+                                    },
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
@@ -325,17 +232,10 @@ fun PageManagerSubScreen(
                     }
                 }
 
-                // Locked Rightmost Page: App List
-                LockedPageRow(
-                    icon = Icons.Rounded.List,
-                    title = "App List",
-                    badge = "Rightmost • Drawer",
-                )
-
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedButton(
-                    onClick = onAddWidgetPage,
-                    enabled = homePages.size < LauncherTheme.MAX_HOME_PAGES,
+                    onClick = onAddPage,
+                    enabled = pages.size < LauncherTheme.MAX_PAGES,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(
@@ -344,7 +244,7 @@ fun PageManagerSubScreen(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Add Widget Page")
+                    Text("Add Page")
                 }
             }
         }

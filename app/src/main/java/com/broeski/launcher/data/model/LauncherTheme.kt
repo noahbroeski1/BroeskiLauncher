@@ -55,17 +55,17 @@ enum class ThemeLayoutTarget(val displayName: String) {
 }
 
 @Serializable
-enum class HomePageType(val displayName: String) {
-    MAIN_HUB("Home Hub"),
-    WIDGET_PAGE("Widget Page"),
+enum class LauncherPageType(val displayName: String) {
+    WIDGET_HUB("Widget Hub"),
+    APP_LIST("App List"),
 }
 
 @Immutable
 @Serializable
-data class HomePageConfig(
-    val id: String,
+data class LauncherPage(
+    val pageId: String,
+    val pageType: LauncherPageType = LauncherPageType.WIDGET_HUB,
     val title: String,
-    val type: HomePageType = HomePageType.WIDGET_PAGE,
 )
 
 @Immutable
@@ -137,14 +137,32 @@ data class LauncherTheme(
     val iconStyle: IconStyle = IconStyle.FULL_COLOR,
     val iconPackPackageName: String? = null,
     val appOverrides: Map<String, AppOverride> = emptyMap(),
-    val homePages: List<HomePageConfig> = defaultHomePages(),
+    val pages: List<LauncherPage> = defaultPages(),
     val showHomeDock: Boolean = true,
     val drawerSortMode: DrawerSortMode = DrawerSortMode.ALPHABETICAL,
     val dockConfig: DockConfig = DockConfig(),
     val customIconPack: CustomIconPackConfig = CustomIconPackConfig(),
-    val defaultHomePageIndex: Int = 0,
+    val homePageId: String = MAIN_HUB_PAGE_ID,
     val showDailyUsageBadges: Boolean = true,
 ) {
+    val widgetHubPages: List<LauncherPage>
+        get() = pages.filter { it.pageType == LauncherPageType.WIDGET_HUB }
+
+    val appListPageIndex: Int
+        get() = pages.indexOfFirst { it.pageType == LauncherPageType.APP_LIST }.coerceAtLeast(0)
+
+    val homePageIndex: Int
+        get() = pages.indexOfFirst { it.pageId == homePageId }.coerceAtLeast(0)
+
+    val primaryHubPageId: String?
+        get() = pages.firstOrNull {
+            it.pageType == LauncherPageType.WIDGET_HUB && it.pageId == MAIN_HUB_PAGE_ID
+        }?.pageId
+            ?: pages.firstOrNull {
+                it.pageType == LauncherPageType.WIDGET_HUB && it.pageId == homePageId
+            }?.pageId
+            ?: pages.firstOrNull { it.pageType == LauncherPageType.WIDGET_HUB }?.pageId
+
     fun sanitized(): LauncherTheme {
         val cleanedOverrides = buildMap {
             for ((key, override) in appOverrides) {
@@ -159,65 +177,123 @@ data class LauncherTheme(
             }
         }
 
-        val mainHub = homePages.firstOrNull { it.type == HomePageType.MAIN_HUB }
-        val normalizedMainHub = HomePageConfig(
-            id = mainHub?.id?.trim()?.takeIf { it.isNotEmpty() } ?: MAIN_HUB_PAGE_ID,
-            title = mainHub?.title?.trim()?.takeIf { it.isNotEmpty() } ?: "Home",
-            type = HomePageType.MAIN_HUB,
-        )
-
-        val seenIds = mutableSetOf(normalizedMainHub.id)
-        val cleanedWidgetPages = mutableListOf<HomePageConfig>()
+        val seenIds = mutableSetOf<String>()
+        val cleanedPages = mutableListOf<LauncherPage>()
+        var hasAppList = false
+        var widgetHubCount = 0
         var widgetCounter = 1
-        for (page in homePages) {
-            if (page.type != HomePageType.WIDGET_PAGE) continue
-            if (cleanedWidgetPages.size >= MAX_HOME_PAGES - 1) break
-            var candidateId = page.id.trim().takeIf { it.isNotEmpty() } ?: "widget_$widgetCounter"
-            if (!seenIds.add(candidateId)) {
-                var suffix = widgetCounter
-                while (!seenIds.add("widget_$suffix")) {
-                    suffix++
+
+        for (page in pages) {
+            when (page.pageType) {
+                LauncherPageType.APP_LIST -> {
+                    if (hasAppList) continue
+                    hasAppList = true
+                    var candidateId = page.pageId.trim().takeIf { it.isNotEmpty() } ?: APP_LIST_PAGE_ID
+                    if (!seenIds.add(candidateId)) {
+                        var suffix = 1
+                        while (!seenIds.add("${APP_LIST_PAGE_ID}_$suffix")) {
+                            suffix++
+                        }
+                        candidateId = "${APP_LIST_PAGE_ID}_$suffix"
+                    }
+                    val cleanedTitle = page.title.trim().takeIf { it.isNotEmpty() } ?: "App List"
+                    cleanedPages.add(
+                        LauncherPage(
+                            pageId = candidateId,
+                            pageType = LauncherPageType.APP_LIST,
+                            title = cleanedTitle,
+                        ),
+                    )
                 }
-                candidateId = "widget_$suffix"
+
+                LauncherPageType.WIDGET_HUB -> {
+                    if (widgetHubCount >= MAX_PAGES - 1) continue
+                    var candidateId = page.pageId.trim().takeIf { it.isNotEmpty() }
+                        ?: if (widgetCounter == 1 && MAIN_HUB_PAGE_ID !in seenIds) {
+                            MAIN_HUB_PAGE_ID
+                        } else {
+                            "widget_$widgetCounter"
+                        }
+                    if (!seenIds.add(candidateId)) {
+                        var suffix = widgetCounter
+                        while (!seenIds.add("widget_$suffix")) {
+                            suffix++
+                        }
+                        candidateId = "widget_$suffix"
+                    }
+                    val cleanedTitle = page.title.trim().takeIf { it.isNotEmpty() }
+                        ?: if (candidateId == MAIN_HUB_PAGE_ID) "Home" else "Widget Page $widgetCounter"
+                    cleanedPages.add(
+                        LauncherPage(
+                            pageId = candidateId,
+                            pageType = LauncherPageType.WIDGET_HUB,
+                            title = cleanedTitle,
+                        ),
+                    )
+                    widgetHubCount++
+                    widgetCounter++
+                }
             }
-            val cleanedTitle = page.title.trim().takeIf { it.isNotEmpty() }
-                ?: "Widget Page $widgetCounter"
-            cleanedWidgetPages.add(
-                HomePageConfig(
-                    id = candidateId,
-                    title = cleanedTitle,
-                    type = HomePageType.WIDGET_PAGE,
-                ),
-            )
-            widgetCounter++
         }
 
-        val finalHomePages = listOf(normalizedMainHub) + cleanedWidgetPages
+        if (!hasAppList) {
+            var candidateId = APP_LIST_PAGE_ID
+            if (!seenIds.add(candidateId)) {
+                var suffix = 1
+                while (!seenIds.add("${APP_LIST_PAGE_ID}_$suffix")) {
+                    suffix++
+                }
+                candidateId = "${APP_LIST_PAGE_ID}_$suffix"
+            }
+            cleanedPages.add(
+                LauncherPage(
+                    pageId = candidateId,
+                    pageType = LauncherPageType.APP_LIST,
+                    title = "App List",
+                ),
+            )
+        }
+
+        val finalPages = cleanedPages.ifEmpty { defaultPages() }
+        val normalizedHomePageId = homePageId.trim().takeIf { candidate ->
+            candidate.isNotEmpty() && finalPages.any { it.pageId == candidate }
+        }
+            ?: finalPages.firstOrNull { it.pageId == MAIN_HUB_PAGE_ID }?.pageId
+            ?: finalPages.firstOrNull { it.pageType == LauncherPageType.WIDGET_HUB }?.pageId
+            ?: finalPages.first().pageId
+
         val cleanedDockConfig = dockConfig.sanitized()
         return copy(
             rowSpacingDp = rowSpacingDp.coerceIn(MIN_ROW_SPACING_DP, MAX_ROW_SPACING_DP),
             iconPackPackageName = iconPackPackageName?.trim()?.takeIf { it.isNotEmpty() },
             appOverrides = cleanedOverrides,
-            homePages = finalHomePages,
+            pages = finalPages,
             dockConfig = cleanedDockConfig,
             showHomeDock = cleanedDockConfig.isEnabled,
             customIconPack = customIconPack.sanitized(),
-            defaultHomePageIndex = defaultHomePageIndex.coerceIn(0, (finalHomePages.size - 1).coerceAtLeast(0)),
+            homePageId = normalizedHomePageId,
         )
     }
 
     companion object {
         const val MIN_ROW_SPACING_DP = 0f
         const val MAX_ROW_SPACING_DP = 24f
-        const val MIN_HOME_PAGES = 1
-        const val MAX_HOME_PAGES = 6 // Page 0 (Main Hub) + up to 5 extra widget pages; App List is always rightmost
+        const val MIN_PAGES = 1
+        const val MAX_PAGES = 7
         const val MAIN_HUB_PAGE_ID = "main_hub"
+        const val APP_LIST_PAGE_ID = "app_list"
+        const val LEGACY_PAGE_ID_PREFIX = "legacy_page_"
 
-        fun defaultHomePages(): List<HomePageConfig> = listOf(
-            HomePageConfig(
-                id = MAIN_HUB_PAGE_ID,
+        fun defaultPages(): List<LauncherPage> = listOf(
+            LauncherPage(
+                pageId = MAIN_HUB_PAGE_ID,
+                pageType = LauncherPageType.WIDGET_HUB,
                 title = "Home",
-                type = HomePageType.MAIN_HUB,
+            ),
+            LauncherPage(
+                pageId = APP_LIST_PAGE_ID,
+                pageType = LauncherPageType.APP_LIST,
+                title = "App List",
             ),
         )
     }

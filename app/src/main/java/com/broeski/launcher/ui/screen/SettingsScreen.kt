@@ -151,11 +151,10 @@ fun SettingsScreen(
     onAddAppToDock: (AppInfo) -> Unit,
     onRemoveAppFromDock: (AppInfo) -> Unit,
     onMoveDockItem: (appKey: String, moveLeft: Boolean) -> Unit,
-    onSetDefaultHomePage: (Int) -> Unit,
-    onAddWidgetPage: () -> Unit,
-    onRemoveWidgetPage: (String) -> Unit,
-    onMoveWidgetPage: (pageId: String, moveEarlier: Boolean) -> Unit,
-    onSetExtraWidgetPageCount: (Int) -> Unit,
+    onSetHomePage: (String) -> Unit,
+    onAddPage: () -> Unit,
+    onDeletePage: (String) -> Unit,
+    onMovePage: (pageId: String, moveEarlier: Boolean) -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenNotificationListenerSettings: () -> Unit,
     onTurnOffPromoChannel: (PromoOffenderItem) -> Unit,
@@ -283,10 +282,10 @@ fun SettingsScreen(
         uiState.isNotificationListenerEnabled,
         uiState.isUsageAccessGranted,
     ).count { it }
-    val defaultHomePageNumber = editingTheme.defaultHomePageIndex.coerceIn(
-        0,
-        (editingTheme.homePages.size - 1).coerceAtLeast(0),
-    ) + 1
+    val homePageTitle = editingTheme.pages
+        .firstOrNull { it.pageId == editingTheme.homePageId }
+        ?.title ?: "Home"
+    val totalPageCount = editingTheme.pages.size
 
     val hubItems = listOf(
         // Appearance & Customization
@@ -344,8 +343,8 @@ fun SettingsScreen(
             category = SettingsCategory.LAYOUT_PAGES,
             icon = Icons.Rounded.Home,
             title = "Page Manager",
-            subtitle = "Home: Page $defaultHomePageNumber • ${editingTheme.homePages.size + 1} pages",
-            keywords = "reorder add remove widget pages default home hub",
+            subtitle = "Home: $homePageTitle • $totalPageCount ${if (totalPageCount == 1) "page" else "pages"}",
+            keywords = "reorder add remove delete widget pages default home hub app list move",
             onClick = { currentDestination = SettingsDestination.PAGE_MANAGER },
         ),
         SettingsHubItem(
@@ -658,11 +657,10 @@ fun SettingsScreen(
                     PageManagerSubScreen(
                         uiState = uiState,
                         onSelectEditingLayoutTarget = onSelectEditingLayoutTarget,
-                        onSetDefaultHomePage = onSetDefaultHomePage,
-                        onAddWidgetPage = onAddWidgetPage,
-                        onRemoveWidgetPage = onRemoveWidgetPage,
-                        onMoveWidgetPage = onMoveWidgetPage,
-                        onSetExtraWidgetPageCount = onSetExtraWidgetPageCount,
+                        onSetHomePage = onSetHomePage,
+                        onAddPage = onAddPage,
+                        onDeletePage = onDeletePage,
+                        onMovePage = onMovePage,
                     )
                 }
 

@@ -28,6 +28,7 @@ data class WidgetStackEntity(
     val sortOrder: Int = 0,
     val displayTarget: WidgetDisplayTarget = WidgetDisplayTarget.BOTH,
     val heightDp: Int = DEFAULT_HEIGHT_DP,
+    val pageId: String = LauncherTheme.MAIN_HUB_PAGE_ID,
 ) {
     companion object {
         const val DEFAULT_HEIGHT_DP = 180
@@ -77,7 +78,7 @@ data class WidgetStackItemUi(
 @Immutable
 data class WidgetStackUi(
     val stackId: String,
-    val pageIndex: Int,
+    val pageId: String,
     val sortOrder: Int,
     val displayTarget: WidgetDisplayTarget,
     val heightDp: Int,

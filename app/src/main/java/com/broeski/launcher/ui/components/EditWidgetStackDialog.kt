@@ -48,7 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import com.broeski.launcher.data.model.HomePageConfig
+import com.broeski.launcher.data.model.LauncherPage
 import com.broeski.launcher.data.model.WidgetDisplayTarget
 import com.broeski.launcher.data.model.WidgetStackItemUi
 import com.broeski.launcher.data.model.WidgetStackUi
@@ -57,14 +57,14 @@ import com.broeski.launcher.data.model.WidgetStackUi
 @Composable
 fun EditWidgetStackDialog(
     stack: WidgetStackUi,
-    homePages: List<HomePageConfig>,
+    widgetHubPages: List<LauncherPage>,
     onDismiss: () -> Unit,
     onAddWidget: () -> Unit,
     onRemoveWidget: (Int) -> Unit,
     onReorderWidgets: (List<Int>) -> Unit,
     onReconfigureWidget: (Int) -> Unit,
     onUpdateDisplayTarget: (WidgetDisplayTarget) -> Unit,
-    onUpdatePageIndex: (Int) -> Unit,
+    onUpdatePageId: (String) -> Unit,
     onDeleteStack: () -> Unit,
     gridSpanLabel: String? = null,
     onStartResize: (() -> Unit)? = null,
@@ -106,8 +106,11 @@ fun EditWidgetStackDialog(
                             color = Color.White,
                         )
                         val countLabel = if (stack.items.size == 1) "1 widget" else "${stack.items.size} widgets"
+                        val currentPageTitle = widgetHubPages
+                            .firstOrNull { it.pageId == stack.pageId }
+                            ?.title ?: "Home"
                         Text(
-                            text = "$countLabel • Page ${stack.pageIndex + 1}",
+                            text = "$countLabel • $currentPageTitle",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.6f),
                         )
@@ -235,8 +238,8 @@ fun EditWidgetStackDialog(
                     }
                 }
 
-                // Page selector (when multiple home pages exist)
-                if (homePages.size > 1) {
+                // Page selector (when multiple widget hub pages exist)
+                if (widgetHubPages.size > 1) {
                     Spacer(modifier = Modifier.height(12.dp))
                     Column(
                         modifier = Modifier
@@ -253,11 +256,11 @@ fun EditWidgetStackDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            homePages.forEachIndexed { pageIndex, page ->
+                            widgetHubPages.forEachIndexed { pageIndex, page ->
                                 StackSelectionChip(
                                     label = "P${pageIndex + 1}: ${page.title}",
-                                    selected = stack.pageIndex == pageIndex,
-                                    onClick = { onUpdatePageIndex(pageIndex) },
+                                    selected = stack.pageId == page.pageId,
+                                    onClick = { onUpdatePageId(page.pageId) },
                                 )
                             }
                         }

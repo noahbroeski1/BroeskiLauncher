@@ -77,7 +77,7 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 data class HomeGridDropMetrics(
-    val pageIndex: Int,
+    val pageId: String,
     val boundsInRoot: Rect,
     val columns: Int,
     val rows: Int,
@@ -87,7 +87,7 @@ data class HomeGridDropMetrics(
 
 @Composable
 fun HomeGridCanvas(
-    pageIndex: Int,
+    pageId: String,
     gridSpec: HomeGridSpec,
     items: List<HomeGridItemUi>,
     activeTheme: LauncherTheme,
@@ -145,7 +145,7 @@ fun HomeGridCanvas(
                     .onGloballyPositioned { coords ->
                         currentOnGridMetricsChanged(
                             HomeGridDropMetrics(
-                                pageIndex = pageIndex,
+                                pageId = pageId,
                                 boundsInRoot = coords.boundsInRoot(),
                                 columns = gridSpec.columns,
                                 rows = effectiveRows,

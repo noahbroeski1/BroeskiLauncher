@@ -43,21 +43,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.broeski.launcher.data.model.HomeGridItemType
 import com.broeski.launcher.data.model.HomeGridItemUi
-import com.broeski.launcher.data.model.HomePageConfig
+import com.broeski.launcher.data.model.LauncherPage
 import com.broeski.launcher.data.model.WidgetDisplayTarget
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeWidgetContextMenuDialog(
     item: HomeGridItemUi,
-    homePages: List<HomePageConfig>,
+    widgetHubPages: List<LauncherPage>,
     onDismiss: () -> Unit,
     onStartResize: () -> Unit,
     onReconfigureWidget: (Int) -> Unit,
     onAddWidgetToStack: () -> Unit,
     onEditStack: () -> Unit,
     onUpdateDisplayTarget: (WidgetDisplayTarget) -> Unit,
-    onMoveToPage: (Int) -> Unit,
+    onMoveToPage: (String) -> Unit,
     onRemoveItem: () -> Unit,
 ) {
     val isStack = item.itemType == HomeGridItemType.WIDGET_STACK
@@ -107,8 +107,11 @@ fun HomeWidgetContextMenuDialog(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val currentPageTitle = widgetHubPages
+                            .firstOrNull { it.pageId == item.pageId }
+                            ?.title ?: "Home"
                         Text(
-                            text = "${item.spanX} × ${item.spanY} • Page ${item.pageIndex + 1}",
+                            text = "${item.spanX} × ${item.spanY} • $currentPageTitle",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.6f),
                         )
@@ -184,7 +187,7 @@ fun HomeWidgetContextMenuDialog(
                     }
                 }
 
-                if (homePages.size > 1) {
+                if (widgetHubPages.size > 1) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -200,11 +203,11 @@ fun HomeWidgetContextMenuDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            homePages.forEachIndexed { pageIndex, page ->
+                            widgetHubPages.forEachIndexed { pageIndex, page ->
                                 MenuChip(
                                     label = "P${pageIndex + 1}: ${page.title}",
-                                    selected = item.pageIndex == pageIndex,
-                                    onClick = { onMoveToPage(pageIndex) },
+                                    selected = item.pageId == page.pageId,
+                                    onClick = { onMoveToPage(page.pageId) },
                                 )
                             }
                         }

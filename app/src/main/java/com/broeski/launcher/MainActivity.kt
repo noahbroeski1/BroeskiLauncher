@@ -171,11 +171,10 @@ class MainActivity : ComponentActivity() {
                                         useActiveLayout = false,
                                     )
                                 },
-                                onSetDefaultHomePage = viewModel::onSetDefaultHomePage,
-                                onAddWidgetPage = viewModel::onAddWidgetPage,
-                                onRemoveWidgetPage = viewModel::onRemoveWidgetPage,
-                                onMoveWidgetPage = viewModel::onMoveWidgetPage,
-                                onSetExtraWidgetPageCount = viewModel::onSetExtraWidgetPageCount,
+                                onSetHomePage = viewModel::onSetHomePage,
+                                onAddPage = viewModel::onAddPage,
+                                onDeletePage = viewModel::onDeletePage,
+                                onMovePage = viewModel::onMovePage,
                                 onOpenAccessibilitySettings = viewModel::onOpenAccessibilitySettings,
                                 onOpenNotificationListenerSettings = viewModel::onOpenNotificationListenerSettings,
                                 onTurnOffPromoChannel = viewModel::onTurnOffPromoChannel,
@@ -220,10 +219,10 @@ class MainActivity : ComponentActivity() {
                             onExpandNotificationShade = viewModel::onExpandNotificationShade,
                             onTurnOffPromoChannel = viewModel::onTurnOffPromoChannel,
                             onKeepPromoChannel = viewModel::onKeepPromoChannel,
-                            onAddWidget = { stackId, pageIndex, promoteGridItemId ->
+                            onAddWidget = { stackId, pageId, promoteGridItemId ->
                                 viewModel.prepareAddWidget(
                                     stackId = stackId,
-                                    pageIndex = pageIndex,
+                                    pageId = pageId,
                                     promoteGridItemId = promoteGridItemId,
                                 )
                             },
@@ -245,7 +244,7 @@ class MainActivity : ComponentActivity() {
                                 reconfigureWidget(appWidgetId)
                             },
                             onUpdateWidgetStackDisplayTarget = viewModel::onUpdateWidgetStackDisplayTarget,
-                            onUpdateWidgetStackPageIndex = viewModel::onUpdateWidgetStackPageIndex,
+                            onUpdateWidgetStackPageId = viewModel::onUpdateWidgetStackPageId,
                             onDeleteWidgetStack = viewModel::onDeleteWidgetStack,
                             onUpdateAppOverride = { appKey, customLabel, isHidden, isPinnedFavorite ->
                                 viewModel.onUpdateAppOverride(
@@ -284,9 +283,10 @@ class MainActivity : ComponentActivity() {
                     }
 
                     if (uiState.isWidgetPickerOpen) {
-                        val pendingPageIndex = viewModel.getPendingWidgetAdd()?.pageIndex ?: 0
+                        val pendingPageId = viewModel.getPendingWidgetAdd()?.pageId
+                            ?: uiState.activeTheme.primaryHubPageId
                         val spec = HomeGridSpec.forPage(
-                            isMainHub = pendingPageIndex == 0,
+                            isMainHub = pendingPageId == uiState.activeTheme.primaryHubPageId,
                             isWideLayout = isExpandedLayout,
                         )
                         GroupedWidgetPickerSheet(
