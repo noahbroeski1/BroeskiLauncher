@@ -1,0 +1,79 @@
+package com.broeski.launcher.data.repository
+
+import com.broeski.launcher.data.model.HomeGridItem
+import com.broeski.launcher.data.model.WidgetDisplayTarget
+import kotlinx.coroutines.flow.Flow
+
+interface HomeGridRepository {
+    fun observeGridItems(): Flow<List<HomeGridItem>>
+
+    suspend fun addAppOrShortcut(
+        packageOrKey: String,
+        isShortcut: Boolean,
+        pageIndex: Int,
+        preferredCellX: Int? = null,
+        preferredCellY: Int? = null,
+        columns: Int = 4,
+        baseRows: Int = 5,
+        displayTarget: WidgetDisplayTarget = WidgetDisplayTarget.BOTH,
+    ): HomeGridItem
+
+    suspend fun addSingleWidget(
+        appWidgetId: Int,
+        pageIndex: Int,
+        preferredCellX: Int? = null,
+        preferredCellY: Int? = null,
+        spanX: Int = 2,
+        spanY: Int = 2,
+        columns: Int = 4,
+        baseRows: Int = 5,
+        displayTarget: WidgetDisplayTarget = WidgetDisplayTarget.BOTH,
+    ): HomeGridItem
+
+    suspend fun promoteWidgetToStack(
+        gridItemId: String,
+        newAppWidgetId: Int,
+    ): String?
+
+    suspend fun addWidgetToStack(
+        stackId: String,
+        pageIndex: Int,
+        displayTarget: WidgetDisplayTarget,
+        appWidgetId: Int,
+        spanX: Int = 2,
+        spanY: Int = 2,
+        columns: Int = 4,
+        baseRows: Int = 5,
+    ): String
+
+    suspend fun updateItemGeometry(
+        id: String,
+        cellX: Int,
+        cellY: Int,
+        spanX: Int,
+        spanY: Int,
+    )
+
+    suspend fun moveItemToPage(
+        id: String,
+        targetPageIndex: Int,
+        columns: Int = 4,
+        baseRows: Int = 5,
+    )
+
+    suspend fun updateItemDisplayTarget(
+        id: String,
+        displayTarget: WidgetDisplayTarget,
+    )
+
+    suspend fun removeGridItem(id: String)
+
+    suspend fun removeWidgetFromStack(
+        stackId: String,
+        appWidgetId: Int,
+    )
+
+    suspend fun deleteStack(stackId: String)
+
+    suspend fun removeItemsForKey(packageOrKey: String)
+}

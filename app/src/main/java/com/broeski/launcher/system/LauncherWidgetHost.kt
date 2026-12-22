@@ -16,10 +16,14 @@ import android.util.SizeF
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ViewConfiguration
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 @Singleton
 class LauncherWidgetHost @Inject constructor(
@@ -71,6 +75,59 @@ class LauncherWidgetHost @Inject constructor(
     fun resolveProviderLabel(info: AppWidgetProviderInfo): String? = runCatching {
         info.loadLabel(context.packageManager)?.trim()?.takeIf { it.isNotEmpty() }
     }.getOrNull()
+
+    fun resolveProviderDescription(info: AppWidgetProviderInfo): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        return runCatching {
+            info.loadDescription(context)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
+    fun resolveAppLabel(packageName: String): String = runCatching {
+        val pm = context.packageManager
+        val appInfo = pm.getApplicationInfo(packageName, 0)
+        pm.getApplicationLabel(appInfo).toString().trim().takeIf { it.isNotEmpty() }
+    }.getOrNull() ?: packageName
+
+    fun loadAppIcon(packageName: String, sizePx: Int = 96): ImageBitmap? = runCatching {
+        val drawable = context.packageManager.getApplicationIcon(packageName)
+        drawable.toBitmap(sizePx, sizePx).asImageBitmap()
+    }.getOrNull()
+
+    fun loadWidgetIcon(info: AppWidgetProviderInfo, sizePx: Int = 96): ImageBitmap? = runCatching {
+        val drawable = info.loadIcon(context, 0)
+            ?: info.loadIcon(context, context.resources.displayMetrics.densityDpi)
+            ?: return@runCatching null
+        drawable.toBitmap(sizePx, sizePx).asImageBitmap()
+    }.getOrNull()
+
+    fun loadWidgetPreviewImage(
+        info: AppWidgetProviderInfo,
+        maxWidthPx: Int = 360,
+        maxHeightPx: Int = 220,
+    ): ImageBitmap? = runCatching {
+        val drawable = info.loadPreviewImage(context, 0)
+            ?: info.loadPreviewImage(context, context.resources.displayMetrics.densityDpi)
+            ?: return@runCatching null
+        val intrinsicW = drawable.intrinsicWidth
+        val intrinsicH = drawable.intrinsicHeight
+        val (targetW, targetH) = if (intrinsicW > 0 && intrinsicH > 0) {
+            val scale = minOf(
+                maxWidthPx.toFloat() / intrinsicW.toFloat(),
+                maxHeightPx.toFloat() / intrinsicH.toFloat(),
+            ).coerceAtMost(1f)
+            (intrinsicW * scale).roundToInt().coerceAtLeast(1) to
+                (intrinsicH * scale).roundToInt().coerceAtLeast(1)
+        } else {
+            240.coerceAtMost(maxWidthPx) to 160.coerceAtMost(maxHeightPx)
+        }
+        drawable.toBitmap(targetW, targetH).asImageBitmap()
+    }.getOrNull()
+
+    fun getDefaultCellSizePx(): Pair<Float, Float> {
+        val px = 88f * context.resources.displayMetrics.density
+        return px to px
+    }
 
     fun requiresInitialConfiguration(info: AppWidgetProviderInfo): Boolean {
         if (info.configure == null) return false
@@ -188,15 +245,21 @@ class LauncherWidgetHost @Inject constructor(
         heightDp: Int,
     ) {
         if (widthDp <= 0 || heightDp <= 0) return
+        val options = Bundle().apply {
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, widthDp)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, widthDp)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, heightDp)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, heightDp)
+        }
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 hostView.updateAppWidgetSize(
-                    Bundle(),
+                    options,
                     listOf(SizeF(widthDp.toFloat(), heightDp.toFloat())),
                 )
             } else {
                 @Suppress("DEPRECATION")
-                hostView.updateAppWidgetSize(null, widthDp, heightDp, widthDp, heightDp)
+                hostView.updateAppWidgetSize(options, widthDp, heightDp, widthDp, heightDp)
             }
         }
     }

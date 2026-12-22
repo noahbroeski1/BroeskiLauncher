@@ -13,9 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Star
@@ -24,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,32 +32,55 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.broeski.launcher.data.model.AppInfo
+import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.HomeGridItemUi
+import com.broeski.launcher.data.model.HomeGridSpec
 import com.broeski.launcher.data.model.HomePageConfig
-import com.broeski.launcher.data.model.WidgetStackUi
+import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.system.LauncherWidgetHost
 
 @Composable
 fun WidgetCanvasPage(
     page: HomePageConfig,
     pageIndex: Int,
-    widgetStacks: List<WidgetStackUi>,
+    gridItems: List<HomeGridItemUi>,
+    activeTheme: LauncherTheme,
+    appPolicies: Map<String, AppPolicy>,
     widgetHost: LauncherWidgetHost,
     isWideLayout: Boolean,
+    resizingGridItemId: String?,
+    hoveredDropCell: Pair<Int, Int>?,
+    isDraggingExternalApp: Boolean,
+    onGridMetricsChanged: (HomeGridDropMetrics) -> Unit,
+    onLaunchApp: (AppInfo) -> Unit,
+    onOpenAppGridContextMenu: (HomeGridItemUi, AppInfo) -> Unit,
+    onOpenWidgetContextMenu: (HomeGridItemUi) -> Unit,
+    onResizeItem: (gridItemId: String, cellX: Int, cellY: Int, spanX: Int, spanY: Int) -> Unit,
+    onMoveItem: (gridItemId: String, cellX: Int, cellY: Int) -> Unit,
+    onFinishResize: () -> Unit,
     onOpenSettings: () -> Unit,
     onSwipeDown: () -> Unit,
-    onAddWidgetStack: () -> Unit,
-    onEditWidgetStack: (WidgetStackUi) -> Unit,
+    onAddWidget: () -> Unit,
     modifier: Modifier = Modifier,
+    resolveUsageBadge: (AppInfo) -> String? = { null },
 ) {
+    val gridSpec = remember(isWideLayout) {
+        HomeGridSpec.forPage(isMainHub = false, isWideLayout = isWideLayout)
+    }
+    val gesturesEnabled = resizingGridItemId == null && !isDraggingExternalApp
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .swipeDownNotificationGesture(onTrigger = onSwipeDown)
-            .pointerInput(onOpenSettings) {
-                detectTapGestures(onLongPress = { onOpenSettings() })
+            .swipeDownNotificationGesture(enabled = gesturesEnabled, onTrigger = onSwipeDown)
+            .pointerInput(onOpenSettings, gesturesEnabled) {
+                if (gesturesEnabled) {
+                    detectTapGestures(onLongPress = { onOpenSettings() })
+                }
             }
             .padding(horizontal = 20.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
             modifier = Modifier
@@ -89,7 +111,7 @@ fun WidgetCanvasPage(
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .clickable(onClick = onAddWidgetStack),
+                        .clickable(onClick = onAddWidget),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -98,12 +120,12 @@ fun WidgetCanvasPage(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
-                            contentDescription = "Add Stack",
+                            contentDescription = "Add Widget",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(14.dp),
                         )
                         Text(
-                            text = "Add Stack",
+                            text = "Add Widget",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.9f),
                         )
@@ -124,53 +146,36 @@ fun WidgetCanvasPage(
             }
         }
 
-        if (widgetStacks.isNotEmpty()) {
-            val scrollState = rememberScrollState()
-            Column(
+        if (gridItems.isNotEmpty() || isDraggingExternalApp) {
+            HomeGridCanvas(
+                pageIndex = pageIndex,
+                gridSpec = gridSpec,
+                items = gridItems,
+                activeTheme = activeTheme,
+                widgetHost = widgetHost,
+                appPolicies = appPolicies,
+                resolveUsageBadge = resolveUsageBadge,
+                resizingGridItemId = resizingGridItemId,
+                hoveredDropCell = hoveredDropCell,
+                isDraggingExternalApp = isDraggingExternalApp,
+                onGridMetricsChanged = onGridMetricsChanged,
+                onLaunchApp = onLaunchApp,
+                onOpenAppGridContextMenu = onOpenAppGridContextMenu,
+                onOpenWidgetContextMenu = onOpenWidgetContextMenu,
+                onResizeItem = onResizeItem,
+                onMoveItem = onMoveItem,
+                onFinishResize = onFinishResize,
+                onSwipeDown = onSwipeDown,
+                onBackgroundLongPress = onOpenSettings,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .nestedSwipeDownNotificationGesture(
-                        canScrollUp = { scrollState.value > 0 },
-                        onTrigger = onSwipeDown,
-                    )
-                    .verticalScroll(scrollState),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                if (isWideLayout) {
-                    widgetStacks.chunked(2).forEach { rowStacks ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            rowStacks.forEach { stack ->
-                                WidgetStackCard(
-                                    stack = stack,
-                                    widgetHost = widgetHost,
-                                    onEditStack = onEditWidgetStack,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            if (rowStacks.size == 1) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                } else {
-                    widgetStacks.forEach { stack ->
-                        WidgetStackCard(
-                            stack = stack,
-                            widgetHost = widgetHost,
-                            onEditStack = onEditWidgetStack,
-                        )
-                    }
-                }
-            }
+                    .weight(1f),
+            )
         } else {
             WidgetSlotCard(
-                title = "Add Widget Stack",
-                subtitle = "Tap to pick your first widget • Swipe left/right between stacked widgets • Long-press to edit",
-                onClick = onAddWidgetStack,
+                title = "Empty Home Grid",
+                subtitle = "Tap to add a widget, or drag any app from the app list onto this page",
+                onClick = onAddWidget,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),

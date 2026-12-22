@@ -3,7 +3,9 @@ package com.broeski.launcher.ui.components
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -20,7 +22,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,7 +35,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.IconStyle
 import com.broeski.launcher.data.model.LauncherTextAlignment
+import kotlin.math.hypot
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -49,10 +62,23 @@ fun AppRowItem(
     isPolicyActive: Boolean = false,
     usageBadge: String? = null,
     onLongClick: (() -> Unit)? = null,
+    onDragStart: ((AppInfo, Offset) -> Unit)? = null,
+    onDragMove: ((Offset) -> Unit)? = null,
+    onDragEnd: (() -> Unit)? = null,
+    onDragCancel: (() -> Unit)? = null,
 ) {
     val monochromeFilter = remember {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
     }
+    val haptic = LocalHapticFeedback.current
+    val touchSlop = LocalViewConfiguration.current.touchSlop
+    var itemRootPosition by remember { mutableStateOf(Offset.Zero) }
+    val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnLongClick by rememberUpdatedState(onLongClick)
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnDragMove by rememberUpdatedState(onDragMove)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+    val currentOnDragCancel by rememberUpdatedState(onDragCancel)
 
     val horizontalArrangement = when (textAlignment) {
         LauncherTextAlignment.LEFT -> Arrangement.Start
@@ -67,14 +93,62 @@ fun AppRowItem(
     }
 
     val spacing = if (iconStyle == IconStyle.TEXT_ONLY_DOT) 12.dp else 16.dp
+    val supportsDrag = onDragStart != null && onDragMove != null && onDragEnd != null
 
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                itemRootPosition = coords.positionInRoot()
+            }
             .clip(RoundedCornerShape(16.dp))
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick,
+            .then(
+                if (supportsDrag) {
+                    Modifier
+                        .clickable { currentOnClick() }
+                        .pointerInput(app.appKey) {
+                            var startRootPos = Offset.Zero
+                            var accumulated = Offset.Zero
+                            var hasDragged = false
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { localOffset ->
+                                    startRootPos = itemRootPosition + localOffset
+                                    accumulated = Offset.Zero
+                                    hasDragged = false
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    accumulated += dragAmount
+                                    val currentRootPos = startRootPos + accumulated
+                                    if (!hasDragged && hypot(accumulated.x, accumulated.y) > touchSlop * 1.25f) {
+                                        hasDragged = true
+                                        currentOnDragStart?.invoke(app, currentRootPos)
+                                    }
+                                    if (hasDragged) {
+                                        currentOnDragMove?.invoke(currentRootPos)
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (!hasDragged) {
+                                        currentOnLongClick?.invoke()
+                                    } else {
+                                        currentOnDragEnd?.invoke()
+                                    }
+                                },
+                                onDragCancel = {
+                                    if (hasDragged) {
+                                        currentOnDragCancel?.invoke()
+                                    }
+                                },
+                            )
+                        }
+                } else {
+                    Modifier.combinedClickable(
+                        onClick = onClick,
+                        onLongClick = onLongClick,
+                    )
+                },
             )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

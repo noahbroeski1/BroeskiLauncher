@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Star
@@ -55,6 +56,7 @@ import androidx.compose.ui.window.Dialog
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.AppShortcutItem
+import com.broeski.launcher.data.model.HomePageConfig
 import com.broeski.launcher.data.model.IconStyle
 import com.broeski.launcher.ui.AppContextMenuState
 
@@ -65,6 +67,7 @@ fun AppContextMenuDialog(
     isPinnedFavorite: Boolean,
     isHidden: Boolean,
     activePolicy: AppPolicy?,
+    homePageCount: Int = 1,
     onDismiss: () -> Unit,
     onLaunchShortcut: (AppShortcutItem) -> Unit,
     onOpenAppInfo: () -> Unit,
@@ -74,6 +77,9 @@ fun AppContextMenuDialog(
     onRename: () -> Unit,
     onToggleHide: () -> Unit,
     onSetChallenge: () -> Unit,
+    onAddToHomePage: (() -> Unit)? = null,
+    onRemoveFromHomePage: (() -> Unit)? = null,
+    onMoveHomePage: (() -> Unit)? = null,
 ) {
     val app = menuState.app
     val monochromeFilter = remember {
@@ -238,6 +244,30 @@ fun AppContextMenuDialog(
 
                 // 3. Custom launcher controls
                 Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                    if (menuState.homeGridItemId == null && onAddToHomePage != null) {
+                        ContextMenuActionRow(
+                            icon = Icons.Rounded.Home,
+                            label = "Add to Home Page",
+                            onClick = onAddToHomePage,
+                        )
+                    } else if (menuState.homeGridItemId != null) {
+                        if (homePageCount > 1 && onMoveHomePage != null) {
+                            ContextMenuActionRow(
+                                icon = Icons.Rounded.Home,
+                                label = "Move to Page",
+                                subtitle = menuState.homeGridPageIndex?.let { "Currently on Page ${it + 1}" },
+                                onClick = onMoveHomePage,
+                            )
+                        }
+                        if (onRemoveFromHomePage != null) {
+                            ContextMenuActionRow(
+                                icon = Icons.Rounded.Delete,
+                                label = "Remove from Home Page",
+                                tint = MaterialTheme.colorScheme.error,
+                                onClick = onRemoveFromHomePage,
+                            )
+                        }
+                    }
                     ContextMenuActionRow(
                         icon = Icons.Rounded.Star,
                         label = if (isPinnedFavorite) "Unpin from favorites" else "Pin to favorites",
@@ -436,4 +466,59 @@ fun RenameAppDialog(
             }
         },
     )
+}
+
+@Composable
+fun SelectHomePageDialog(
+    title: String,
+    homePages: List<HomePageConfig>,
+    currentPageIndex: Int? = null,
+    onSelectPage: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 360.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = Color(0xF51A1C24),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+            tonalElevation = 8.dp,
+        ) {
+            Column(modifier = Modifier.padding(vertical = 12.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                )
+                HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                    homePages.forEachIndexed { index, page ->
+                        val isCurrent = currentPageIndex == index
+                        ContextMenuActionRow(
+                            icon = Icons.Rounded.Home,
+                            label = "Page ${index + 1}: ${page.title}",
+                            subtitle = if (isCurrent) "Current page" else null,
+                            tint = if (isCurrent) MaterialTheme.colorScheme.primary else Color.White,
+                            onClick = { onSelectPage(index) },
+                        )
+                    }
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancel")
+                    }
+                }
+            }
+        }
+    }
 }

@@ -1,5 +1,6 @@
 package com.broeski.launcher.ui
 
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
@@ -11,6 +12,11 @@ import com.broeski.launcher.data.model.AppOverride
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.AppShortcutItem
 import com.broeski.launcher.data.model.FontChoice
+import com.broeski.launcher.data.model.HomeGridItem
+import com.broeski.launcher.data.model.HomeGridItemType
+import com.broeski.launcher.data.model.HomeGridItemUi
+import com.broeski.launcher.data.model.HomeGridLayoutEngine
+import com.broeski.launcher.data.model.HomeGridSpec
 import com.broeski.launcher.data.model.HomePageConfig
 import com.broeski.launcher.data.model.HomePageType
 import com.broeski.launcher.data.model.IconStyle
@@ -23,8 +29,11 @@ import com.broeski.launcher.data.model.SystemFont
 import com.broeski.launcher.data.model.ThemeLayoutTarget
 import com.broeski.launcher.data.model.WidgetDisplayTarget
 import com.broeski.launcher.data.model.WidgetStackEntity
+import com.broeski.launcher.data.model.WidgetStackItemUi
+import com.broeski.launcher.data.model.WidgetStackUi
 import com.broeski.launcher.data.repository.AppPolicyRepository
 import com.broeski.launcher.data.repository.AppRepository
+import com.broeski.launcher.data.repository.HomeGridRepository
 import com.broeski.launcher.data.repository.LaunchDecision
 import com.broeski.launcher.data.repository.NotificationStatsRepository
 import com.broeski.launcher.data.repository.OnboardingRepository
@@ -53,6 +62,7 @@ class LauncherViewModel @Inject constructor(
     private val themeRepository: ThemeRepository,
     private val appPolicyRepository: AppPolicyRepository,
     private val widgetStackRepository: WidgetStackRepository,
+    private val homeGridRepository: HomeGridRepository,
     private val launcherWidgetHost: LauncherWidgetHost,
     private val challengeRegistry: LaunchChallengeRegistry,
     private val iconPackManager: IconPackManager,
@@ -67,9 +77,13 @@ class LauncherViewModel @Inject constructor(
 
     data class PendingWidgetAddRequest(
         val stackId: String?,
+        val promoteGridItemId: String?,
         val pageIndex: Int,
         val displayTarget: WidgetDisplayTarget,
-        val heightDp: Int,
+        val preferredCellX: Int?,
+        val preferredCellY: Int?,
+        val spanX: Int,
+        val spanY: Int,
         val appWidgetId: Int,
     )
 
@@ -132,6 +146,33 @@ class LauncherViewModel @Inject constructor(
                     state.copy(
                         widgetStacks = stacks,
                         editingWidgetStackId = nextEditingId,
+                        resolvedHomeGridItems = resolveHomeGridItems(
+                            gridItems = state.homeGridItems,
+                            rawApps = state.rawApps,
+                            widgetStacks = stacks,
+                        ),
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            homeGridRepository.observeGridItems().collect { gridItems ->
+                _uiState.update { state ->
+                    val nextResizingId = state.resizingGridItemId?.takeIf { id ->
+                        gridItems.any { it.id == id }
+                    }
+                    val nextWidgetMenuId = state.widgetContextMenuGridItemId?.takeIf { id ->
+                        gridItems.any { it.id == id }
+                    }
+                    state.copy(
+                        homeGridItems = gridItems,
+                        resizingGridItemId = nextResizingId,
+                        widgetContextMenuGridItemId = nextWidgetMenuId,
+                        resolvedHomeGridItems = resolveHomeGridItems(
+                            gridItems = gridItems,
+                            rawApps = state.rawApps,
+                            widgetStacks = state.widgetStacks,
+                        ),
                     )
                 }
             }
@@ -254,7 +295,85 @@ class LauncherViewModel @Inject constructor(
                 favoriteApps = favorites,
                 availableLetters = letters,
                 promoOffenders = resolvePromoOffenders(cachedPromoOffenderStats, transformed),
+                resolvedHomeGridItems = resolveHomeGridItems(
+                    gridItems = state.homeGridItems,
+                    rawApps = transformed,
+                    widgetStacks = state.widgetStacks,
+                ),
             )
+        }
+    }
+
+    private fun resolveHomeGridItems(
+        gridItems: List<HomeGridItem>,
+        rawApps: List<AppInfo>,
+        widgetStacks: List<WidgetStackUi>,
+    ): List<HomeGridItemUi> {
+        val appsByKey = rawApps.associateBy { it.appKey }
+        val stacksById = widgetStacks.associateBy { it.stackId }
+        return gridItems.mapNotNull { item ->
+            when (item.itemType) {
+                HomeGridItemType.APP,
+                HomeGridItemType.SHORTCUT,
+                -> {
+                    val app = appsByKey[item.packageOrStackId] ?: return@mapNotNull null
+                    HomeGridItemUi(
+                        id = item.id,
+                        pageIndex = item.pageIndex,
+                        itemType = item.itemType,
+                        packageOrStackId = item.packageOrStackId,
+                        cellX = item.cellX,
+                        cellY = item.cellY,
+                        spanX = item.spanX,
+                        spanY = item.spanY,
+                        displayTarget = item.displayTarget,
+                        app = app,
+                    )
+                }
+
+                HomeGridItemType.WIDGET_STACK -> {
+                    val stack = stacksById[item.packageOrStackId] ?: return@mapNotNull null
+                    HomeGridItemUi(
+                        id = item.id,
+                        pageIndex = item.pageIndex,
+                        itemType = item.itemType,
+                        packageOrStackId = item.packageOrStackId,
+                        cellX = item.cellX,
+                        cellY = item.cellY,
+                        spanX = item.spanX,
+                        spanY = item.spanY,
+                        displayTarget = item.displayTarget,
+                        widgetStack = stack,
+                    )
+                }
+
+                HomeGridItemType.WIDGET -> {
+                    val appWidgetId = item.packageOrStackId.toIntOrNull() ?: return@mapNotNull null
+                    val info = launcherWidgetHost.getAppWidgetInfo(appWidgetId)
+                    val singleWidget = WidgetStackItemUi(
+                        appWidgetId = appWidgetId,
+                        stackId = item.id,
+                        sortOrder = 0,
+                        label = info?.let { launcherWidgetHost.resolveProviderLabel(it) }
+                            ?: "Widget #$appWidgetId",
+                        providerPackage = info?.provider?.packageName,
+                        isConfigurable = info != null && launcherWidgetHost.isReconfigurable(info),
+                        isAvailable = info != null,
+                    )
+                    HomeGridItemUi(
+                        id = item.id,
+                        pageIndex = item.pageIndex,
+                        itemType = item.itemType,
+                        packageOrStackId = item.packageOrStackId,
+                        cellX = item.cellX,
+                        cellY = item.cellY,
+                        spanX = item.spanX,
+                        spanY = item.spanY,
+                        displayTarget = item.displayTarget,
+                        singleWidget = singleWidget,
+                    )
+                }
+            }
         }
     }
 
@@ -308,6 +427,9 @@ class LauncherViewModel @Inject constructor(
                 activeChallenge = null,
                 contextMenu = null,
                 editingWidgetStackId = null,
+                resizingGridItemId = null,
+                widgetContextMenuGridItemId = null,
+                isWidgetPickerOpen = false,
                 searchQuery = "",
                 activeAlphabetLetter = null,
                 isScrubbingAlphabet = false,
@@ -518,7 +640,11 @@ class LauncherViewModel @Inject constructor(
         }
     }
 
-    fun onOpenAppContextMenu(app: AppInfo) {
+    fun onOpenAppContextMenu(
+        app: AppInfo,
+        homeGridItemId: String? = null,
+        homeGridPageIndex: Int? = null,
+    ) {
         if (_uiState.value.activeChallenge != null) return
         val shouldLoadShortcuts = !app.isPinnedShortcut
         _uiState.update { state ->
@@ -527,6 +653,8 @@ class LauncherViewModel @Inject constructor(
                     app = app,
                     shortcuts = emptyList(),
                     isLoadingShortcuts = shouldLoadShortcuts,
+                    homeGridItemId = homeGridItemId,
+                    homeGridPageIndex = homeGridPageIndex,
                 ),
             )
         }
@@ -618,6 +746,7 @@ class LauncherViewModel @Inject constructor(
         val activeTarget = currentActiveTarget()
         viewModelScope.launch {
             pinnedShortcutRepository.deletePinnedShortcut(shortcutKey)
+            homeGridRepository.removeItemsForKey(app.appKey)
             appPolicyRepository.deletePolicy(app.policyKey)
             themeRepository.updateTheme(activeTarget) { theme ->
                 val updatedOverrides = theme.appOverrides.toMutableMap()
@@ -931,16 +1060,145 @@ class LauncherViewModel @Inject constructor(
 
     fun onOpenEditWidgetStack(stackId: String) {
         if (_uiState.value.activeChallenge != null) return
-        _uiState.update { it.copy(editingWidgetStackId = stackId) }
+        _uiState.update {
+            it.copy(
+                widgetContextMenuGridItemId = null,
+                resizingGridItemId = null,
+                editingWidgetStackId = stackId,
+            )
+        }
     }
 
     fun onDismissEditWidgetStack() {
         _uiState.update { it.copy(editingWidgetStackId = null) }
     }
 
+    fun onOpenWidgetContextMenu(gridItemId: String) {
+        if (_uiState.value.activeChallenge != null) return
+        _uiState.update {
+            it.copy(
+                contextMenu = null,
+                resizingGridItemId = null,
+                widgetContextMenuGridItemId = gridItemId,
+            )
+        }
+    }
+
+    fun onDismissWidgetContextMenu() {
+        _uiState.update { it.copy(widgetContextMenuGridItemId = null) }
+    }
+
+    fun onStartResizeGridItem(gridItemId: String) {
+        if (_uiState.value.activeChallenge != null) return
+        _uiState.update {
+            it.copy(
+                contextMenu = null,
+                widgetContextMenuGridItemId = null,
+                editingWidgetStackId = null,
+                resizingGridItemId = gridItemId,
+            )
+        }
+    }
+
+    fun onFinishResizeGridItem() {
+        _uiState.update { it.copy(resizingGridItemId = null) }
+    }
+
+    fun onAddAppToHomePage(
+        app: AppInfo,
+        pageIndex: Int,
+        preferredCellX: Int? = null,
+        preferredCellY: Int? = null,
+    ) {
+        val state = _uiState.value
+        val spec = gridSpecForPage(pageIndex, state)
+        viewModelScope.launch {
+            homeGridRepository.addAppOrShortcut(
+                packageOrKey = app.appKey,
+                isShortcut = app.isPinnedShortcut,
+                pageIndex = pageIndex,
+                preferredCellX = preferredCellX,
+                preferredCellY = preferredCellY,
+                columns = spec.columns,
+                baseRows = spec.rows,
+            )
+            postStatus("Added \"${app.label}\" to Page ${pageIndex + 1}")
+        }
+    }
+
+    fun onRemoveHomeGridItem(gridItemId: String) {
+        _uiState.update { state ->
+            state.copy(
+                contextMenu = if (state.contextMenu?.homeGridItemId == gridItemId) null else state.contextMenu,
+                widgetContextMenuGridItemId = if (state.widgetContextMenuGridItemId == gridItemId) null else state.widgetContextMenuGridItemId,
+                resizingGridItemId = if (state.resizingGridItemId == gridItemId) null else state.resizingGridItemId,
+            )
+        }
+        viewModelScope.launch {
+            homeGridRepository.removeGridItem(gridItemId)
+        }
+    }
+
+    fun onResizeHomeGridItem(
+        gridItemId: String,
+        cellX: Int,
+        cellY: Int,
+        spanX: Int,
+        spanY: Int,
+    ) {
+        viewModelScope.launch {
+            homeGridRepository.updateItemGeometry(gridItemId, cellX, cellY, spanX, spanY)
+        }
+    }
+
+    fun onMoveHomeGridItem(
+        gridItemId: String,
+        cellX: Int,
+        cellY: Int,
+    ) {
+        val existing = _uiState.value.homeGridItems.firstOrNull { it.id == gridItemId } ?: return
+        viewModelScope.launch {
+            homeGridRepository.updateItemGeometry(
+                id = gridItemId,
+                cellX = cellX,
+                cellY = cellY,
+                spanX = existing.spanX,
+                spanY = existing.spanY,
+            )
+        }
+    }
+
+    fun onMoveHomeGridItemToPage(
+        gridItemId: String,
+        targetPageIndex: Int,
+    ) {
+        val state = _uiState.value
+        val spec = gridSpecForPage(targetPageIndex, state)
+        viewModelScope.launch {
+            homeGridRepository.moveItemToPage(
+                id = gridItemId,
+                targetPageIndex = targetPageIndex,
+                columns = spec.columns,
+                baseRows = spec.rows,
+            )
+        }
+    }
+
+    fun onUpdateHomeGridItemDisplayTarget(
+        gridItemId: String,
+        displayTarget: WidgetDisplayTarget,
+    ) {
+        viewModelScope.launch {
+            homeGridRepository.updateItemDisplayTarget(gridItemId, displayTarget)
+        }
+    }
+
     fun prepareAddWidget(
         stackId: String?,
         pageIndex: Int,
+        promoteGridItemId: String? = null,
+        preferredCellX: Int? = null,
+        preferredCellY: Int? = null,
     ): PendingWidgetAddRequest {
         pendingWidgetAdd?.let { stale ->
             launcherWidgetHost.deleteAppWidgetId(stale.appWidgetId)
@@ -948,16 +1206,52 @@ class LauncherViewModel @Inject constructor(
         val existingStack = stackId?.let { id ->
             _uiState.value.widgetStacks.firstOrNull { it.stackId == id }
         }
+        val promotedItem = promoteGridItemId?.let { id ->
+            _uiState.value.homeGridItems.firstOrNull { it.id == id }
+        }
         val appWidgetId = launcherWidgetHost.allocateAppWidgetId()
         val request = PendingWidgetAddRequest(
             stackId = existingStack?.stackId,
-            pageIndex = existingStack?.pageIndex ?: pageIndex.coerceAtLeast(0),
-            displayTarget = existingStack?.displayTarget ?: WidgetDisplayTarget.BOTH,
-            heightDp = existingStack?.heightDp ?: WidgetStackEntity.DEFAULT_HEIGHT_DP,
+            promoteGridItemId = promotedItem?.id,
+            pageIndex = existingStack?.pageIndex ?: promotedItem?.pageIndex ?: pageIndex.coerceAtLeast(0),
+            displayTarget = existingStack?.displayTarget ?: promotedItem?.displayTarget ?: WidgetDisplayTarget.BOTH,
+            preferredCellX = preferredCellX,
+            preferredCellY = preferredCellY,
+            spanX = promotedItem?.spanX ?: 2,
+            spanY = promotedItem?.spanY ?: 2,
             appWidgetId = appWidgetId,
         )
         pendingWidgetAdd = request
+        _uiState.update {
+            it.copy(
+                widgetContextMenuGridItemId = null,
+                editingWidgetStackId = null,
+                resizingGridItemId = null,
+                isWidgetPickerOpen = true,
+            )
+        }
         return request
+    }
+
+    fun onSelectWidgetProvider(info: AppWidgetProviderInfo): PendingWidgetAddRequest? {
+        val pending = pendingWidgetAdd ?: return null
+        val state = _uiState.value
+        val spec = gridSpecForPage(pending.pageIndex, state)
+        val (cellWidthPx, cellHeightPx) = launcherWidgetHost.getDefaultCellSizePx()
+        val bounds = HomeGridLayoutEngine.computeWidgetSpanBounds(
+            providerInfos = listOf(info),
+            cellWidthPx = cellWidthPx,
+            cellHeightPx = cellHeightPx,
+            gridColumns = spec.columns,
+            gridRows = spec.rows,
+        )
+        val updated = pending.copy(
+            spanX = bounds.defaultSpanX,
+            spanY = bounds.defaultSpanY,
+        )
+        pendingWidgetAdd = updated
+        _uiState.update { it.copy(isWidgetPickerOpen = false) }
+        return updated
     }
 
     fun getPendingWidgetAdd(): PendingWidgetAddRequest? = pendingWidgetAdd
@@ -971,29 +1265,65 @@ class LauncherViewModel @Inject constructor(
         if (pending != null && (appWidgetId == null || pending.appWidgetId == appWidgetId)) {
             pendingWidgetAdd = null
         }
+        _uiState.update { it.copy(isWidgetPickerOpen = false) }
     }
 
     fun onWidgetAddCompleted(appWidgetId: Int) {
         val pending = pendingWidgetAdd
         val resolvedStackId = pending?.stackId
+        val resolvedPromoteId = pending?.promoteGridItemId
         val resolvedPageIndex = pending?.pageIndex ?: 0
         val resolvedDisplayTarget = pending?.displayTarget ?: WidgetDisplayTarget.BOTH
-        val resolvedHeightDp = pending?.heightDp ?: WidgetStackEntity.DEFAULT_HEIGHT_DP
+        val resolvedSpanX = pending?.spanX ?: 2
+        val resolvedSpanY = pending?.spanY ?: 2
+        val resolvedPreferredX = pending?.preferredCellX
+        val resolvedPreferredY = pending?.preferredCellY
         pendingWidgetAdd = null
+        _uiState.update { it.copy(isWidgetPickerOpen = false) }
+
+        val spec = gridSpecForPage(resolvedPageIndex, _uiState.value)
         viewModelScope.launch {
-            widgetStackRepository.addWidgetToStack(
-                stackId = resolvedStackId,
-                pageIndex = resolvedPageIndex,
-                displayTarget = resolvedDisplayTarget,
-                heightDp = resolvedHeightDp,
-                appWidgetId = appWidgetId,
-            )
+            when {
+                resolvedPromoteId != null -> {
+                    homeGridRepository.promoteWidgetToStack(
+                        gridItemId = resolvedPromoteId,
+                        newAppWidgetId = appWidgetId,
+                    )
+                }
+
+                resolvedStackId != null -> {
+                    homeGridRepository.addWidgetToStack(
+                        stackId = resolvedStackId,
+                        pageIndex = resolvedPageIndex,
+                        displayTarget = resolvedDisplayTarget,
+                        appWidgetId = appWidgetId,
+                        spanX = resolvedSpanX,
+                        spanY = resolvedSpanY,
+                        columns = spec.columns,
+                        baseRows = spec.rows,
+                    )
+                }
+
+                else -> {
+                    homeGridRepository.addSingleWidget(
+                        appWidgetId = appWidgetId,
+                        pageIndex = resolvedPageIndex,
+                        preferredCellX = resolvedPreferredX,
+                        preferredCellY = resolvedPreferredY,
+                        spanX = resolvedSpanX,
+                        spanY = resolvedSpanY,
+                        columns = spec.columns,
+                        baseRows = spec.rows,
+                        displayTarget = resolvedDisplayTarget,
+                    )
+                }
+            }
         }
     }
 
     fun onRemoveWidgetFromStack(stackId: String, appWidgetId: Int) {
         viewModelScope.launch {
-            widgetStackRepository.removeWidget(stackId, appWidgetId)
+            homeGridRepository.removeWidgetFromStack(stackId, appWidgetId)
         }
     }
 
@@ -1006,7 +1336,7 @@ class LauncherViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            widgetStackRepository.deleteStack(stackId)
+            homeGridRepository.deleteStack(stackId)
         }
     }
 
@@ -1016,25 +1346,38 @@ class LauncherViewModel @Inject constructor(
         }
     }
 
-    fun onUpdateWidgetStackHeight(stackId: String, heightDp: Int) {
-        viewModelScope.launch {
-            widgetStackRepository.updateStackHeight(stackId, heightDp)
-        }
-    }
-
     fun onUpdateWidgetStackDisplayTarget(
         stackId: String,
         displayTarget: WidgetDisplayTarget,
     ) {
+        val gridItem = _uiState.value.homeGridItems.firstOrNull { it.packageOrStackId == stackId }
         viewModelScope.launch {
-            widgetStackRepository.updateStackDisplayTarget(stackId, displayTarget)
+            if (gridItem != null) {
+                homeGridRepository.updateItemDisplayTarget(gridItem.id, displayTarget)
+            } else {
+                widgetStackRepository.updateStackDisplayTarget(stackId, displayTarget)
+            }
         }
     }
 
     fun onUpdateWidgetStackPageIndex(stackId: String, pageIndex: Int) {
-        viewModelScope.launch {
-            widgetStackRepository.updateStackPageIndex(stackId, pageIndex)
+        val gridItem = _uiState.value.homeGridItems.firstOrNull { it.packageOrStackId == stackId }
+        if (gridItem != null) {
+            onMoveHomeGridItemToPage(gridItem.id, pageIndex)
+        } else {
+            viewModelScope.launch {
+                widgetStackRepository.updateStackPageIndex(stackId, pageIndex)
+            }
         }
+    }
+
+    private fun gridSpecForPage(pageIndex: Int, state: LauncherUiState): HomeGridSpec {
+        val page = state.activeTheme.homePages.getOrNull(pageIndex)
+        val isMainHub = page?.type == HomePageType.MAIN_HUB || pageIndex == 0
+        return HomeGridSpec.forPage(
+            isMainHub = isMainHub,
+            isWideLayout = state.isExpandedLayout,
+        )
     }
 
     private fun updateEditingTheme(transform: (LauncherTheme) -> LauncherTheme) {

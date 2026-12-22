@@ -59,10 +59,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppInfo
+import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.HomeGridItemUi
+import com.broeski.launcher.data.model.HomeGridSpec
 import com.broeski.launcher.data.model.IconStyle
 import com.broeski.launcher.data.model.LauncherTextAlignment
 import com.broeski.launcher.data.model.LauncherTheme
-import com.broeski.launcher.data.model.WidgetStackUi
 import com.broeski.launcher.system.LauncherWidgetHost
 import com.broeski.launcher.ui.PromoOffenderItem
 import java.text.SimpleDateFormat
@@ -103,27 +105,41 @@ private fun rememberBatteryPercent(): Int? {
 
 @Composable
 fun HomeHubPage(
+    pageIndex: Int,
     favoriteApps: List<AppInfo>,
     promoOffenders: List<PromoOffenderItem>,
-    widgetStacks: List<WidgetStackUi>,
+    gridItems: List<HomeGridItemUi>,
+    appPolicies: Map<String, AppPolicy>,
     widgetHost: LauncherWidgetHost,
     activeTheme: LauncherTheme,
     isWideLayout: Boolean,
     showAppListShortcut: Boolean,
     totalAppCount: Int,
+    resizingGridItemId: String?,
+    hoveredDropCell: Pair<Int, Int>?,
+    isDraggingExternalApp: Boolean,
+    onGridMetricsChanged: (HomeGridDropMetrics) -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
     onAppLongClick: (AppInfo) -> Unit,
+    onOpenAppGridContextMenu: (HomeGridItemUi, AppInfo) -> Unit,
+    onOpenWidgetContextMenu: (HomeGridItemUi) -> Unit,
+    onResizeItem: (gridItemId: String, cellX: Int, cellY: Int, spanX: Int, spanY: Int) -> Unit,
+    onMoveItem: (gridItemId: String, cellX: Int, cellY: Int) -> Unit,
+    onFinishResize: () -> Unit,
     onOpenAppList: () -> Unit,
     onOpenSettings: () -> Unit,
     onSwipeDown: () -> Unit,
     onTurnOffPromoChannel: (PromoOffenderItem) -> Unit,
     onKeepPromoChannel: (PromoOffenderItem) -> Unit,
-    onAddWidgetStack: () -> Unit,
-    onEditWidgetStack: (WidgetStackUi) -> Unit,
+    onAddWidget: () -> Unit,
     modifier: Modifier = Modifier,
     resolveUsageBadge: (AppInfo) -> String? = { null },
     onRequestSearch: (() -> Unit)? = null,
 ) {
+    val gridSpec = remember(isWideLayout) {
+        HomeGridSpec.forPage(isMainHub = true, isWideLayout = isWideLayout)
+    }
+    val gesturesEnabled = resizingGridItemId == null && !isDraggingExternalApp
     val nowMillis = rememberCurrentTimeMillis()
     val batteryPercent = rememberBatteryPercent()
     val timeText = remember(nowMillis / 60_000L) {
@@ -147,12 +163,14 @@ fun HomeHubPage(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .swipeDownNotificationGesture(onTrigger = onSwipeDown)
-            .pointerInput(onOpenSettings) {
-                detectTapGestures(onLongPress = { onOpenSettings() })
+            .swipeDownNotificationGesture(enabled = gesturesEnabled, onTrigger = onSwipeDown)
+            .pointerInput(onOpenSettings, gesturesEnabled) {
+                if (gesturesEnabled) {
+                    detectTapGestures(onLongPress = { onOpenSettings() })
+                }
             }
             .padding(horizontal = 20.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         // Minimalist Clock & Status Header
         Column(
@@ -215,44 +233,53 @@ fun HomeHubPage(
             )
         }
 
-        // Spacious Widget Stacks & Digest Canvas
-        if (widgetStacks.isNotEmpty()) {
-            val scrollState = rememberScrollState()
+        // Unified 2D Grid Canvas (apps, shortcuts, widgets, stacks)
+        if (gridItems.isNotEmpty() || isDraggingExternalApp) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .nestedSwipeDownNotificationGesture(
-                        canScrollUp = { scrollState.value > 0 },
-                        onTrigger = onSwipeDown,
-                    )
-                    .verticalScroll(scrollState),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                widgetStacks.forEach { stack ->
-                    WidgetStackCard(
-                        stack = stack,
-                        widgetHost = widgetHost,
-                        onEditStack = onEditWidgetStack,
-                    )
-                }
-
-                Row(
+                HomeGridCanvas(
+                    pageIndex = pageIndex,
+                    gridSpec = gridSpec,
+                    items = gridItems,
+                    activeTheme = activeTheme,
+                    widgetHost = widgetHost,
+                    appPolicies = appPolicies,
+                    resolveUsageBadge = resolveUsageBadge,
+                    resizingGridItemId = resizingGridItemId,
+                    hoveredDropCell = hoveredDropCell,
+                    isDraggingExternalApp = isDraggingExternalApp,
+                    onGridMetricsChanged = onGridMetricsChanged,
+                    onLaunchApp = onLaunchApp,
+                    onOpenAppGridContextMenu = onOpenAppGridContextMenu,
+                    onOpenWidgetContextMenu = onOpenWidgetContextMenu,
+                    onResizeItem = onResizeItem,
+                    onMoveItem = onMoveItem,
+                    onFinishResize = onFinishResize,
+                    onSwipeDown = onSwipeDown,
+                    onBackgroundLongPress = onOpenSettings,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 2.dp),
+                        .weight(1f),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     HubActionPill(
                         icon = Icons.Rounded.Add,
-                        label = "Add Widget Stack",
-                        onClick = onAddWidgetStack,
+                        label = "Widget",
+                        onClick = onAddWidget,
                     )
                     if (showAppListShortcut) {
                         HubActionPill(
                             icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            label = "Open App List",
+                            label = "Apps",
                             onClick = onOpenAppList,
                         )
                     }
@@ -267,10 +294,10 @@ fun HomeHubPage(
             ) {
                 HubCard(
                     icon = Icons.Rounded.Star,
-                    title = "Widget Stacks",
-                    subtitle = "Swipe between stacked widgets • Long-press a stack to edit",
+                    title = "Home Grid",
+                    subtitle = "Add widgets, apps, or shortcuts • Long-press any widget to resize",
                     actionLabel = "Add Widget",
-                    onActionClick = onAddWidgetStack,
+                    onActionClick = onAddWidget,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
@@ -278,7 +305,7 @@ fun HomeHubPage(
                 HubCard(
                     icon = Icons.Rounded.DateRange,
                     title = "Quick Digest",
-                    subtitle = "$totalAppCount apps ready • Agenda & notification highlights coming soon",
+                    subtitle = "$totalAppCount apps ready • Drag or long-press any app to place it here",
                     actionLabel = if (showAppListShortcut) "Open App List" else null,
                     onActionClick = if (showAppListShortcut) onOpenAppList else null,
                     modifier = Modifier
@@ -295,10 +322,10 @@ fun HomeHubPage(
             ) {
                 HubCard(
                     icon = Icons.Rounded.Star,
-                    title = "Widget Stacks",
-                    subtitle = "Swipe between stacked widgets • Long-press a stack to edit",
+                    title = "Home Grid",
+                    subtitle = "Add widgets, apps, or shortcuts • Long-press any widget to resize",
                     actionLabel = "Add Widget",
-                    onActionClick = onAddWidgetStack,
+                    onActionClick = onAddWidget,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1.1f),
@@ -306,7 +333,7 @@ fun HomeHubPage(
                 HubCard(
                     icon = Icons.Rounded.DateRange,
                     title = "Quick Digest",
-                    subtitle = "$totalAppCount apps ready • Agenda & notification highlights coming soon",
+                    subtitle = "$totalAppCount apps ready • Drag or long-press any app to place it here",
                     actionLabel = if (showAppListShortcut) "Open App List" else null,
                     onActionClick = if (showAppListShortcut) onOpenAppList else null,
                     modifier = Modifier

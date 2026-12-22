@@ -3,6 +3,7 @@ package com.broeski.launcher.di
 import android.content.Context
 import androidx.room.Room
 import com.broeski.launcher.data.local.AppPolicyDao
+import com.broeski.launcher.data.local.HomeGridDao
 import com.broeski.launcher.data.local.LauncherDatabase
 import com.broeski.launcher.data.local.NotificationStatsDao
 import com.broeski.launcher.data.local.PinnedShortcutDao
@@ -12,10 +13,12 @@ import com.broeski.launcher.data.repository.AppPolicyRepository
 import com.broeski.launcher.data.repository.AppRepository
 import com.broeski.launcher.data.repository.DataStoreOnboardingRepository
 import com.broeski.launcher.data.repository.DataStoreThemeRepository
+import com.broeski.launcher.data.repository.HomeGridRepository
 import com.broeski.launcher.data.repository.NotificationStatsRepository
 import com.broeski.launcher.data.repository.OnboardingRepository
 import com.broeski.launcher.data.repository.PinnedShortcutRepository
 import com.broeski.launcher.data.repository.RoomAppPolicyRepository
+import com.broeski.launcher.data.repository.RoomHomeGridRepository
 import com.broeski.launcher.data.repository.RoomNotificationStatsRepository
 import com.broeski.launcher.data.repository.RoomPinnedShortcutRepository
 import com.broeski.launcher.data.repository.RoomWidgetStackRepository
@@ -82,6 +85,12 @@ abstract class AppBindModule {
     ): WidgetStackRepository
 
     @Binds
+    @Singleton
+    abstract fun bindHomeGridRepository(
+        impl: RoomHomeGridRepository,
+    ): HomeGridRepository
+
+    @Binds
     @IntoSet
     abstract fun bindDelayBreatheChallengePlugin(
         impl: DelayBreatheChallengePlugin,
@@ -126,6 +135,7 @@ object AppProvideModule {
             LauncherDatabase.MIGRATION_1_2,
             LauncherDatabase.MIGRATION_2_3,
             LauncherDatabase.MIGRATION_3_4,
+            LauncherDatabase.MIGRATION_4_5,
         )
         .build()
 
@@ -147,4 +157,9 @@ object AppProvideModule {
     @Singleton
     fun provideWidgetStackDao(database: LauncherDatabase): WidgetStackDao =
         database.widgetStackDao()
+
+    @Provides
+    @Singleton
+    fun provideHomeGridDao(database: LauncherDatabase): HomeGridDao =
+        database.homeGridDao()
 }

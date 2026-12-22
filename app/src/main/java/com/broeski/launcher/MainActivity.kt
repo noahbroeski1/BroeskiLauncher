@@ -3,7 +3,6 @@ package com.broeski.launcher
 import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
-import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Color
@@ -23,15 +22,13 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.broeski.launcher.data.model.HomeGridSpec
 import com.broeski.launcher.system.LauncherWidgetHost
 import com.broeski.launcher.ui.LauncherViewModel
 import com.broeski.launcher.ui.challenge.ChallengeGateOverlay
-import com.broeski.launcher.ui.components.FallbackWidgetPickerDialog
+import com.broeski.launcher.ui.components.GroupedWidgetPickerSheet
 import com.broeski.launcher.ui.screen.LauncherScreen
 import com.broeski.launcher.ui.screen.OnboardingScreen
 import com.broeski.launcher.ui.screen.SettingsScreen
@@ -47,61 +44,10 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: LauncherViewModel by viewModels()
 
-    private var fallbackPickerProviders by mutableStateOf<List<AppWidgetProviderInfo>?>(null)
-
     private val requestDefaultLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) {
         viewModel.onRefreshDefaultLauncherStatus()
-    }
-
-    private val pickWidgetLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        val pending = viewModel.getPendingWidgetAdd()
-        if (result.resultCode != Activity.RESULT_OK) {
-            viewModel.onWidgetAddCancelled(pending?.appWidgetId)
-            return@registerForActivityResult
-        }
-
-        val data = result.data
-        val appWidgetId = data?.getIntExtra(
-            AppWidgetManager.EXTRA_APPWIDGET_ID,
-            pending?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID,
-        ) ?: (pending?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID)
-
-        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
-            viewModel.onWidgetAddCancelled()
-            return@registerForActivityResult
-        }
-
-        val info = launcherWidgetHost.getAppWidgetInfo(appWidgetId)
-        if (info != null) {
-            proceedToConfigureOrCommit(appWidgetId, info)
-            return@registerForActivityResult
-        }
-
-        val provider = data?.let {
-            IntentCompat.getParcelableExtra(
-                it,
-                AppWidgetManager.EXTRA_APPWIDGET_PROVIDER,
-                ComponentName::class.java,
-            )
-        }
-        val profile = data?.let {
-            IntentCompat.getParcelableExtra(
-                it,
-                AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE,
-                UserHandle::class.java,
-            )
-        }
-
-        if (provider == null) {
-            viewModel.onWidgetAddCancelled(appWidgetId)
-            return@registerForActivityResult
-        }
-
-        attemptBindWidget(appWidgetId, provider, profile)
     }
 
     private val bindWidgetLauncher = registerForActivityResult(
@@ -231,19 +177,30 @@ class MainActivity : ComponentActivity() {
                             onExpandNotificationShade = viewModel::onExpandNotificationShade,
                             onTurnOffPromoChannel = viewModel::onTurnOffPromoChannel,
                             onKeepPromoChannel = viewModel::onKeepPromoChannel,
-                            onAddWidgetToStack = { stackId, pageIndex ->
-                                startAddWidgetFlow(stackId = stackId, pageIndex = pageIndex)
+                            onAddWidget = { stackId, pageIndex, promoteGridItemId ->
+                                viewModel.prepareAddWidget(
+                                    stackId = stackId,
+                                    pageIndex = pageIndex,
+                                    promoteGridItemId = promoteGridItemId,
+                                )
                             },
-                            onOpenEditWidgetStack = { stack ->
-                                viewModel.onOpenEditWidgetStack(stack.stackId)
-                            },
+                            onOpenWidgetContextMenu = viewModel::onOpenWidgetContextMenu,
+                            onDismissWidgetContextMenu = viewModel::onDismissWidgetContextMenu,
+                            onStartResizeGridItem = viewModel::onStartResizeGridItem,
+                            onFinishResizeGridItem = viewModel::onFinishResizeGridItem,
+                            onAddAppToHomePage = viewModel::onAddAppToHomePage,
+                            onRemoveHomeGridItem = viewModel::onRemoveHomeGridItem,
+                            onResizeHomeGridItem = viewModel::onResizeHomeGridItem,
+                            onMoveHomeGridItem = viewModel::onMoveHomeGridItem,
+                            onMoveHomeGridItemToPage = viewModel::onMoveHomeGridItemToPage,
+                            onUpdateHomeGridItemDisplayTarget = viewModel::onUpdateHomeGridItemDisplayTarget,
+                            onOpenEditWidgetStack = viewModel::onOpenEditWidgetStack,
                             onDismissEditWidgetStack = viewModel::onDismissEditWidgetStack,
                             onRemoveWidgetFromStack = viewModel::onRemoveWidgetFromStack,
                             onReorderWidgetsInStack = viewModel::onReorderWidgetsInStack,
                             onReconfigureWidget = { appWidgetId ->
                                 reconfigureWidget(appWidgetId)
                             },
-                            onUpdateWidgetStackHeight = viewModel::onUpdateWidgetStackHeight,
                             onUpdateWidgetStackDisplayTarget = viewModel::onUpdateWidgetStackDisplayTarget,
                             onUpdateWidgetStackPageIndex = viewModel::onUpdateWidgetStackPageIndex,
                             onDeleteWidgetStack = viewModel::onDeleteWidgetStack,
@@ -262,16 +219,19 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    fallbackPickerProviders?.let { providers ->
-                        FallbackWidgetPickerDialog(
-                            providers = providers,
-                            resolveLabel = { info ->
-                                launcherWidgetHost.resolveProviderLabel(info)
-                                    ?: info.provider.shortClassName
-                            },
-                            onSelect = { info ->
-                                fallbackPickerProviders = null
-                                val pending = viewModel.getPendingWidgetAdd() ?: return@FallbackWidgetPickerDialog
+                    if (uiState.isWidgetPickerOpen) {
+                        val pendingPageIndex = viewModel.getPendingWidgetAdd()?.pageIndex ?: 0
+                        val spec = HomeGridSpec.forPage(
+                            isMainHub = pendingPageIndex == 0,
+                            isWideLayout = isExpandedLayout,
+                        )
+                        GroupedWidgetPickerSheet(
+                            widgetHost = launcherWidgetHost,
+                            gridColumns = spec.columns,
+                            gridRows = spec.rows,
+                            onSelectWidget = { info ->
+                                val pending = viewModel.onSelectWidgetProvider(info)
+                                    ?: return@GroupedWidgetPickerSheet
                                 attemptBindWidget(
                                     appWidgetId = pending.appWidgetId,
                                     provider = info.provider,
@@ -279,7 +239,6 @@ class MainActivity : ComponentActivity() {
                                 )
                             },
                             onDismiss = {
-                                fallbackPickerProviders = null
                                 viewModel.onWidgetAddCancelled()
                             },
                         )
@@ -361,23 +320,6 @@ class MainActivity : ComponentActivity() {
 
             REQUEST_RECONFIGURE_WIDGET -> {
                 // AppWidgetHost receives updated RemoteViews automatically.
-            }
-        }
-    }
-
-    private fun startAddWidgetFlow(stackId: String?, pageIndex: Int) {
-        val request = viewModel.prepareAddWidget(stackId = stackId, pageIndex = pageIndex)
-        val pickIntent = launcherWidgetHost.buildPickIntent(request.appWidgetId)
-        try {
-            pickWidgetLauncher.launch(pickIntent)
-        } catch (_: ActivityNotFoundException) {
-            val providers = launcherWidgetHost.getInstalledProviders()
-                .sortedBy { launcherWidgetHost.resolveProviderLabel(it)?.lowercase().orEmpty() }
-            if (providers.isEmpty()) {
-                viewModel.onWidgetAddCancelled(request.appWidgetId)
-                Toast.makeText(this, "No widgets available on this device", Toast.LENGTH_SHORT).show()
-            } else {
-                fallbackPickerProviders = providers
             }
         }
     }

@@ -6,6 +6,7 @@ import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.HomeGridItem
 import com.broeski.launcher.data.model.NotificationStats
 import com.broeski.launcher.data.model.PinnedShortcutEntity
 import com.broeski.launcher.data.model.WidgetItemEntity
@@ -18,8 +19,9 @@ import com.broeski.launcher.data.model.WidgetStackEntity
         NotificationStats::class,
         WidgetStackEntity::class,
         WidgetItemEntity::class,
+        HomeGridItem::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 @TypeConverters(PolicyTypeConverters::class, WidgetTypeConverters::class)
@@ -28,6 +30,7 @@ abstract class LauncherDatabase : RoomDatabase() {
     abstract fun pinnedShortcutDao(): PinnedShortcutDao
     abstract fun notificationStatsDao(): NotificationStatsDao
     abstract fun widgetStackDao(): WidgetStackDao
+    abstract fun homeGridDao(): HomeGridDao
 
     companion object {
         const val DATABASE_NAME = "broeski_launcher.db"
@@ -97,6 +100,61 @@ abstract class LauncherDatabase : RoomDatabase() {
                 )
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS `index_widget_items_stackId` ON `widget_items` (`stackId`)",
+                )
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `home_grid_items` (
+                        `id` TEXT NOT NULL,
+                        `pageIndex` INTEGER NOT NULL,
+                        `itemType` TEXT NOT NULL,
+                        `packageOrStackId` TEXT NOT NULL,
+                        `cellX` INTEGER NOT NULL,
+                        `cellY` INTEGER NOT NULL,
+                        `spanX` INTEGER NOT NULL,
+                        `spanY` INTEGER NOT NULL,
+                        `displayTarget` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_home_grid_items_pageIndex` ON `home_grid_items` (`pageIndex`)",
+                )
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `home_grid_items` (
+                        `id`,
+                        `pageIndex`,
+                        `itemType`,
+                        `packageOrStackId`,
+                        `cellX`,
+                        `cellY`,
+                        `spanX`,
+                        `spanY`,
+                        `displayTarget`
+                    )
+                    SELECT
+                        'stack_' || `stackId`,
+                        `pageIndex`,
+                        'WIDGET_STACK',
+                        `stackId`,
+                        0,
+                        `sortOrder` * 2,
+                        4,
+                        CASE
+                            WHEN `heightDp` >= 320 THEN 4
+                            WHEN `heightDp` >= 230 THEN 3
+                            WHEN `heightDp` >= 140 THEN 2
+                            ELSE 1
+                        END,
+                        `displayTarget`
+                    FROM `widget_stacks`
+                    """.trimIndent(),
                 )
             }
         }

@@ -5,6 +5,8 @@ import androidx.compose.ui.text.font.FontFamily
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.AppShortcutItem
+import com.broeski.launcher.data.model.HomeGridItem
+import com.broeski.launcher.data.model.HomeGridItemUi
 import com.broeski.launcher.data.model.IconPackInfo
 import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.LauncherThemeConfig
@@ -18,6 +20,8 @@ data class AppContextMenuState(
     val app: AppInfo,
     val shortcuts: List<AppShortcutItem> = emptyList(),
     val isLoadingShortcuts: Boolean = false,
+    val homeGridItemId: String? = null,
+    val homeGridPageIndex: Int? = null,
 )
 
 @Immutable
@@ -56,6 +60,11 @@ data class LauncherUiState(
     val contextMenu: AppContextMenuState? = null,
     val widgetStacks: List<WidgetStackUi> = emptyList(),
     val editingWidgetStackId: String? = null,
+    val homeGridItems: List<HomeGridItem> = emptyList(),
+    val resolvedHomeGridItems: List<HomeGridItemUi> = emptyList(),
+    val resizingGridItemId: String? = null,
+    val widgetContextMenuGridItemId: String? = null,
+    val isWidgetPickerOpen: Boolean = false,
     val isOnboardingChecked: Boolean = false,
     val hasCompletedOnboarding: Boolean = false,
     val isOnboardingOpen: Boolean = false,
@@ -73,8 +82,21 @@ data class LauncherUiState(
     val activeWidgetStacks: List<WidgetStackUi>
         get() = widgetStacks.filter { it.displayTarget.matchesLayout(isExpandedLayout) }
 
+    val activeHomeGridItems: List<HomeGridItemUi>
+        get() = resolvedHomeGridItems.filter { it.displayTarget.matchesLayout(isExpandedLayout) }
+
     val editingWidgetStack: WidgetStackUi?
         get() = editingWidgetStackId?.let { id -> widgetStacks.firstOrNull { it.stackId == id } }
+
+    val editingWidgetStackGridItem: HomeGridItemUi?
+        get() = editingWidgetStackId?.let { id ->
+            resolvedHomeGridItems.firstOrNull { it.packageOrStackId == id }
+        }
+
+    val widgetContextMenuItem: HomeGridItemUi?
+        get() = widgetContextMenuGridItemId?.let { id ->
+            resolvedHomeGridItems.firstOrNull { it.id == id }
+        }
 
     val activeTheme: LauncherTheme
         get() = themeConfig.themeFor(isExpandedLayout)

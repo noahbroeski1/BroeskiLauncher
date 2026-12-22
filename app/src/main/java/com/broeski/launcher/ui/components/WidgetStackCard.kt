@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,7 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -49,18 +48,15 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.broeski.launcher.data.model.WidgetStackItemUi
 import com.broeski.launcher.data.model.WidgetStackUi
+import com.broeski.launcher.system.LauncherAppWidgetHostView
 import com.broeski.launcher.system.LauncherWidgetHost
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -68,10 +64,13 @@ import kotlinx.coroutines.launch
 fun WidgetStackCard(
     stack: WidgetStackUi,
     widgetHost: LauncherWidgetHost,
-    onEditStack: (WidgetStackUi) -> Unit,
+    targetWidthDp: Int,
+    targetHeightDp: Int,
+    onLongPressStack: () -> Unit,
     modifier: Modifier = Modifier,
+    isInteractionBlocked: Boolean = false,
 ) {
-    val currentOnEditStack by rememberUpdatedState(onEditStack)
+    val currentOnLongPress by rememberUpdatedState(onLongPressStack)
     val items = stack.items
     if (items.isEmpty()) return
 
@@ -89,12 +88,17 @@ fun WidgetStackCard(
 
     Surface(
         modifier = modifier
-            .fillMaxWidth()
-            .height(stack.heightDp.dp)
-            .pointerInput(stack.stackId) {
-                detectTapGestures(onLongPress = { currentOnEditStack(stack) })
-            },
-        shape = RoundedCornerShape(24.dp),
+            .fillMaxSize()
+            .then(
+                if (!isInteractionBlocked) {
+                    Modifier.pointerInput(stack.stackId) {
+                        detectTapGestures(onLongPress = { currentOnLongPress() })
+                    }
+                } else {
+                    Modifier
+                },
+            ),
+        shape = RoundedCornerShape(22.dp),
         color = Color.Black.copy(alpha = 0.24f),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
     ) {
@@ -102,7 +106,7 @@ fun WidgetStackCard(
             CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
                 HorizontalPager(
                     state = pagerState,
-                    userScrollEnabled = items.size > 1,
+                    userScrollEnabled = items.size > 1 && !isInteractionBlocked,
                     beyondViewportPageCount = 1,
                     key = { index -> items[index].appWidgetId },
                     modifier = Modifier
@@ -110,10 +114,14 @@ fun WidgetStackCard(
                         .nestedWidgetPagerConnection(),
                 ) { pageIndex ->
                     val item = items[pageIndex]
-                    WidgetStackPageContent(
-                        item = item,
+                    HostedAppWidgetView(
+                        appWidgetId = item.appWidgetId,
+                        label = item.label,
+                        targetWidthDp = targetWidthDp,
+                        targetHeightDp = targetHeightDp,
                         widgetHost = widgetHost,
-                        onLongPress = { currentOnEditStack(stack) },
+                        onLongPress = { currentOnLongPress() },
+                        isInteractionBlocked = isInteractionBlocked,
                     )
                 }
             }
@@ -126,9 +134,15 @@ fun WidgetStackCard(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 8.dp)
-                        .pointerInput(stack.stackId) {
-                            detectTapGestures(onLongPress = { currentOnEditStack(stack) })
-                        },
+                        .then(
+                            if (!isInteractionBlocked) {
+                                Modifier.pointerInput(stack.stackId) {
+                                    detectTapGestures(onLongPress = { currentOnLongPress() })
+                                }
+                            } else {
+                                Modifier
+                            },
+                        ),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -154,7 +168,7 @@ fun WidgetStackCard(
                                     .size(width = width, height = 5.dp)
                                     .clip(if (isSelected) RoundedCornerShape(3.dp) else CircleShape)
                                     .background(color)
-                                    .clickable {
+                                    .clickable(enabled = !isInteractionBlocked) {
                                         coroutineScope.launch {
                                             pagerState.animateScrollToPage(index)
                                         }
@@ -169,26 +183,28 @@ fun WidgetStackCard(
 }
 
 @Composable
-private fun WidgetStackPageContent(
-    item: WidgetStackItemUi,
+fun HostedAppWidgetView(
+    appWidgetId: Int,
+    label: String,
+    targetWidthDp: Int,
+    targetHeightDp: Int,
     widgetHost: LauncherWidgetHost,
     onLongPress: () -> Unit,
+    modifier: Modifier = Modifier,
+    isInteractionBlocked: Boolean = false,
 ) {
     val currentOnLongPress by rememberUpdatedState(onLongPress)
-    val density = LocalDensity.current
-    var measuredWidthPx by remember(item.appWidgetId) { mutableIntStateOf(0) }
-    var measuredHeightPx by remember(item.appWidgetId) { mutableIntStateOf(0) }
-
-    val providerInfo = remember(item.appWidgetId, item.isAvailable) {
-        widgetHost.getAppWidgetInfo(item.appWidgetId)
+    var lastSentSize by remember(appWidgetId) { mutableStateOf(0 to 0) }
+    val providerInfo = remember(appWidgetId) {
+        widgetHost.getAppWidgetInfo(appWidgetId)
     }
 
     if (providerInfo == null) {
         Column(
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxSize()
-                .clickable { currentOnLongPress() }
-                .padding(20.dp),
+                .clickable(enabled = !isInteractionBlocked) { currentOnLongPress() }
+                .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -198,17 +214,17 @@ private fun WidgetStackPageContent(
                 tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
                 modifier = Modifier.size(22.dp),
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = "Widget unavailable",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium,
                 color = Color.White,
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = "${item.label} • Tap to edit stack",
-                style = MaterialTheme.typography.bodySmall,
+                text = "$label • Long-press to manage",
+                style = MaterialTheme.typography.labelSmall,
                 color = Color.White.copy(alpha = 0.65f),
                 textAlign = TextAlign.Center,
             )
@@ -217,29 +233,23 @@ private fun WidgetStackPageContent(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .onSizeChanged { size ->
-                measuredWidthPx = size.width
-                measuredHeightPx = size.height
-            },
+        modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                widgetHost.createHostView(ctx, item.appWidgetId)?.apply {
-                    this.onLongPress = { currentOnLongPress() }
+                widgetHost.createHostView(ctx, appWidgetId)?.apply {
+                    this.onLongPress = if (isInteractionBlocked) null else ({ currentOnLongPress() })
                 } ?: android.view.View(ctx)
             },
             update = { view ->
-                val hostView = view as? com.broeski.launcher.system.LauncherAppWidgetHostView
-                    ?: return@AndroidView
-                hostView.onLongPress = { currentOnLongPress() }
-                if (measuredWidthPx > 0 && measuredHeightPx > 0) {
-                    val widthDp = (measuredWidthPx / density.density).roundToInt()
-                    val heightDp = (measuredHeightPx / density.density).roundToInt()
-                    widgetHost.updateWidgetSize(hostView, widthDp, heightDp)
+                val hostView = view as? LauncherAppWidgetHostView ?: return@AndroidView
+                hostView.onLongPress = if (isInteractionBlocked) null else ({ currentOnLongPress() })
+                val nextSize = targetWidthDp to targetHeightDp
+                if (targetWidthDp > 0 && targetHeightDp > 0 && nextSize != lastSentSize) {
+                    lastSentSize = nextSize
+                    widgetHost.updateWidgetSize(hostView, targetWidthDp, targetHeightDp)
                 }
             },
         )

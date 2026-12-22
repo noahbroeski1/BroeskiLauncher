@@ -1,6 +1,5 @@
 package com.broeski.launcher.ui.components
 
-import android.appwidget.AppWidgetProviderInfo
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,13 +12,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +25,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Settings
@@ -38,15 +35,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,10 +50,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.broeski.launcher.data.model.HomePageConfig
 import com.broeski.launcher.data.model.WidgetDisplayTarget
-import com.broeski.launcher.data.model.WidgetStackEntity
 import com.broeski.launcher.data.model.WidgetStackItemUi
 import com.broeski.launcher.data.model.WidgetStackUi
-import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -72,15 +63,12 @@ fun EditWidgetStackDialog(
     onRemoveWidget: (Int) -> Unit,
     onReorderWidgets: (List<Int>) -> Unit,
     onReconfigureWidget: (Int) -> Unit,
-    onUpdateHeight: (Int) -> Unit,
     onUpdateDisplayTarget: (WidgetDisplayTarget) -> Unit,
     onUpdatePageIndex: (Int) -> Unit,
     onDeleteStack: () -> Unit,
+    gridSpanLabel: String? = null,
+    onStartResize: (() -> Unit)? = null,
 ) {
-    var heightDraft by remember(stack.stackId, stack.heightDp) {
-        mutableFloatStateOf(stack.heightDp.toFloat())
-    }
-
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier
@@ -196,41 +184,28 @@ fun EditWidgetStackDialog(
                 Spacer(modifier = Modifier.height(12.dp))
                 HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
 
-                // Height slider
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                // 2D Grid Resize action
+                if (onStartResize != null) {
+                    OutlinedButton(
+                        onClick = onStartResize,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
                     ) {
-                        Text(
-                            text = "Stack Height",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White,
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
                         )
-                        Text(
-                            text = "${(heightDraft / 10f).roundToInt() * 10} dp",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        val label = if (!gridSpanLabel.isNullOrBlank()) {
+                            "Resize on Grid ($gridSpanLabel)"
+                        } else {
+                            "Resize on Grid"
+                        }
+                        Text(label)
                     }
-                    Slider(
-                        value = heightDraft,
-                        onValueChange = { heightDraft = it },
-                        onValueChangeFinished = {
-                            val rounded = ((heightDraft / 10f).roundToInt() * 10).coerceIn(
-                                WidgetStackEntity.MIN_HEIGHT_DP,
-                                WidgetStackEntity.MAX_HEIGHT_DP,
-                            )
-                            heightDraft = rounded.toFloat()
-                            onUpdateHeight(rounded)
-                        },
-                        valueRange = WidgetStackEntity.MIN_HEIGHT_DP.toFloat()..WidgetStackEntity.MAX_HEIGHT_DP.toFloat(),
-                    )
                 }
 
                 // Display target selector
@@ -478,100 +453,6 @@ private fun StackSelectionChip(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-    }
-}
-
-@Composable
-fun FallbackWidgetPickerDialog(
-    providers: List<AppWidgetProviderInfo>,
-    resolveLabel: (AppWidgetProviderInfo) -> String,
-    onSelect: (AppWidgetProviderInfo) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 420.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = Color(0xF51A1C24),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-            tonalElevation = 8.dp,
-        ) {
-            Column(modifier = Modifier.padding(vertical = 14.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "Choose a Widget",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                    )
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close",
-                            tint = Color.White.copy(alpha = 0.78f),
-                        )
-                    }
-                }
-                HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
-                if (providers.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "No app widgets available on this device.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.7f),
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 420.dp)
-                            .padding(vertical = 6.dp),
-                    ) {
-                        items(
-                            items = providers,
-                            key = { "${it.provider.flattenToShortString()}_${it.profile}" },
-                        ) { info ->
-                            val label = resolveLabel(info)
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onSelect(info) }
-                                    .padding(horizontal = 18.dp, vertical = 12.dp),
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = info.provider.packageName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.55f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }

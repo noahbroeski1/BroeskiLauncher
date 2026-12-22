@@ -67,6 +67,10 @@ fun AppListPage(
     searchFocusNonce: Int = 0,
     isSearchFocusAllowed: Boolean = true,
     onRequestSearchFocus: () -> Unit = {},
+    onAppDragStart: ((AppInfo, Offset) -> Unit)? = null,
+    onAppDragMove: ((Offset) -> Unit)? = null,
+    onAppDragEnd: (() -> Unit)? = null,
+    onAppDragCancel: (() -> Unit)? = null,
 ) {
     val scrollbarOnLeft = activeTheme.scrollbarSide == ScrollbarSide.LEFT
     val listScrollbarPadding = if (scrollbarOnLeft) {
@@ -168,6 +172,10 @@ fun AppListPage(
                         onLaunchApp = onLaunchApp,
                         onAppLongClick = onAppLongClick,
                         onSwipeDown = onSwipeDown,
+                        onAppDragStart = onAppDragStart,
+                        onAppDragMove = onAppDragMove,
+                        onAppDragEnd = onAppDragEnd,
+                        onAppDragCancel = onAppDragCancel,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -183,6 +191,10 @@ fun AppListPage(
                         onAppLongClick = onAppLongClick,
                         onOpenSettings = onOpenSettings,
                         onSwipeDown = onSwipeDown,
+                        onAppDragStart = onAppDragStart,
+                        onAppDragMove = onAppDragMove,
+                        onAppDragEnd = onAppDragEnd,
+                        onAppDragCancel = onAppDragCancel,
                         modifier = Modifier
                             .fillMaxSize()
                             .then(listScrollbarPadding),
@@ -234,6 +246,10 @@ private fun AlphabeticalAppList(
     searchFocusNonce: Int = 0,
     isSearchFocusAllowed: Boolean = true,
     onRequestSearchFocus: () -> Unit = {},
+    onAppDragStart: ((AppInfo, Offset) -> Unit)? = null,
+    onAppDragMove: ((Offset) -> Unit)? = null,
+    onAppDragEnd: (() -> Unit)? = null,
+    onAppDragCancel: (() -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
     val textAlign = activeTheme.textAlignment.toTextAlign()
@@ -318,6 +334,10 @@ private fun AlphabeticalAppList(
                         usageBadge = resolveUsageBadge(item.app),
                         onClick = { onLaunchApp(item.app) },
                         onLongClick = { onAppLongClick(item.app) },
+                        onDragStart = onAppDragStart,
+                        onDragMove = onAppDragMove,
+                        onDragEnd = onAppDragEnd,
+                        onDragCancel = onAppDragCancel,
                     )
                 }
             }
@@ -336,6 +356,10 @@ private fun SearchResultsList(
     onAppLongClick: (AppInfo) -> Unit,
     onSwipeDown: () -> Unit,
     modifier: Modifier = Modifier,
+    onAppDragStart: ((AppInfo, Offset) -> Unit)? = null,
+    onAppDragMove: ((Offset) -> Unit)? = null,
+    onAppDragEnd: (() -> Unit)? = null,
+    onAppDragCancel: (() -> Unit)? = null,
 ) {
     if (apps.isEmpty()) {
         Box(
@@ -375,6 +399,10 @@ private fun SearchResultsList(
                 usageBadge = resolveUsageBadge(app),
                 onClick = { onLaunchApp(app) },
                 onLongClick = { onAppLongClick(app) },
+                onDragStart = onAppDragStart,
+                onDragMove = onAppDragMove,
+                onDragEnd = onAppDragEnd,
+                onDragCancel = onAppDragCancel,
             )
         }
     }
