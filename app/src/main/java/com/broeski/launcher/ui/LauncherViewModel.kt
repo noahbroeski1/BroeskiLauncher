@@ -1357,12 +1357,36 @@ class LauncherViewModel @Inject constructor(
         }
     }
 
+    fun onSetDefaultHomePage(pageIndex: Int) {
+        updateEditingTheme { theme ->
+            theme.copy(defaultHomePageIndex = pageIndex)
+        }
+    }
+
+    fun onToggleDailyUsageBadges(enabled: Boolean) {
+        updateEditingTheme { theme ->
+            theme.copy(showDailyUsageBadges = enabled)
+        }
+    }
+
     fun onRemoveWidgetPage(pageId: String) {
         updateEditingTheme { theme ->
+            val removedIndex = theme.homePages.indexOfFirst {
+                it.type == HomePageType.WIDGET_PAGE && it.id == pageId
+            }
+            if (removedIndex < 0) return@updateEditingTheme theme
             val updated = theme.homePages.filterNot {
                 it.type == HomePageType.WIDGET_PAGE && it.id == pageId
             }
-            theme.copy(homePages = updated)
+            val nextDefault = if (removedIndex < theme.defaultHomePageIndex) {
+                theme.defaultHomePageIndex - 1
+            } else {
+                theme.defaultHomePageIndex
+            }
+            theme.copy(
+                homePages = updated,
+                defaultHomePageIndex = nextDefault,
+            )
         }
     }
 
@@ -1378,7 +1402,15 @@ class LauncherViewModel @Inject constructor(
             val temp = pages[index]
             pages[index] = pages[targetIndex]
             pages[targetIndex] = temp
-            theme.copy(homePages = pages)
+            val nextDefault = when (theme.defaultHomePageIndex) {
+                index -> targetIndex
+                targetIndex -> index
+                else -> theme.defaultHomePageIndex
+            }
+            theme.copy(
+                homePages = pages,
+                defaultHomePageIndex = nextDefault,
+            )
         }
     }
 

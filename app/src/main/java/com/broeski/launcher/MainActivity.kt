@@ -171,12 +171,16 @@ class MainActivity : ComponentActivity() {
                                         useActiveLayout = false,
                                     )
                                 },
+                                onSetDefaultHomePage = viewModel::onSetDefaultHomePage,
                                 onAddWidgetPage = viewModel::onAddWidgetPage,
                                 onRemoveWidgetPage = viewModel::onRemoveWidgetPage,
                                 onMoveWidgetPage = viewModel::onMoveWidgetPage,
                                 onSetExtraWidgetPageCount = viewModel::onSetExtraWidgetPageCount,
                                 onOpenAccessibilitySettings = viewModel::onOpenAccessibilitySettings,
                                 onOpenNotificationListenerSettings = viewModel::onOpenNotificationListenerSettings,
+                                onTurnOffPromoChannel = viewModel::onTurnOffPromoChannel,
+                                onKeepPromoChannel = viewModel::onKeepPromoChannel,
+                                onToggleDailyUsageBadges = viewModel::onToggleDailyUsageBadges,
                                 onUpdateAppOverride = { appKey, customLabel, isHidden, isPinnedFavorite ->
                                     viewModel.onUpdateAppOverride(
                                         appKey = appKey,

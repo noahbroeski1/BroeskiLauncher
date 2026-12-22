@@ -93,7 +93,7 @@ data class LauncherUiState(
     ),
 ) {
     fun restrictedUsageBadgeFor(app: AppInfo): String? {
-        if (!isUsageAccessGranted || app.isPinnedShortcut) return null
+        if (!activeTheme.showDailyUsageBadges || !isUsageAccessGranted || app.isPinnedShortcut) return null
         if (appPolicies[app.policyKey]?.isRestricted != true) return null
         val millis = todayUsageMillisByPackage[app.packageName] ?: return null
         return UsageStatsHelper.formatDurationPill(millis)

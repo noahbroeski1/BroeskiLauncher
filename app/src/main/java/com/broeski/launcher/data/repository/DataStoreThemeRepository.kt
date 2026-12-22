@@ -155,6 +155,8 @@ class DataStoreThemeRepository @Inject constructor(
                     "drawerSortMode",
                     "dockConfig",
                     "customIconPack",
+                    "defaultHomePageIndex",
+                    "showDailyUsageBadges",
                 )
 
                 val isConfigPayload = rootObject.keys.any { it in configKeys }

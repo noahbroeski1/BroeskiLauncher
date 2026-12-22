@@ -243,8 +243,12 @@ fun LauncherScreen(
     ) {
         when (windowSizeClass.widthSizeClass) {
             WindowWidthSizeClass.Expanded -> {
+                val defaultHomePageIndex = activeTheme.defaultHomePageIndex.coerceIn(
+                    0,
+                    (homePages.size - 1).coerceAtLeast(0),
+                )
                 val pagerState = rememberPagerState(
-                    initialPage = 0,
+                    initialPage = defaultHomePageIndex,
                     pageCount = { homePages.size },
                 )
                 val activeHomePage = pagerState.currentPage.coerceIn(0, (homePages.size - 1).coerceAtLeast(0))
@@ -260,9 +264,9 @@ fun LauncherScreen(
                     }
                 }
 
-                LaunchedEffect(uiState.homeResetNonce) {
-                    if (uiState.homeResetNonce > 0 && pagerState.currentPage != 0) {
-                        pagerState.animateScrollToPage(0)
+                LaunchedEffect(uiState.homeResetNonce, defaultHomePageIndex) {
+                    if (uiState.homeResetNonce > 0 && pagerState.currentPage != defaultHomePageIndex) {
+                        pagerState.animateScrollToPage(defaultHomePageIndex)
                     }
                 }
 
@@ -272,8 +276,8 @@ fun LauncherScreen(
                     when {
                         uiState.resizingGridItemId != null -> onFinishResizeGridItem()
                         uiState.isSearching -> onClearSearch()
-                        pagerState.currentPage != 0 || pagerState.targetPage != 0 -> {
-                            coroutineScope.launch { pagerState.animateScrollToPage(0) }
+                        pagerState.currentPage != defaultHomePageIndex || pagerState.targetPage != defaultHomePageIndex -> {
+                            coroutineScope.launch { pagerState.animateScrollToPage(defaultHomePageIndex) }
                         }
                     }
                 }
@@ -461,8 +465,12 @@ fun LauncherScreen(
                 val isMedium = windowSizeClass.widthSizeClass == WindowWidthSizeClass.Medium
                 val appListPageIndex = homePages.size
                 val totalPages = homePages.size + 1
+                val defaultHomePageIndex = activeTheme.defaultHomePageIndex.coerceIn(
+                    0,
+                    (homePages.size - 1).coerceAtLeast(0),
+                )
                 val pagerState = rememberPagerState(
-                    initialPage = 0,
+                    initialPage = defaultHomePageIndex,
                     pageCount = { totalPages },
                 )
                 val activeHomePage = pagerState.currentPage.coerceIn(0, (homePages.size - 1).coerceAtLeast(0))
@@ -499,9 +507,9 @@ fun LauncherScreen(
                     }
                 }
 
-                LaunchedEffect(uiState.homeResetNonce) {
-                    if (uiState.homeResetNonce > 0 && pagerState.currentPage != 0) {
-                        pagerState.animateScrollToPage(0)
+                LaunchedEffect(uiState.homeResetNonce, defaultHomePageIndex) {
+                    if (uiState.homeResetNonce > 0 && pagerState.currentPage != defaultHomePageIndex) {
+                        pagerState.animateScrollToPage(defaultHomePageIndex)
                     }
                 }
 
@@ -518,8 +526,8 @@ fun LauncherScreen(
                     when {
                         uiState.resizingGridItemId != null -> onFinishResizeGridItem()
                         uiState.isSearching -> onClearSearch()
-                        pagerState.currentPage != 0 || pagerState.targetPage != 0 -> {
-                            coroutineScope.launch { pagerState.animateScrollToPage(0) }
+                        pagerState.currentPage != defaultHomePageIndex || pagerState.targetPage != defaultHomePageIndex -> {
+                            coroutineScope.launch { pagerState.animateScrollToPage(defaultHomePageIndex) }
                         }
                     }
                 }

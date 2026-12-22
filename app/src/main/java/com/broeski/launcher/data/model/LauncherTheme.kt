@@ -142,6 +142,8 @@ data class LauncherTheme(
     val drawerSortMode: DrawerSortMode = DrawerSortMode.ALPHABETICAL,
     val dockConfig: DockConfig = DockConfig(),
     val customIconPack: CustomIconPackConfig = CustomIconPackConfig(),
+    val defaultHomePageIndex: Int = 0,
+    val showDailyUsageBadges: Boolean = true,
 ) {
     fun sanitized(): LauncherTheme {
         val cleanedOverrides = buildMap {
@@ -190,15 +192,17 @@ data class LauncherTheme(
             widgetCounter++
         }
 
+        val finalHomePages = listOf(normalizedMainHub) + cleanedWidgetPages
         val cleanedDockConfig = dockConfig.sanitized()
         return copy(
             rowSpacingDp = rowSpacingDp.coerceIn(MIN_ROW_SPACING_DP, MAX_ROW_SPACING_DP),
             iconPackPackageName = iconPackPackageName?.trim()?.takeIf { it.isNotEmpty() },
             appOverrides = cleanedOverrides,
-            homePages = listOf(normalizedMainHub) + cleanedWidgetPages,
+            homePages = finalHomePages,
             dockConfig = cleanedDockConfig,
             showHomeDock = cleanedDockConfig.isEnabled,
             customIconPack = customIconPack.sanitized(),
+            defaultHomePageIndex = defaultHomePageIndex.coerceIn(0, (finalHomePages.size - 1).coerceAtLeast(0)),
         )
     }
 
