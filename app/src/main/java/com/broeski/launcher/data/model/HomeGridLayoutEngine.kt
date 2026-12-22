@@ -17,6 +17,23 @@ data class WidgetSpanBounds(
     val defaultSpanY: Int,
 )
 
+enum class GridDropStatus {
+    VALID_OPEN,
+    VALID_SWAP,
+    COLLISION,
+}
+
+@Immutable
+data class GridDropPreview(
+    val pageId: String,
+    val cellX: Int,
+    val cellY: Int,
+    val spanX: Int,
+    val spanY: Int,
+    val status: GridDropStatus,
+    val swapTargetItemId: String? = null,
+)
+
 object HomeGridLayoutEngine {
 
     fun computeWidgetSpanBounds(
@@ -236,6 +253,115 @@ object HomeGridLayoutEngine {
             }
         }
         return bestCell ?: (0 to maxBottom)
+    }
+
+    fun evaluateDropTarget(
+        draggedItem: HomeGridItemUi,
+        targetPageId: String,
+        targetPageItems: List<HomeGridItemUi>,
+        targetCellX: Int,
+        targetCellY: Int,
+        columns: Int,
+        maxRows: Int,
+    ): GridDropPreview {
+        val safeCols = columns.coerceAtLeast(1)
+        val effSpanX = draggedItem.spanX.coerceIn(1, safeCols)
+        val effSpanY = draggedItem.spanY.coerceAtLeast(1)
+        val clampedX = targetCellX.coerceIn(0, (safeCols - effSpanX).coerceAtLeast(0))
+        val clampedY = if (maxRows > 0) {
+            targetCellY.coerceIn(0, (maxRows - effSpanY).coerceAtLeast(0))
+        } else {
+            targetCellY.coerceAtLeast(0)
+        }
+
+        val colliding = targetPageItems.filter { other ->
+            if (other.id == draggedItem.id) return@filter false
+            val otherSpanX = other.spanX.coerceIn(1, safeCols)
+            val otherSpanY = other.spanY.coerceAtLeast(1)
+            val otherCellX = other.cellX.coerceIn(0, (safeCols - otherSpanX).coerceAtLeast(0))
+            val otherCellY = other.cellY.coerceAtLeast(0)
+            rectsOverlap(
+                clampedX, clampedY, effSpanX, effSpanY,
+                otherCellX, otherCellY, otherSpanX, otherSpanY,
+            )
+        }
+
+        if (colliding.isEmpty()) {
+            return GridDropPreview(
+                pageId = targetPageId,
+                cellX = clampedX,
+                cellY = clampedY,
+                spanX = effSpanX,
+                spanY = effSpanY,
+                status = GridDropStatus.VALID_OPEN,
+            )
+        }
+
+        val isDraggedIcon = effSpanX == 1 && effSpanY == 1 &&
+            (draggedItem.itemType == HomeGridItemType.APP || draggedItem.itemType == HomeGridItemType.SHORTCUT)
+        if (isDraggedIcon && colliding.size == 1) {
+            val other = colliding.first()
+            val isOtherIcon = other.spanX == 1 && other.spanY == 1 &&
+                (other.itemType == HomeGridItemType.APP || other.itemType == HomeGridItemType.SHORTCUT)
+            if (isOtherIcon) {
+                return GridDropPreview(
+                    pageId = targetPageId,
+                    cellX = clampedX,
+                    cellY = clampedY,
+                    spanX = effSpanX,
+                    spanY = effSpanY,
+                    status = GridDropStatus.VALID_SWAP,
+                    swapTargetItemId = other.id,
+                )
+            }
+        }
+
+        return GridDropPreview(
+            pageId = targetPageId,
+            cellX = clampedX,
+            cellY = clampedY,
+            spanX = effSpanX,
+            spanY = effSpanY,
+            status = GridDropStatus.COLLISION,
+        )
+    }
+
+    fun resolveTapTargetCell(
+        draggedItem: HomeGridItemUi,
+        targetPageId: String,
+        targetPageItems: List<HomeGridItemUi>,
+        tapCellX: Int,
+        tapCellY: Int,
+        columns: Int,
+        maxRows: Int,
+    ): GridDropPreview {
+        val initial = evaluateDropTarget(
+            draggedItem = draggedItem,
+            targetPageId = targetPageId,
+            targetPageItems = targetPageItems,
+            targetCellX = tapCellX,
+            targetCellY = tapCellY,
+            columns = columns,
+            maxRows = maxRows,
+        )
+        if (initial.status != GridDropStatus.COLLISION) return initial
+
+        val safeCols = columns.coerceAtLeast(1)
+        val effSpanX = draggedItem.spanX.coerceIn(1, safeCols)
+        val effSpanY = draggedItem.spanY.coerceAtLeast(1)
+        if (effSpanX > 1 || effSpanY > 1) {
+            val centered = evaluateDropTarget(
+                draggedItem = draggedItem,
+                targetPageId = targetPageId,
+                targetPageItems = targetPageItems,
+                targetCellX = tapCellX - effSpanX / 2,
+                targetCellY = tapCellY - effSpanY / 2,
+                columns = columns,
+                maxRows = maxRows,
+            )
+            if (centered.status != GridDropStatus.COLLISION) return centered
+        }
+        return initial
     }
 
     fun spanToWidgetSizeDp(

@@ -54,6 +54,18 @@ interface HomeGridRepository {
         spanY: Int,
     )
 
+    suspend fun moveItem(
+        id: String,
+        targetPageId: String,
+        cellX: Int,
+        cellY: Int,
+    )
+
+    suspend fun swapItems(
+        firstId: String,
+        secondId: String,
+    )
+
     suspend fun moveItemToPage(
         id: String,
         targetPageId: String,

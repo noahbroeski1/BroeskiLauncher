@@ -202,12 +202,16 @@ class LauncherViewModel @Inject constructor(
                     val nextResizingId = state.resizingGridItemId?.takeIf { id ->
                         gridItems.any { it.id == id }
                     }
+                    val nextMovingId = state.movingGridItemId?.takeIf { id ->
+                        gridItems.any { it.id == id }
+                    }
                     val nextWidgetMenuId = state.widgetContextMenuGridItemId?.takeIf { id ->
                         gridItems.any { it.id == id }
                     }
                     state.copy(
                         homeGridItems = gridItems,
                         resizingGridItemId = nextResizingId,
+                        movingGridItemId = nextMovingId,
                         widgetContextMenuGridItemId = nextWidgetMenuId,
                         resolvedHomeGridItems = resolveHomeGridItems(
                             gridItems = gridItems,
@@ -617,6 +621,7 @@ class LauncherViewModel @Inject constructor(
                 contextMenu = null,
                 editingWidgetStackId = null,
                 resizingGridItemId = null,
+                movingGridItemId = null,
                 widgetContextMenuGridItemId = null,
                 isWidgetPickerOpen = false,
                 searchQuery = "",
@@ -859,6 +864,7 @@ class LauncherViewModel @Inject constructor(
             val resolvedDockIndex = dockIndex ?: state.dockApps.indexOfFirst { it.appKey == app.appKey }
                 .takeIf { it >= 0 }
             state.copy(
+                movingGridItemId = null,
                 contextMenu = AppContextMenuState(
                     app = app,
                     shortcuts = emptyList(),
@@ -1619,6 +1625,7 @@ class LauncherViewModel @Inject constructor(
             it.copy(
                 widgetContextMenuGridItemId = null,
                 resizingGridItemId = null,
+                movingGridItemId = null,
                 editingWidgetStackId = stackId,
             )
         }
@@ -1634,6 +1641,7 @@ class LauncherViewModel @Inject constructor(
             it.copy(
                 contextMenu = null,
                 resizingGridItemId = null,
+                movingGridItemId = null,
                 widgetContextMenuGridItemId = gridItemId,
             )
         }
@@ -1643,6 +1651,19 @@ class LauncherViewModel @Inject constructor(
         _uiState.update { it.copy(widgetContextMenuGridItemId = null) }
     }
 
+    fun onDismissMenusForDrag() {
+        _uiState.update { state ->
+            if (state.contextMenu == null && state.widgetContextMenuGridItemId == null) {
+                state
+            } else {
+                state.copy(
+                    contextMenu = null,
+                    widgetContextMenuGridItemId = null,
+                )
+            }
+        }
+    }
+
     fun onStartResizeGridItem(gridItemId: String) {
         if (_uiState.value.activeChallenge != null) return
         _uiState.update {
@@ -1650,6 +1671,7 @@ class LauncherViewModel @Inject constructor(
                 contextMenu = null,
                 widgetContextMenuGridItemId = null,
                 editingWidgetStackId = null,
+                movingGridItemId = null,
                 resizingGridItemId = gridItemId,
             )
         }
@@ -1657,6 +1679,23 @@ class LauncherViewModel @Inject constructor(
 
     fun onFinishResizeGridItem() {
         _uiState.update { it.copy(resizingGridItemId = null) }
+    }
+
+    fun onStartMoveGridItem(gridItemId: String) {
+        if (_uiState.value.activeChallenge != null) return
+        _uiState.update {
+            it.copy(
+                contextMenu = null,
+                widgetContextMenuGridItemId = null,
+                editingWidgetStackId = null,
+                resizingGridItemId = null,
+                movingGridItemId = gridItemId,
+            )
+        }
+    }
+
+    fun onFinishMoveGridItem() {
+        _uiState.update { it.copy(movingGridItemId = null) }
     }
 
     fun onAddAppToHomePage(
@@ -1688,6 +1727,7 @@ class LauncherViewModel @Inject constructor(
                 contextMenu = if (state.contextMenu?.homeGridItemId == gridItemId) null else state.contextMenu,
                 widgetContextMenuGridItemId = if (state.widgetContextMenuGridItemId == gridItemId) null else state.widgetContextMenuGridItemId,
                 resizingGridItemId = if (state.resizingGridItemId == gridItemId) null else state.resizingGridItemId,
+                movingGridItemId = if (state.movingGridItemId == gridItemId) null else state.movingGridItemId,
             )
         }
         viewModelScope.launch {
@@ -1709,17 +1749,39 @@ class LauncherViewModel @Inject constructor(
 
     fun onMoveHomeGridItem(
         gridItemId: String,
+        targetPageId: String,
         cellX: Int,
         cellY: Int,
     ) {
-        val existing = _uiState.value.homeGridItems.firstOrNull { it.id == gridItemId } ?: return
+        val state = _uiState.value
+        val existing = state.homeGridItems.firstOrNull { it.id == gridItemId } ?: return
+        if (!existing.displayTarget.matchesLayout(state.isExpandedLayout)) return
         viewModelScope.launch {
-            homeGridRepository.updateItemGeometry(
+            homeGridRepository.moveItem(
                 id = gridItemId,
+                targetPageId = targetPageId,
                 cellX = cellX,
                 cellY = cellY,
-                spanX = existing.spanX,
-                spanY = existing.spanY,
+            )
+        }
+    }
+
+    fun onSwapHomeGridItems(
+        firstGridItemId: String,
+        secondGridItemId: String,
+    ) {
+        val state = _uiState.value
+        val first = state.homeGridItems.firstOrNull { it.id == firstGridItemId } ?: return
+        val second = state.homeGridItems.firstOrNull { it.id == secondGridItemId } ?: return
+        if (!first.displayTarget.matchesLayout(state.isExpandedLayout) ||
+            !second.displayTarget.matchesLayout(state.isExpandedLayout)
+        ) {
+            return
+        }
+        viewModelScope.launch {
+            homeGridRepository.swapItems(
+                firstId = firstGridItemId,
+                secondId = secondGridItemId,
             )
         }
     }
@@ -1785,6 +1847,7 @@ class LauncherViewModel @Inject constructor(
                 widgetContextMenuGridItemId = null,
                 editingWidgetStackId = null,
                 resizingGridItemId = null,
+                movingGridItemId = null,
                 isWidgetPickerOpen = true,
             )
         }

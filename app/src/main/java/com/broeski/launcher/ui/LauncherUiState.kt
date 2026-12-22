@@ -72,6 +72,7 @@ data class LauncherUiState(
     val homeGridItems: List<HomeGridItem> = emptyList(),
     val resolvedHomeGridItems: List<HomeGridItemUi> = emptyList(),
     val resizingGridItemId: String? = null,
+    val movingGridItemId: String? = null,
     val widgetContextMenuGridItemId: String? = null,
     val isWidgetPickerOpen: Boolean = false,
     val isOnboardingChecked: Boolean = false,
@@ -117,6 +118,11 @@ data class LauncherUiState(
     val widgetContextMenuItem: HomeGridItemUi?
         get() = widgetContextMenuGridItemId?.let { id ->
             resolvedHomeGridItems.firstOrNull { it.id == id }
+        }
+
+    val movingGridItem: HomeGridItemUi?
+        get() = movingGridItemId?.let { id ->
+            activeHomeGridItems.firstOrNull { it.id == id }
         }
 
     val activeTheme: LauncherTheme

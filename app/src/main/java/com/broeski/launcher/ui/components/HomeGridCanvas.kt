@@ -1,10 +1,13 @@
 package com.broeski.launcher.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -49,9 +52,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -66,6 +74,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.GridDropPreview
+import com.broeski.launcher.data.model.GridDropStatus
 import com.broeski.launcher.data.model.HomeGridItemType
 import com.broeski.launcher.data.model.HomeGridItemUi
 import com.broeski.launcher.data.model.HomeGridLayoutEngine
@@ -73,6 +83,7 @@ import com.broeski.launcher.data.model.HomeGridSpec
 import com.broeski.launcher.data.model.IconStyle
 import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.system.LauncherWidgetHost
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -85,6 +96,72 @@ data class HomeGridDropMetrics(
     val cellHeightPx: Float,
 )
 
+data class ActiveGridDragState(
+    val item: HomeGridItemUi,
+    val startRootPosition: Offset,
+    val currentRootPosition: Offset,
+    val itemBoundsInRoot: Rect,
+    val startedFromMoveMode: Boolean,
+) {
+    val translation: Offset
+        get() = currentRootPosition - startRootPosition
+
+    val fingerOffsetFromItemCenter: Offset
+        get() = startRootPosition - itemBoundsInRoot.center
+}
+
+val MoveGridIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "MoveGridIcon",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.White)) {
+            moveTo(10f, 9f)
+            horizontalLineTo(14f)
+            verticalLineTo(6f)
+            horizontalLineTo(17f)
+            lineTo(12f, 1f)
+            lineTo(7f, 6f)
+            horizontalLineTo(10f)
+            verticalLineTo(9f)
+            close()
+
+            moveTo(9f, 10f)
+            horizontalLineTo(6f)
+            verticalLineTo(7f)
+            lineTo(1f, 12f)
+            lineTo(6f, 17f)
+            verticalLineTo(14f)
+            horizontalLineTo(9f)
+            verticalLineTo(10f)
+            close()
+
+            moveTo(23f, 12f)
+            lineTo(18f, 7f)
+            verticalLineTo(10f)
+            horizontalLineTo(15f)
+            verticalLineTo(14f)
+            horizontalLineTo(18f)
+            verticalLineTo(17f)
+            lineTo(23f, 12f)
+            close()
+
+            moveTo(14f, 15f)
+            horizontalLineTo(10f)
+            verticalLineTo(18f)
+            horizontalLineTo(7f)
+            lineTo(12f, 23f)
+            lineTo(17f, 18f)
+            horizontalLineTo(14f)
+            verticalLineTo(15f)
+            close()
+        }
+    }.build()
+}
+
 @Composable
 fun HomeGridCanvas(
     pageId: String,
@@ -95,40 +172,65 @@ fun HomeGridCanvas(
     appPolicies: Map<String, AppPolicy>,
     resolveUsageBadge: (AppInfo) -> String?,
     resizingGridItemId: String?,
+    movingGridItem: HomeGridItemUi?,
+    activeGridDrag: ActiveGridDragState?,
+    dropPreview: GridDropPreview?,
+    isActiveHubPage: Boolean,
     hoveredDropCell: Pair<Int, Int>?,
     isDraggingExternalApp: Boolean,
     onGridMetricsChanged: (HomeGridDropMetrics) -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
     onOpenAppGridContextMenu: (HomeGridItemUi, AppInfo) -> Unit,
     onOpenWidgetContextMenu: (HomeGridItemUi) -> Unit,
+    onDirectDragStart: (
+        item: HomeGridItemUi,
+        startRootPos: Offset,
+        currentRootPos: Offset,
+        itemBoundsInRoot: Rect,
+        startedFromMoveMode: Boolean,
+    ) -> Unit,
+    onDirectDragMove: (currentRootPos: Offset) -> Unit,
+    onDirectDragEnd: () -> Unit,
+    onDirectDragCancel: () -> Unit,
+    onMoveModeTapCell: (cellX: Int, cellY: Int) -> Unit,
     onResizeItem: (gridItemId: String, cellX: Int, cellY: Int, spanX: Int, spanY: Int) -> Unit,
-    onMoveItem: (gridItemId: String, cellX: Int, cellY: Int) -> Unit,
     onFinishResize: () -> Unit,
     onSwipeDown: () -> Unit,
     onBackgroundLongPress: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val touchSlop = LocalViewConfiguration.current.touchSlop
     val cellGapDp = 8.dp
     val innerPadDp = 4.dp
     val minCellHeightDp = 84.dp
 
     val resizingItem = resizingGridItemId?.let { id -> items.firstOrNull { it.id == id } }
     val isResizingThisPage = resizingItem != null
-    var movingItemId by remember { mutableStateOf<String?>(null) }
-    var movingPreviewCell by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    val isGridMoveActive = movingGridItem != null || activeGridDrag != null
 
-    val effectiveRows = remember(gridSpec.rows, items, isResizingThisPage) {
+    val effectiveRows = remember(gridSpec.rows, items, isResizingThisPage, isGridMoveActive) {
         val maxOccupied = items.maxOfOrNull { it.cellY + it.spanY } ?: 0
         val extraRow = if (isResizingThisPage) 1 else 0
         maxOf(gridSpec.rows, maxOccupied + extraRow)
     }
 
-    val showGuides = isResizingThisPage || isDraggingExternalApp || movingItemId != null
+    val showGuides = isResizingThisPage || isDraggingExternalApp || isGridMoveActive
     val currentOnGridMetricsChanged by rememberUpdatedState(onGridMetricsChanged)
     val currentOnBackgroundLongPress by rememberUpdatedState(onBackgroundLongPress)
     val currentOnOpenWidgetContextMenu by rememberUpdatedState(onOpenWidgetContextMenu)
-    val gesturesEnabled = !isResizingThisPage && !isDraggingExternalApp && movingItemId == null
+    val currentOnOpenAppGridContextMenu by rememberUpdatedState(onOpenAppGridContextMenu)
+    val currentOnLaunchApp by rememberUpdatedState(onLaunchApp)
+    val currentOnDirectDragStart by rememberUpdatedState(onDirectDragStart)
+    val currentOnDirectDragMove by rememberUpdatedState(onDirectDragMove)
+    val currentOnDirectDragEnd by rememberUpdatedState(onDirectDragEnd)
+    val currentOnDirectDragCancel by rememberUpdatedState(onDirectDragCancel)
+    val currentOnMoveModeTapCell by rememberUpdatedState(onMoveModeTapCell)
+
+    val gesturesEnabled = !isResizingThisPage && !isDraggingExternalApp && !isGridMoveActive
+    val currentGesturesEnabled by rememberUpdatedState(gesturesEnabled)
+    var canvasCoords by remember(pageId) { mutableStateOf<LayoutCoordinates?>(null) }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val cellWidthDp = (maxWidth / gridSpec.columns).coerceAtLeast(48.dp)
@@ -145,6 +247,7 @@ fun HomeGridCanvas(
                     .fillMaxWidth()
                     .height(canvasHeightDp)
                     .onGloballyPositioned { coords ->
+                        canvasCoords = coords
                         currentOnGridMetricsChanged(
                             HomeGridDropMetrics(
                                 pageId = pageId,
@@ -170,7 +273,7 @@ fun HomeGridCanvas(
                         },
                     ),
             ) {
-                // Faint grid guides while resizing or dragging
+                // Faint grid guides while resizing, moving, or dragging
                 if (showGuides) {
                     for (row in 0 until effectiveRows) {
                         for (col in 0 until gridSpec.columns) {
@@ -217,27 +320,38 @@ fun HomeGridCanvas(
                     }
                 }
 
-                // Internal drag-to-move preview indicator
-                if (movingItemId != null && movingPreviewCell != null) {
-                    val (mx, my) = movingPreviewCell!!
-                    if (mx in 0 until gridSpec.columns && my in 0 until effectiveRows) {
-                        Box(
-                            modifier = Modifier
-                                .offset(
-                                    x = cellWidthDp * mx + cellGapDp / 2f,
-                                    y = cellHeightDp * my + cellGapDp / 2f,
-                                )
-                                .width((cellWidthDp - cellGapDp).coerceAtLeast(1.dp))
-                                .height((cellHeightDp - cellGapDp).coerceAtLeast(1.dp))
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.20f))
-                                .border(
-                                    width = 1.5.dp,
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                                    shape = RoundedCornerShape(18.dp),
-                                ),
-                        )
+                // Snapped internal drag/move preview highlight
+                if (dropPreview != null && dropPreview.pageId == pageId) {
+                    val previewWidthDp = (cellWidthDp * dropPreview.spanX - cellGapDp).coerceAtLeast(1.dp)
+                    val previewHeightDp = (cellHeightDp * dropPreview.spanY - cellGapDp).coerceAtLeast(1.dp)
+                    val isCollision = dropPreview.status == GridDropStatus.COLLISION
+                    val fillColor = if (isCollision) {
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.22f)
+                    } else {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
                     }
+                    val strokeColor = if (isCollision) {
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.95f)
+                    } else {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.90f)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .offset(
+                                x = cellWidthDp * dropPreview.cellX + cellGapDp / 2f,
+                                y = cellHeightDp * dropPreview.cellY + cellGapDp / 2f,
+                            )
+                            .width(previewWidthDp)
+                            .height(previewHeightDp)
+                            .zIndex(5f)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(fillColor)
+                            .border(
+                                width = 2.dp,
+                                color = strokeColor,
+                                shape = RoundedCornerShape(20.dp),
+                            ),
+                    )
                 }
 
                 // Render grid items
@@ -251,139 +365,293 @@ fun HomeGridCanvas(
                     val itemOffsetX = cellWidthDp * effCellX + cellGapDp / 2f
                     val itemOffsetY = cellHeightDp * effCellY + cellGapDp / 2f
                     val isBeingResized = item.id == resizingGridItemId
+                    val isBeingDragged = activeGridDrag?.item?.id == item.id
+                    val isDraggedOnThisPage = isBeingDragged && isActiveHubPage
+                    val isDraggedToOtherPage = isBeingDragged && !isActiveHubPage
+                    val isSelectedForMove = movingGridItem?.id == item.id && activeGridDrag == null
 
+                    var itemCoords by remember(item.id) { mutableStateOf<LayoutCoordinates?>(null) }
+                    var itemBoundsInRoot by remember(item.id) { mutableStateOf(Rect.Zero) }
+                    val currentItem by rememberUpdatedState(item)
+
+                    val animatedScale by animateFloatAsState(
+                        targetValue = when {
+                            isDraggedOnThisPage -> 1.04f
+                            isSelectedForMove -> 1.02f
+                            else -> 1f
+                        },
+                        label = "gridItemDragScale",
+                    )
+                    val dragElevationPx = with(density) {
+                        if (isDraggedOnThisPage) 12.dp.toPx() else 0f
+                    }
+                    val itemAlpha = when {
+                        isDraggedOnThisPage -> 0.92f
+                        isDraggedToOtherPage -> 0.25f
+                        else -> 1f
+                    }
+                    val itemShape = if (item.itemType == HomeGridItemType.APP || item.itemType == HomeGridItemType.SHORTCUT) {
+                        RoundedCornerShape(18.dp)
+                    } else {
+                        RoundedCornerShape(22.dp)
+                    }
+
+                    // Outer box stays un-translated so pointerInput & boundsInRoot stay rock-solid
                     Box(
                         modifier = Modifier
                             .offset(x = itemOffsetX, y = itemOffsetY)
                             .width(itemWidthDp)
                             .height(itemHeightDp)
-                            .zIndex(if (isBeingResized) 10f else 1f),
-                    ) {
-                        when (item.itemType) {
-                            HomeGridItemType.APP,
-                            HomeGridItemType.SHORTCUT,
-                            -> {
-                                val app = item.app
-                                if (app != null) {
-                                    HomeGridAppTile(
-                                        item = item,
-                                        app = app,
-                                        iconStyle = activeTheme.iconStyle,
-                                        isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
-                                        isPolicyActive = appPolicies[app.policyKey]?.isActivePolicy == true,
-                                        usageBadge = resolveUsageBadge(app),
-                                        cellWidthPx = cellWidthPx,
-                                        cellHeightPx = cellHeightPx,
-                                        allPageItems = items,
-                                        columns = gridSpec.columns,
-                                        rows = effectiveRows,
-                                        isInteractionBlocked = isResizingThisPage || isDraggingExternalApp,
-                                        onClick = { onLaunchApp(app) },
-                                        onLongClick = { onOpenAppGridContextMenu(item, app) },
-                                        onMoveStart = {
-                                            movingItemId = item.id
-                                            movingPreviewCell = effCellX to effCellY
-                                        },
-                                        onMovePreview = { cellX, cellY ->
-                                            movingPreviewCell = cellX to cellY
-                                        },
-                                        onMoveCommit = { cellX, cellY ->
-                                            movingItemId = null
-                                            movingPreviewCell = null
-                                            if (cellX != effCellX || cellY != effCellY) {
-                                                onMoveItem(item.id, cellX, cellY)
-                                            }
-                                        },
-                                        onMoveCancel = {
-                                            movingItemId = null
-                                            movingPreviewCell = null
-                                        },
-                                    )
-                                }
+                            .zIndex(
+                                when {
+                                    isDraggedOnThisPage -> 25f
+                                    isBeingResized || isSelectedForMove -> 15f
+                                    else -> 1f
+                                },
+                            )
+                            .onGloballyPositioned { coords ->
+                                itemCoords = coords
+                                itemBoundsInRoot = coords.boundsInRoot()
                             }
-
-                            HomeGridItemType.WIDGET -> {
-                                val singleWidget = item.singleWidget
-                                val (widgetWidthDp, widgetHeightDp) = HomeGridLayoutEngine.spanToWidgetSizeDp(
-                                    spanX = effSpanX,
-                                    spanY = effSpanY,
-                                    cellWidthDp = cellWidthDp.value,
-                                    cellHeightDp = cellHeightDp.value,
-                                    cellGapDp = cellGapDp.value,
-                                    innerPaddingDp = 0f,
+                            .pointerInput(item.id) {
+                                var startRoot = Offset.Zero
+                                var startedDrag = false
+                                var armed = false
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { startLocal ->
+                                        startedDrag = false
+                                        armed = currentGesturesEnabled
+                                        if (!armed) return@detectDragGesturesAfterLongPress
+                                        val coords = itemCoords
+                                        startRoot = if (coords != null && coords.isAttached) {
+                                            coords.localToRoot(startLocal)
+                                        } else {
+                                            startLocal
+                                        }
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    },
+                                    onDrag = { change, _ ->
+                                        if (!armed) return@detectDragGesturesAfterLongPress
+                                        change.consume()
+                                        val coords = itemCoords
+                                        val currentRoot = if (coords != null && coords.isAttached) {
+                                            coords.localToRoot(change.position)
+                                        } else {
+                                            change.position
+                                        }
+                                        if (!startedDrag) {
+                                            if (hypot(currentRoot.x - startRoot.x, currentRoot.y - startRoot.y) > touchSlop) {
+                                                startedDrag = true
+                                                currentOnDirectDragStart(
+                                                    currentItem,
+                                                    startRoot,
+                                                    currentRoot,
+                                                    itemBoundsInRoot,
+                                                    false,
+                                                )
+                                            }
+                                        } else {
+                                            currentOnDirectDragMove(currentRoot)
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        if (!armed) return@detectDragGesturesAfterLongPress
+                                        armed = false
+                                        if (startedDrag) {
+                                            startedDrag = false
+                                            currentOnDirectDragEnd()
+                                        } else {
+                                            val latest = currentItem
+                                            when (latest.itemType) {
+                                                HomeGridItemType.APP,
+                                                HomeGridItemType.SHORTCUT,
+                                                -> latest.app?.let { currentOnOpenAppGridContextMenu(latest, it) }
+                                                HomeGridItemType.WIDGET,
+                                                HomeGridItemType.WIDGET_STACK,
+                                                -> currentOnOpenWidgetContextMenu(latest)
+                                            }
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        if (!armed) return@detectDragGesturesAfterLongPress
+                                        armed = false
+                                        if (startedDrag) {
+                                            startedDrag = false
+                                            currentOnDirectDragCancel()
+                                        }
+                                    },
                                 )
-                                val isBlocked = isResizingThisPage || isDraggingExternalApp
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .then(
-                                            if (!isBlocked) {
-                                                Modifier.pointerInput(item.id, item) {
-                                                    detectTapGestures(
-                                                        onLongPress = { currentOnOpenWidgetContextMenu(item) },
-                                                    )
-                                                }
-                                            } else {
-                                                Modifier
-                                            },
-                                        ),
-                                ) {
-                                    if (singleWidget != null) {
-                                        HostedAppWidgetView(
-                                            appWidgetId = singleWidget.appWidgetId,
-                                            label = singleWidget.label,
-                                            targetWidthDp = widgetWidthDp,
-                                            targetHeightDp = widgetHeightDp,
-                                            widgetHost = widgetHost,
-                                            onLongPress = { currentOnOpenWidgetContextMenu(item) },
-                                            isInteractionBlocked = isBlocked,
-                                            modifier = Modifier.fillMaxSize(),
+                            },
+                    ) {
+                        // Inner box carries visual lift transform via graphicsLayer
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    if (isDraggedOnThisPage && activeGridDrag != null) {
+                                        translationX = activeGridDrag.translation.x
+                                        translationY = activeGridDrag.translation.y
+                                    }
+                                    scaleX = animatedScale
+                                    scaleY = animatedScale
+                                    alpha = itemAlpha
+                                    shadowElevation = dragElevationPx
+                                    shape = itemShape
+                                    clip = false
+                                }
+                                .then(
+                                    if (isSelectedForMove) {
+                                        Modifier.border(
+                                            width = 2.dp,
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+                                            shape = itemShape,
                                         )
                                     } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .clickable(enabled = !isResizingThisPage) {
-                                                    currentOnOpenWidgetContextMenu(item)
+                                        Modifier
+                                    },
+                                ),
+                        ) {
+                            when (item.itemType) {
+                                HomeGridItemType.APP,
+                                HomeGridItemType.SHORTCUT,
+                                -> {
+                                    val app = item.app
+                                    if (app != null) {
+                                        HomeGridAppTile(
+                                            app = app,
+                                            iconStyle = activeTheme.iconStyle,
+                                            isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
+                                            isPolicyActive = appPolicies[app.policyKey]?.isActivePolicy == true,
+                                            usageBadge = resolveUsageBadge(app),
+                                            isHighlighted = isDraggedOnThisPage || isSelectedForMove,
+                                            isClickEnabled = gesturesEnabled,
+                                            onClick = { currentOnLaunchApp(app) },
+                                        )
+                                    }
+                                }
+
+                                HomeGridItemType.WIDGET -> {
+                                    val singleWidget = item.singleWidget
+                                    val (widgetWidthDp, widgetHeightDp) = HomeGridLayoutEngine.spanToWidgetSizeDp(
+                                        spanX = effSpanX,
+                                        spanY = effSpanY,
+                                        cellWidthDp = cellWidthDp.value,
+                                        cellHeightDp = cellHeightDp.value,
+                                        cellGapDp = cellGapDp.value,
+                                        innerPaddingDp = 0f,
+                                    )
+                                    val isBlocked = !gesturesEnabled
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        if (singleWidget != null) {
+                                            HostedAppWidgetView(
+                                                appWidgetId = singleWidget.appWidgetId,
+                                                label = singleWidget.label,
+                                                targetWidthDp = widgetWidthDp,
+                                                targetHeightDp = widgetHeightDp,
+                                                widgetHost = widgetHost,
+                                                onLongPress = { currentOnOpenWidgetContextMenu(currentItem) },
+                                                isInteractionBlocked = isBlocked,
+                                                isBeingDragged = isBeingDragged,
+                                                onLongPressDragStart = { startRoot, currRoot ->
+                                                    currentOnDirectDragStart(
+                                                        currentItem,
+                                                        startRoot,
+                                                        currRoot,
+                                                        itemBoundsInRoot,
+                                                        false,
+                                                    )
                                                 },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = "Widget unavailable",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White.copy(alpha = 0.65f),
-                                                textAlign = TextAlign.Center,
+                                                onLongPressDragMove = { currRoot ->
+                                                    currentOnDirectDragMove(currRoot)
+                                                },
+                                                onLongPressDragEnd = { currentOnDirectDragEnd() },
+                                                onLongPressDragCancel = { currentOnDirectDragCancel() },
+                                                modifier = Modifier.fillMaxSize(),
                                             )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .clickable(enabled = gesturesEnabled) {
+                                                        currentOnOpenWidgetContextMenu(currentItem)
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = "Widget unavailable",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color.White.copy(alpha = 0.65f),
+                                                    textAlign = TextAlign.Center,
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                            }
 
-                            HomeGridItemType.WIDGET_STACK -> {
-                                val stack = item.widgetStack
-                                val isStacked = stack != null && stack.items.size > 1
-                                val (widgetWidthDp, widgetHeightDp) = HomeGridLayoutEngine.spanToWidgetSizeDp(
-                                    spanX = effSpanX,
-                                    spanY = effSpanY,
-                                    cellWidthDp = cellWidthDp.value,
-                                    cellHeightDp = cellHeightDp.value,
-                                    cellGapDp = cellGapDp.value,
-                                    innerPaddingDp = if (isStacked) innerPadDp.value else 0f,
-                                )
-                                if (stack != null) {
-                                    WidgetStackCard(
-                                        stack = stack,
-                                        widgetHost = widgetHost,
-                                        targetWidthDp = widgetWidthDp,
-                                        targetHeightDp = widgetHeightDp,
-                                        onLongPressStack = { currentOnOpenWidgetContextMenu(item) },
-                                        isInteractionBlocked = isResizingThisPage || isDraggingExternalApp,
-                                        isEditing = isBeingResized,
+                                HomeGridItemType.WIDGET_STACK -> {
+                                    val stack = item.widgetStack
+                                    val isStacked = stack != null && stack.items.size > 1
+                                    val (widgetWidthDp, widgetHeightDp) = HomeGridLayoutEngine.spanToWidgetSizeDp(
+                                        spanX = effSpanX,
+                                        spanY = effSpanY,
+                                        cellWidthDp = cellWidthDp.value,
+                                        cellHeightDp = cellHeightDp.value,
+                                        cellGapDp = cellGapDp.value,
+                                        innerPaddingDp = if (isStacked) innerPadDp.value else 0f,
                                     )
+                                    if (stack != null) {
+                                        WidgetStackCard(
+                                            stack = stack,
+                                            widgetHost = widgetHost,
+                                            targetWidthDp = widgetWidthDp,
+                                            targetHeightDp = widgetHeightDp,
+                                            onLongPressStack = { currentOnOpenWidgetContextMenu(currentItem) },
+                                            isInteractionBlocked = !gesturesEnabled,
+                                            isBeingDragged = isBeingDragged,
+                                            isEditing = isBeingResized,
+                                            onLongPressDragStart = { startRoot, currRoot ->
+                                                currentOnDirectDragStart(
+                                                    currentItem,
+                                                    startRoot,
+                                                    currRoot,
+                                                    itemBoundsInRoot,
+                                                    false,
+                                                )
+                                            },
+                                            onLongPressDragMove = { currRoot ->
+                                                currentOnDirectDragMove(currRoot)
+                                            },
+                                            onLongPressDragEnd = { currentOnDirectDragEnd() },
+                                            onLongPressDragCancel = { currentOnDirectDragCancel() },
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                }
+
+                // Move Mode tap-or-drag overlay (stays mounted during drag so pointer stream persists)
+                if (movingGridItem != null) {
+                    GridMoveModeOverlay(
+                        pageId = pageId,
+                        movingItem = movingGridItem,
+                        columns = gridSpec.columns,
+                        rows = effectiveRows,
+                        cellWidthPx = cellWidthPx,
+                        cellHeightPx = cellHeightPx,
+                        canvasCoordsProvider = { canvasCoords },
+                        onDragStart = { startRoot, currRoot, bounds ->
+                            currentOnDirectDragStart(movingGridItem, startRoot, currRoot, bounds, true)
+                        },
+                        onDragMove = { currRoot -> currentOnDirectDragMove(currRoot) },
+                        onDragEnd = { currentOnDirectDragEnd() },
+                        onDragCancel = { currentOnDirectDragCancel() },
+                        onTapCell = { cx, cy -> currentOnMoveModeTapCell(cx, cy) },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(30f),
+                    )
                 }
 
                 // 4-handle resize overlay on active widget/stack
@@ -433,7 +701,10 @@ fun HomeGridCanvas(
                         enabled = gesturesEnabled,
                         onTrigger = onSwipeDown,
                     )
-                    .verticalScroll(state = scrollState, enabled = !isResizingThisPage),
+                    .verticalScroll(
+                        state = scrollState,
+                        enabled = !isResizingThisPage && activeGridDrag == null,
+                    ),
             ) {
                 gridContent()
             }
@@ -453,118 +724,120 @@ fun HomeGridCanvas(
 }
 
 @Composable
+private fun GridMoveModeOverlay(
+    pageId: String,
+    movingItem: HomeGridItemUi,
+    columns: Int,
+    rows: Int,
+    cellWidthPx: Float,
+    cellHeightPx: Float,
+    canvasCoordsProvider: () -> LayoutCoordinates?,
+    onDragStart: (startRoot: Offset, currRoot: Offset, itemBounds: Rect) -> Unit,
+    onDragMove: (currRoot: Offset) -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit,
+    onTapCell: (cellX: Int, cellY: Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val touchSlop = LocalViewConfiguration.current.touchSlop
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnDragMove by rememberUpdatedState(onDragMove)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+    val currentOnDragCancel by rememberUpdatedState(onDragCancel)
+    val currentOnTapCell by rememberUpdatedState(onTapCell)
+    val currentMovingItem by rememberUpdatedState(movingItem)
+
+    Box(
+        modifier = modifier.pointerInput(movingItem.id, pageId) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                down.consume()
+                val coords = canvasCoordsProvider()
+                val downRoot = if (coords != null && coords.isAttached) {
+                    coords.localToRoot(down.position)
+                } else {
+                    down.position
+                }
+                var startedDrag = false
+                var completed = false
+
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    val activeCoords = canvasCoordsProvider()
+                    val currentRoot = if (activeCoords != null && activeCoords.isAttached) {
+                        activeCoords.localToRoot(change.position)
+                    } else {
+                        change.position
+                    }
+
+                    if (!change.pressed) {
+                        change.consume()
+                        completed = true
+                        if (startedDrag) {
+                            currentOnDragEnd()
+                        } else {
+                            val cellX = floor(down.position.x / cellWidthPx).toInt().coerceIn(0, (columns - 1).coerceAtLeast(0))
+                            val cellY = floor(down.position.y / cellHeightPx).toInt().coerceIn(0, (rows - 1).coerceAtLeast(0))
+                            currentOnTapCell(cellX, cellY)
+                        }
+                        break
+                    }
+
+                    change.consume()
+                    if (!startedDrag) {
+                        if (hypot(currentRoot.x - downRoot.x, currentRoot.y - downRoot.y) > touchSlop) {
+                            startedDrag = true
+                            val item = currentMovingItem
+                            val effSpanX = item.spanX.coerceIn(1, columns.coerceAtLeast(1))
+                            val effSpanY = item.spanY.coerceAtLeast(1)
+                            val effCellX = item.cellX.coerceIn(0, (columns - effSpanX).coerceAtLeast(0))
+                            val effCellY = item.cellY.coerceAtLeast(0)
+                            val canvasBounds = activeCoords?.boundsInRoot() ?: Rect.Zero
+                            val itemBounds = Rect(
+                                left = canvasBounds.left + effCellX * cellWidthPx,
+                                top = canvasBounds.top + effCellY * cellHeightPx,
+                                right = canvasBounds.left + (effCellX + effSpanX) * cellWidthPx,
+                                bottom = canvasBounds.top + (effCellY + effSpanY) * cellHeightPx,
+                            )
+                            currentOnDragStart(downRoot, currentRoot, itemBounds)
+                        }
+                    } else {
+                        currentOnDragMove(currentRoot)
+                    }
+                }
+
+                if (!completed && startedDrag) {
+                    currentOnDragCancel()
+                }
+            }
+        },
+    )
+}
+
+@Composable
 private fun HomeGridAppTile(
-    item: HomeGridItemUi,
     app: AppInfo,
     iconStyle: IconStyle,
     isCustomIconPackEnabled: Boolean,
     isPolicyActive: Boolean,
     usageBadge: String?,
-    cellWidthPx: Float,
-    cellHeightPx: Float,
-    allPageItems: List<HomeGridItemUi>,
-    columns: Int,
-    rows: Int,
-    isInteractionBlocked: Boolean,
+    isHighlighted: Boolean,
+    isClickEnabled: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onMoveStart: () -> Unit,
-    onMovePreview: (Int, Int) -> Unit,
-    onMoveCommit: (Int, Int) -> Unit,
-    onMoveCancel: () -> Unit,
 ) {
-    val haptic = LocalHapticFeedback.current
-    val touchSlop = LocalViewConfiguration.current.touchSlop
     val monochromeFilter = remember {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
     }
     val iconFilter = if (iconStyle == IconStyle.MONOCHROME && !isCustomIconPackEnabled) monochromeFilter else null
 
-    val currentOnClick by rememberUpdatedState(onClick)
-    val currentOnLongClick by rememberUpdatedState(onLongClick)
-    val currentOnMoveStart by rememberUpdatedState(onMoveStart)
-    val currentOnMovePreview by rememberUpdatedState(onMovePreview)
-    val currentOnMoveCommit by rememberUpdatedState(onMoveCommit)
-    val currentOnMoveCancel by rememberUpdatedState(onMoveCancel)
-    val currentItems by rememberUpdatedState(allPageItems)
-
-    var dragOffset by remember(item.id) { mutableStateOf(Offset.Zero) }
-    var isDragging by remember(item.id) { mutableStateOf(false) }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .offset { IntOffset(dragOffset.x.roundToInt(), dragOffset.y.roundToInt()) }
-            .zIndex(if (isDragging) 20f else 1f)
             .clip(RoundedCornerShape(18.dp))
-            .background(if (isDragging) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+            .background(if (isHighlighted) Color.White.copy(alpha = 0.14f) else Color.Transparent)
             .then(
-                if (!isInteractionBlocked) {
-                    Modifier
-                        .clickable { currentOnClick() }
-                        .pointerInput(item.id, item.cellX, item.cellY, cellWidthPx, cellHeightPx) {
-                            var accumulated = Offset.Zero
-                            var startedMove = false
-                            var lastTargetCell = item.cellX to item.cellY
-
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = {
-                                    accumulated = Offset.Zero
-                                    startedMove = false
-                                    lastTargetCell = item.cellX to item.cellY
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    accumulated += dragAmount
-                                    if (!startedMove && hypot(accumulated.x, accumulated.y) > touchSlop * 1.2f) {
-                                        startedMove = true
-                                        isDragging = true
-                                        currentOnMoveStart()
-                                    }
-                                    if (startedMove) {
-                                        dragOffset = accumulated
-                                        val deltaX = (accumulated.x / cellWidthPx).roundToInt()
-                                        val deltaY = (accumulated.y / cellHeightPx).roundToInt()
-                                        val candidateX = (item.cellX + deltaX).coerceIn(0, (columns - 1).coerceAtLeast(0))
-                                        val candidateY = (item.cellY + deltaY).coerceIn(0, (rows - 1).coerceAtLeast(0))
-                                        val canPlaceHere = HomeGridLayoutEngine.canPlaceUi(
-                                            items = currentItems,
-                                            ignoreId = item.id,
-                                            cellX = candidateX,
-                                            cellY = candidateY,
-                                            spanX = 1,
-                                            spanY = 1,
-                                            columns = columns,
-                                            maxRows = rows,
-                                        )
-                                        if (canPlaceHere) {
-                                            lastTargetCell = candidateX to candidateY
-                                            currentOnMovePreview(candidateX, candidateY)
-                                        }
-                                    }
-                                },
-                                onDragEnd = {
-                                    dragOffset = Offset.Zero
-                                    isDragging = false
-                                    if (!startedMove) {
-                                        currentOnLongClick()
-                                    } else {
-                                        currentOnMoveCommit(lastTargetCell.first, lastTargetCell.second)
-                                    }
-                                },
-                                onDragCancel = {
-                                    dragOffset = Offset.Zero
-                                    isDragging = false
-                                    if (startedMove) {
-                                        currentOnMoveCancel()
-                                    }
-                                },
-                            )
-                        }
-                } else {
-                    Modifier
-                },
+                if (isClickEnabled) Modifier.clickable(onClick = onClick) else Modifier,
             )
             .padding(horizontal = 4.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

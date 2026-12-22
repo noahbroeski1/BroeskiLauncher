@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
@@ -39,6 +40,9 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,11 +62,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -78,13 +86,17 @@ import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.AppShortcutItem
 import com.broeski.launcher.data.model.DrawerFolderUi
+import com.broeski.launcher.data.model.GridDropPreview
+import com.broeski.launcher.data.model.GridDropStatus
 import com.broeski.launcher.data.model.HomeGridItemType
 import com.broeski.launcher.data.model.HomeGridItemUi
+import com.broeski.launcher.data.model.HomeGridLayoutEngine
 import com.broeski.launcher.data.model.LauncherPageType
 import com.broeski.launcher.data.model.WidgetDisplayTarget
 import com.broeski.launcher.system.LauncherWidgetHost
 import com.broeski.launcher.ui.LauncherUiState
 import com.broeski.launcher.ui.PromoOffenderItem
+import com.broeski.launcher.ui.components.ActiveGridDragState
 import com.broeski.launcher.ui.components.AppContextMenuDialog
 import com.broeski.launcher.ui.components.AppListPage
 import com.broeski.launcher.ui.components.AppPolicyConfigDialog
@@ -98,6 +110,7 @@ import com.broeski.launcher.ui.components.HomeGridDropMetrics
 import com.broeski.launcher.ui.components.HomeHubPage
 import com.broeski.launcher.ui.components.HomeSpaceActionSheet
 import com.broeski.launcher.ui.components.HomeWidgetContextMenuDialog
+import com.broeski.launcher.ui.components.MoveGridIcon
 import com.broeski.launcher.ui.components.MoveToFolderDialog
 import com.broeski.launcher.ui.components.RenameAppDialog
 import com.broeski.launcher.ui.components.SelectHomePageDialog
@@ -143,10 +156,14 @@ fun LauncherScreen(
     onDismissWidgetContextMenu: () -> Unit,
     onStartResizeGridItem: (gridItemId: String) -> Unit,
     onFinishResizeGridItem: () -> Unit,
+    onStartMoveGridItem: (gridItemId: String) -> Unit,
+    onFinishMoveGridItem: () -> Unit,
+    onDismissMenusForDrag: () -> Unit,
     onAddAppToHomePage: (app: AppInfo, pageId: String, preferredCellX: Int?, preferredCellY: Int?) -> Unit,
     onRemoveHomeGridItem: (gridItemId: String) -> Unit,
     onResizeHomeGridItem: (gridItemId: String, cellX: Int, cellY: Int, spanX: Int, spanY: Int) -> Unit,
-    onMoveHomeGridItem: (gridItemId: String, cellX: Int, cellY: Int) -> Unit,
+    onMoveHomeGridItem: (gridItemId: String, targetPageId: String, cellX: Int, cellY: Int) -> Unit,
+    onSwapHomeGridItems: (firstGridItemId: String, secondGridItemId: String) -> Unit,
     onMoveHomeGridItemToPage: (gridItemId: String, targetPageId: String) -> Unit,
     onUpdateHomeGridItemDisplayTarget: (gridItemId: String, displayTarget: WidgetDisplayTarget) -> Unit,
     onOpenEditWidgetStack: (stackId: String) -> Unit,
@@ -191,6 +208,7 @@ fun LauncherScreen(
     val density = LocalDensity.current
     val screenWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
     val edgeHoverPx = with(density) { 48.dp.toPx() }
+    val edgeDwellPx = with(density) { 32.dp.toPx() }
 
     var appForRename by remember { mutableStateOf<AppInfo?>(null) }
     var appForPolicyConfig by remember { mutableStateOf<AppInfo?>(null) }
@@ -209,13 +227,45 @@ fun LauncherScreen(
     var dragRootPosition by remember { mutableStateOf(Offset.Zero) }
     val gridMetricsByPage = remember { mutableStateMapOf<String, HomeGridDropMetrics>() }
 
+    var activeGridDrag by remember { mutableStateOf<ActiveGridDragState?>(null) }
+    var pagerBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
+    var transientCollisionPreview by remember { mutableStateOf<GridDropPreview?>(null) }
+    var moveDonePillNonce by remember { mutableIntStateOf(0) }
+    var showMoveDonePill by remember { mutableStateOf(false) }
+    var lastHapticSnapKey by remember { mutableStateOf<Triple<String, Int, Int>?>(null) }
+    var activeEdgeGlowZone by remember { mutableIntStateOf(0) }
+
     val isExternalDragActive = draggedApp != null
-    val isGlobalGestureBlocked = uiState.resizingGridItemId != null || isExternalDragActive
+    val isGridDragOrMoveActive = uiState.movingGridItem != null || activeGridDrag != null
+    val isGlobalGestureBlocked = uiState.resizingGridItemId != null || isExternalDragActive || isGridDragOrMoveActive
 
     LaunchedEffect(uiState.homeResetNonce) {
         if (uiState.homeResetNonce > 0) {
             homeActionMenuPageId = null
             appPickerTargetPageId = null
+            activeGridDrag = null
+        }
+    }
+
+    LaunchedEffect(transientCollisionPreview) {
+        if (transientCollisionPreview != null) {
+            delay(450L)
+            transientCollisionPreview = null
+        }
+    }
+
+    LaunchedEffect(moveDonePillNonce) {
+        if (moveDonePillNonce > 0) {
+            showMoveDonePill = true
+            delay(1200L)
+            showMoveDonePill = false
+        }
+    }
+
+    LaunchedEffect(activeGridDrag?.item?.id) {
+        if (activeGridDrag == null) {
+            lastHapticSnapKey = null
+            activeEdgeGlowZone = 0
         }
     }
 
@@ -233,6 +283,143 @@ fun LauncherScreen(
         val cellX = floor(relX / metrics.cellWidthPx).toInt().coerceIn(0, (metrics.columns - 1).coerceAtLeast(0))
         val cellY = floor(relY / metrics.cellHeightPx).toInt().coerceIn(0, (metrics.rows - 1).coerceAtLeast(0))
         return cellX to cellY
+    }
+
+    fun computeGridDropPreview(
+        drag: ActiveGridDragState,
+        targetPageId: String,
+    ): GridDropPreview? {
+        val metrics = gridMetricsByPage[targetPageId] ?: return null
+        if (metrics.cellWidthPx <= 0f || metrics.cellHeightPx <= 0f) return null
+        val pageItems = uiState.activeHomeGridItems.filter { it.pageId == targetPageId }
+        val draggedItem = drag.item
+        val effSpanX = draggedItem.spanX.coerceIn(1, metrics.columns.coerceAtLeast(1))
+        val effSpanY = draggedItem.spanY.coerceAtLeast(1)
+        val projectedCenter = drag.currentRootPosition - drag.fingerOffsetFromItemCenter
+        val relCenterX = projectedCenter.x - metrics.boundsInRoot.left
+        val relCenterY = projectedCenter.y - metrics.boundsInRoot.top
+        val topLeftX = relCenterX - (effSpanX * metrics.cellWidthPx) / 2f
+        val topLeftY = relCenterY - (effSpanY * metrics.cellHeightPx) / 2f
+        val targetCellX = (topLeftX / metrics.cellWidthPx).roundToInt()
+        val targetCellY = (topLeftY / metrics.cellHeightPx).roundToInt()
+        return HomeGridLayoutEngine.evaluateDropTarget(
+            draggedItem = draggedItem,
+            targetPageId = targetPageId,
+            targetPageItems = pageItems,
+            targetCellX = targetCellX,
+            targetCellY = targetCellY,
+            columns = metrics.columns,
+            maxRows = metrics.rows,
+        )
+    }
+
+    fun handleDirectDragStart(
+        item: HomeGridItemUi,
+        startRootPos: Offset,
+        currentRootPos: Offset,
+        itemBoundsInRoot: Rect,
+        startedFromMoveMode: Boolean,
+    ) {
+        onDismissMenusForDrag()
+        transientCollisionPreview = null
+        activeGridDrag = ActiveGridDragState(
+            item = item,
+            startRootPosition = startRootPos,
+            currentRootPosition = currentRootPos,
+            itemBoundsInRoot = itemBoundsInRoot,
+            startedFromMoveMode = startedFromMoveMode,
+        )
+    }
+
+    fun handleDirectDragMove(currentRootPos: Offset) {
+        val current = activeGridDrag ?: return
+        activeGridDrag = current.copy(currentRootPosition = currentRootPos)
+    }
+
+    fun handleDirectDragCancel() {
+        activeGridDrag = null
+        activeEdgeGlowZone = 0
+        lastHapticSnapKey = null
+    }
+
+    fun commitGridDragEnd(targetPageId: String?) {
+        val drag = activeGridDrag ?: return
+        val preview = targetPageId?.let { computeGridDropPreview(drag, it) }
+        activeGridDrag = null
+        activeEdgeGlowZone = 0
+        lastHapticSnapKey = null
+        if (preview == null) return
+
+        when (preview.status) {
+            GridDropStatus.VALID_OPEN -> {
+                val changed = preview.pageId != drag.item.pageId ||
+                    preview.cellX != drag.item.cellX ||
+                    preview.cellY != drag.item.cellY
+                if (changed) {
+                    onMoveHomeGridItem(drag.item.id, preview.pageId, preview.cellX, preview.cellY)
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    moveDonePillNonce++
+                }
+                if (drag.startedFromMoveMode) {
+                    onFinishMoveGridItem()
+                }
+            }
+
+            GridDropStatus.VALID_SWAP -> {
+                val swapId = preview.swapTargetItemId
+                if (swapId != null) {
+                    onSwapHomeGridItems(drag.item.id, swapId)
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    moveDonePillNonce++
+                }
+                if (drag.startedFromMoveMode) {
+                    onFinishMoveGridItem()
+                }
+            }
+
+            GridDropStatus.COLLISION -> {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                transientCollisionPreview = preview
+            }
+        }
+    }
+
+    fun handleMoveModeTapCell(targetPageId: String, tapCellX: Int, tapCellY: Int) {
+        val moving = uiState.movingGridItem ?: return
+        val metrics = gridMetricsByPage[targetPageId] ?: return
+        val pageItems = uiState.activeHomeGridItems.filter { it.pageId == targetPageId }
+        val preview = HomeGridLayoutEngine.resolveTapTargetCell(
+            draggedItem = moving,
+            targetPageId = targetPageId,
+            targetPageItems = pageItems,
+            tapCellX = tapCellX,
+            tapCellY = tapCellY,
+            columns = metrics.columns,
+            maxRows = metrics.rows,
+        )
+        when (preview.status) {
+            GridDropStatus.VALID_OPEN -> {
+                onMoveHomeGridItem(moving.id, preview.pageId, preview.cellX, preview.cellY)
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                moveDonePillNonce++
+                onFinishMoveGridItem()
+            }
+
+            GridDropStatus.VALID_SWAP -> {
+                val swapId = preview.swapTargetItemId
+                if (swapId != null) {
+                    onSwapHomeGridItems(moving.id, swapId)
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    moveDonePillNonce++
+                }
+                onFinishMoveGridItem()
+            }
+
+            GridDropStatus.COLLISION -> {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                transientCollisionPreview = preview
+            }
+        }
     }
 
     val scrimBrush = remember(isLightWallpaper) {
@@ -293,6 +480,48 @@ fun LauncherScreen(
                 } else {
                     null
                 }
+                val currentDropPreview = activeGridDrag?.let { drag ->
+                    activeHubPage?.let { computeGridDropPreview(drag, it.pageId) }
+                } ?: transientCollisionPreview
+
+                LaunchedEffect(currentDropPreview?.pageId, currentDropPreview?.cellX, currentDropPreview?.cellY, activeGridDrag != null) {
+                    if (activeGridDrag != null && currentDropPreview != null) {
+                        val key = Triple(currentDropPreview.pageId, currentDropPreview.cellX, currentDropPreview.cellY)
+                        if (lastHapticSnapKey != null && lastHapticSnapKey != key) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        lastHapticSnapKey = key
+                    }
+                }
+
+                // Discrete edge-dwell paging for dragging grid items across WIDGET_HUB pages (Expanded)
+                val expandedEdgeZone = activeGridDrag?.let { drag ->
+                    when {
+                        pagerBoundsInRoot.width > 0f && drag.currentRootPosition.x <= pagerBoundsInRoot.left + edgeDwellPx -> -1
+                        pagerBoundsInRoot.width > 0f && drag.currentRootPosition.x >= pagerBoundsInRoot.right - edgeDwellPx -> 1
+                        else -> 0
+                    }
+                } ?: 0
+                LaunchedEffect(activeGridDrag != null, expandedEdgeZone, pagerState.currentPage, widgetHubPages) {
+                    if (activeGridDrag == null || expandedEdgeZone == 0) {
+                        activeEdgeGlowZone = 0
+                        return@LaunchedEffect
+                    }
+                    val targetIdx = if (expandedEdgeZone < 0) {
+                        (pagerState.currentPage - 1).takeIf { it >= 0 }
+                    } else {
+                        (pagerState.currentPage + 1).takeIf { it <= widgetHubPages.lastIndex }
+                    }
+                    if (targetIdx == null) {
+                        activeEdgeGlowZone = 0
+                        return@LaunchedEffect
+                    }
+                    activeEdgeGlowZone = expandedEdgeZone
+                    delay(500L)
+                    if (activeGridDrag != null) {
+                        pagerState.animateScrollToPage(targetIdx)
+                    }
+                }
 
                 LaunchedEffect(widgetHubPages.size) {
                     if (widgetHubPages.isNotEmpty() && pagerState.currentPage >= widgetHubPages.size) {
@@ -323,6 +552,8 @@ fun LauncherScreen(
                     focusManager.clearFocus()
                     keyboardController?.hide()
                     when {
+                        activeGridDrag != null -> handleDirectDragCancel()
+                        uiState.movingGridItemId != null -> onFinishMoveGridItem()
                         uiState.resizingGridItemId != null -> onFinishResizeGridItem()
                         uiState.isSearching -> onClearSearch()
                         widgetHubPages.isNotEmpty() &&
@@ -343,10 +574,17 @@ fun LauncherScreen(
                                 state = pagerState,
                                 key = { pageIndex -> widgetHubPages[pageIndex].pageId },
                                 userScrollEnabled = !isGlobalGestureBlocked,
-                                beyondViewportPageCount = 1,
+                                beyondViewportPageCount = if (isGridDragOrMoveActive) {
+                                    maxOf(1, widgetHubPages.size)
+                                } else {
+                                    1
+                                },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxWidth(),
+                                    .fillMaxWidth()
+                                    .onGloballyPositioned { coords ->
+                                        pagerBoundsInRoot = coords.boundsInRoot()
+                                    },
                             ) { pageIndex ->
                                 val page = widgetHubPages[pageIndex]
                                 val pageItems = uiState.activeHomeGridItems.filter {
@@ -366,6 +604,10 @@ fun LauncherScreen(
                                         showAppListShortcut = false,
                                         totalAppCount = uiState.allApps.size,
                                         resizingGridItemId = uiState.resizingGridItemId,
+                                        movingGridItem = uiState.movingGridItem,
+                                        activeGridDrag = activeGridDrag,
+                                        dropPreview = if (isActiveHub) currentDropPreview else null,
+                                        isActiveHubPage = isActiveHub,
                                         hoveredDropCell = if (isActiveHub) hoveredDropCell else null,
                                         isDraggingExternalApp = isExternalDragActive,
                                         onGridMetricsChanged = { metrics ->
@@ -377,8 +619,12 @@ fun LauncherScreen(
                                             onOpenAppContextMenu(app, item.id, item.pageId, false, null)
                                         },
                                         onOpenWidgetContextMenu = { item -> onOpenWidgetContextMenu(item.id) },
+                                        onDirectDragStart = ::handleDirectDragStart,
+                                        onDirectDragMove = ::handleDirectDragMove,
+                                        onDirectDragEnd = { commitGridDragEnd(activeHubPage?.pageId) },
+                                        onDirectDragCancel = ::handleDirectDragCancel,
+                                        onMoveModeTapCell = { cx, cy -> handleMoveModeTapCell(page.pageId, cx, cy) },
                                         onResizeItem = onResizeHomeGridItem,
-                                        onMoveItem = onMoveHomeGridItem,
                                         onFinishResize = onFinishResizeGridItem,
                                         onOpenAppList = {},
                                         onOpenSettings = onOpenSettings,
@@ -401,6 +647,10 @@ fun LauncherScreen(
                                         widgetHost = widgetHost,
                                         isWideLayout = true,
                                         resizingGridItemId = uiState.resizingGridItemId,
+                                        movingGridItem = uiState.movingGridItem,
+                                        activeGridDrag = activeGridDrag,
+                                        dropPreview = if (isActiveHub) currentDropPreview else null,
+                                        isActiveHubPage = isActiveHub,
                                         hoveredDropCell = if (isActiveHub) hoveredDropCell else null,
                                         isDraggingExternalApp = isExternalDragActive,
                                         onGridMetricsChanged = { metrics ->
@@ -411,8 +661,12 @@ fun LauncherScreen(
                                             onOpenAppContextMenu(app, item.id, item.pageId, false, null)
                                         },
                                         onOpenWidgetContextMenu = { item -> onOpenWidgetContextMenu(item.id) },
+                                        onDirectDragStart = ::handleDirectDragStart,
+                                        onDirectDragMove = ::handleDirectDragMove,
+                                        onDirectDragEnd = { commitGridDragEnd(activeHubPage?.pageId) },
+                                        onDirectDragCancel = ::handleDirectDragCancel,
+                                        onMoveModeTapCell = { cx, cy -> handleMoveModeTapCell(page.pageId, cx, cy) },
                                         onResizeItem = onResizeHomeGridItem,
-                                        onMoveItem = onMoveHomeGridItem,
                                         onFinishResize = onFinishResizeGridItem,
                                         onOpenSettings = onOpenSettings,
                                         onEmptySpaceLongPress = { openHomeSpaceMenu(page.pageId) },
@@ -430,6 +684,7 @@ fun LauncherScreen(
                                     currentPage = pagerState.currentPage,
                                     appListPageIndex = null,
                                     applyNavigationBarsPadding = !showExpandedDock,
+                                    swipeDownEnabled = !isGlobalGestureBlocked,
                                     onSelectPage = { target ->
                                         coroutineScope.launch { pagerState.animateScrollToPage(target) }
                                     },
@@ -557,6 +812,53 @@ fun LauncherScreen(
                 } else {
                     null
                 }
+                val currentHubPage = currentPage?.takeIf { it.pageType == LauncherPageType.WIDGET_HUB }
+                val currentDropPreview = activeGridDrag?.let { drag ->
+                    currentHubPage?.let { computeGridDropPreview(drag, it.pageId) }
+                } ?: transientCollisionPreview
+
+                LaunchedEffect(currentDropPreview?.pageId, currentDropPreview?.cellX, currentDropPreview?.cellY, activeGridDrag != null) {
+                    if (activeGridDrag != null && currentDropPreview != null) {
+                        val key = Triple(currentDropPreview.pageId, currentDropPreview.cellX, currentDropPreview.cellY)
+                        if (lastHapticSnapKey != null && lastHapticSnapKey != key) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        lastHapticSnapKey = key
+                    }
+                }
+
+                // Discrete edge-dwell paging for dragging grid items across WIDGET_HUB pages (Compact/Medium)
+                val compactEdgeZone = activeGridDrag?.let { drag ->
+                    when {
+                        pagerBoundsInRoot.width > 0f && drag.currentRootPosition.x <= pagerBoundsInRoot.left + edgeDwellPx -> -1
+                        pagerBoundsInRoot.width > 0f && drag.currentRootPosition.x >= pagerBoundsInRoot.right - edgeDwellPx -> 1
+                        else -> 0
+                    }
+                } ?: 0
+                LaunchedEffect(activeGridDrag != null, compactEdgeZone, pagerState.currentPage, pages) {
+                    if (activeGridDrag == null || compactEdgeZone == 0) {
+                        activeEdgeGlowZone = 0
+                        return@LaunchedEffect
+                    }
+                    val targetHubIdx = if (compactEdgeZone < 0) {
+                        (pagerState.currentPage - 1 downTo 0).firstOrNull { idx ->
+                            pages[idx].pageType == LauncherPageType.WIDGET_HUB
+                        }
+                    } else {
+                        (pagerState.currentPage + 1..pages.lastIndex).firstOrNull { idx ->
+                            pages[idx].pageType == LauncherPageType.WIDGET_HUB
+                        }
+                    }
+                    if (targetHubIdx == null) {
+                        activeEdgeGlowZone = 0
+                        return@LaunchedEffect
+                    }
+                    activeEdgeGlowZone = compactEdgeZone
+                    delay(500L)
+                    if (activeGridDrag != null) {
+                        pagerState.animateScrollToPage(targetHubIdx)
+                    }
+                }
 
                 // Helper to find nearest widget hub page when dragging an app from App List
                 fun nearestWidgetHubIndex(fromIndex: Int): Int? {
@@ -637,6 +939,8 @@ fun LauncherScreen(
                     focusManager.clearFocus()
                     keyboardController?.hide()
                     when {
+                        activeGridDrag != null -> handleDirectDragCancel()
+                        uiState.movingGridItemId != null -> onFinishMoveGridItem()
                         uiState.resizingGridItemId != null -> onFinishResizeGridItem()
                         uiState.isSearching -> onClearSearch()
                         pagerState.currentPage != homePageIndex || pagerState.targetPage != homePageIndex -> {
@@ -650,10 +954,17 @@ fun LauncherScreen(
                         state = pagerState,
                         key = { pageIndex -> pages[pageIndex].pageId },
                         userScrollEnabled = !isGlobalGestureBlocked,
-                        beyondViewportPageCount = 1,
+                        beyondViewportPageCount = if (isGridDragOrMoveActive) {
+                            maxOf(1, pages.size)
+                        } else {
+                            1
+                        },
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth(),
+                            .fillMaxWidth()
+                            .onGloballyPositioned { coords ->
+                                pagerBoundsInRoot = coords.boundsInRoot()
+                            },
                     ) { pageIndex ->
                         val page = pages[pageIndex]
                         Box(
@@ -704,6 +1015,10 @@ fun LauncherScreen(
                                             showAppListShortcut = true,
                                             totalAppCount = uiState.allApps.size,
                                             resizingGridItemId = uiState.resizingGridItemId,
+                                            movingGridItem = uiState.movingGridItem,
+                                            activeGridDrag = activeGridDrag,
+                                            dropPreview = if (isCurrentHub) currentDropPreview else null,
+                                            isActiveHubPage = isCurrentHub,
                                             hoveredDropCell = if (isCurrentHub) hoveredDropCell else null,
                                             isDraggingExternalApp = isExternalDragActive,
                                             onGridMetricsChanged = { metrics ->
@@ -715,8 +1030,12 @@ fun LauncherScreen(
                                                 onOpenAppContextMenu(app, item.id, item.pageId, false, null)
                                             },
                                             onOpenWidgetContextMenu = { item -> onOpenWidgetContextMenu(item.id) },
+                                            onDirectDragStart = ::handleDirectDragStart,
+                                            onDirectDragMove = ::handleDirectDragMove,
+                                            onDirectDragEnd = { commitGridDragEnd(currentHubPage?.pageId) },
+                                            onDirectDragCancel = ::handleDirectDragCancel,
+                                            onMoveModeTapCell = { cx, cy -> handleMoveModeTapCell(page.pageId, cx, cy) },
                                             onResizeItem = onResizeHomeGridItem,
-                                            onMoveItem = onMoveHomeGridItem,
                                             onFinishResize = onFinishResizeGridItem,
                                             onOpenAppList = {
                                                 coroutineScope.launch {
@@ -744,6 +1063,10 @@ fun LauncherScreen(
                                             widgetHost = widgetHost,
                                             isWideLayout = isMedium,
                                             resizingGridItemId = uiState.resizingGridItemId,
+                                            movingGridItem = uiState.movingGridItem,
+                                            activeGridDrag = activeGridDrag,
+                                            dropPreview = if (isCurrentHub) currentDropPreview else null,
+                                            isActiveHubPage = isCurrentHub,
                                             hoveredDropCell = if (isCurrentHub) hoveredDropCell else null,
                                             isDraggingExternalApp = isExternalDragActive,
                                             onGridMetricsChanged = { metrics ->
@@ -754,8 +1077,12 @@ fun LauncherScreen(
                                                 onOpenAppContextMenu(app, item.id, item.pageId, false, null)
                                             },
                                             onOpenWidgetContextMenu = { item -> onOpenWidgetContextMenu(item.id) },
+                                            onDirectDragStart = ::handleDirectDragStart,
+                                            onDirectDragMove = ::handleDirectDragMove,
+                                            onDirectDragEnd = { commitGridDragEnd(currentHubPage?.pageId) },
+                                            onDirectDragCancel = ::handleDirectDragCancel,
+                                            onMoveModeTapCell = { cx, cy -> handleMoveModeTapCell(page.pageId, cx, cy) },
                                             onResizeItem = onResizeHomeGridItem,
-                                            onMoveItem = onMoveHomeGridItem,
                                             onFinishResize = onFinishResizeGridItem,
                                             onOpenSettings = onOpenSettings,
                                             onEmptySpaceLongPress = { openHomeSpaceMenu(page.pageId) },
@@ -836,6 +1163,7 @@ fun LauncherScreen(
                         currentPage = pagerState.currentPage,
                         appListPageIndex = appListPageIndex,
                         applyNavigationBarsPadding = !showDock,
+                        swipeDownEnabled = !isGlobalGestureBlocked,
                         onSelectPage = { target ->
                             coroutineScope.launch { pagerState.animateScrollToPage(target) }
                         },
@@ -877,6 +1205,145 @@ fun LauncherScreen(
                                 },
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // Subtle edge glow while dwelling on left/right edge for cross-page dragging
+        if (activeGridDrag != null && activeEdgeGlowZone != 0) {
+            val isLeft = activeEdgeGlowZone < 0
+            Box(
+                modifier = Modifier
+                    .align(if (isLeft) Alignment.CenterStart else Alignment.CenterEnd)
+                    .width(24.dp)
+                    .fillMaxHeight()
+                    .zIndex(45f)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = if (isLeft) {
+                                listOf(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
+                                    Color.Transparent,
+                                )
+                            } else {
+                                listOf(
+                                    Color.Transparent,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
+                                )
+                            },
+                        ),
+                    ),
+            )
+        }
+
+        // Cross-page floating drag preview when dragging a HomeGridItem onto a different page
+        activeGridDrag?.let { drag ->
+            val currentPageId = gridMetricsByPage.keys.firstOrNull { key ->
+                val bounds = gridMetricsByPage[key]?.boundsInRoot ?: return@firstOrNull false
+                bounds.contains(drag.currentRootPosition)
+            }
+            if (currentPageId != null && currentPageId != drag.item.pageId) {
+                FloatingGridDragOverlay(
+                    drag = drag,
+                    isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
+                    modifier = Modifier.zIndex(55f),
+                )
+            }
+        }
+
+        // Move Mode active banner pill or brief "Done" confirmation pill
+        AnimatedVisibility(
+            visible = uiState.movingGridItem != null ||
+                (showMoveDonePill && uiState.movingGridItem == null && activeGridDrag == null),
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 12.dp)
+                .zIndex(60f),
+        ) {
+            val moving = uiState.movingGridItem
+            if (moving != null) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xEE1A1C24),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)),
+                    shadowElevation = 8.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = MoveGridIcon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Drag or tap a cell",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onFinishMoveGridItem()
+                                    moveDonePillNonce++
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Done moving",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = "Done",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xEE1A1C24),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                    shadowElevation = 6.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "Done",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                        )
                     }
                 }
             }
@@ -1038,6 +1505,11 @@ fun LauncherScreen(
                     gridItemForMovePage = item
                 }
             },
+            onStartMove = menuState.homeGridItemId?.let { gridId ->
+                {
+                    onStartMoveGridItem(gridId)
+                }
+            },
         )
     }
 
@@ -1171,6 +1643,7 @@ fun LauncherScreen(
             item = item,
             widgetHubPages = widgetHubPages,
             onDismiss = onDismissWidgetContextMenu,
+            onStartMove = { onStartMoveGridItem(item.id) },
             onStartResize = { onStartResizeGridItem(item.id) },
             onReconfigureWidget = { appWidgetId ->
                 onDismissWidgetContextMenu()
@@ -1264,18 +1737,95 @@ fun LauncherScreen(
 }
 
 @Composable
+private fun FloatingGridDragOverlay(
+    drag: ActiveGridDragState,
+    isCustomIconPackEnabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val item = drag.item
+    val label = when (item.itemType) {
+        HomeGridItemType.APP,
+        HomeGridItemType.SHORTCUT,
+        -> item.app?.label ?: "Item"
+        HomeGridItemType.WIDGET -> item.singleWidget?.label ?: "Widget"
+        HomeGridItemType.WIDGET_STACK -> "Widget Stack (${item.widgetStack?.items?.size ?: 0})"
+    }
+    val elevationPx = with(density) { 12.dp.toPx() }
+    val offsetX = drag.currentRootPosition.x - with(density) { 72.dp.toPx() }
+    val offsetY = drag.currentRootPosition.y - with(density) { 48.dp.toPx() }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = Color(0xEE1A1C24),
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)),
+        modifier = modifier
+            .graphicsLayer {
+                translationX = offsetX
+                translationY = offsetY
+                scaleX = 1.04f
+                scaleY = 1.04f
+                alpha = 0.92f
+                shadowElevation = elevationPx
+                shape = RoundedCornerShape(20.dp)
+                clip = false
+            },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val appIcon = item.app?.icon
+            if (appIcon != null) {
+                Image(
+                    bitmap = appIcon,
+                    contentDescription = label,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .then(
+                            if (isCustomIconPackEnabled) {
+                                Modifier
+                            } else {
+                                Modifier.clip(RoundedCornerShape(7.dp))
+                            },
+                        ),
+                )
+            } else {
+                Icon(
+                    imageVector = MoveGridIcon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
 private fun PagerIndicatorBar(
     pageCount: Int,
     currentPage: Int,
     appListPageIndex: Int?,
     applyNavigationBarsPadding: Boolean = true,
+    swipeDownEnabled: Boolean = true,
     onSelectPage: (Int) -> Unit,
     onSwipeDown: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .swipeDownNotificationGesture(onTrigger = onSwipeDown)
+            .swipeDownNotificationGesture(enabled = swipeDownEnabled, onTrigger = onSwipeDown)
             .then(
                 if (applyNavigationBarsPadding) {
                     Modifier.windowInsetsPadding(WindowInsets.navigationBars)

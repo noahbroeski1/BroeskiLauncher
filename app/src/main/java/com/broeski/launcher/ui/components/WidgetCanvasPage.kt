@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
@@ -36,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.GridDropPreview
 import com.broeski.launcher.data.model.HomeGridItemUi
 import com.broeski.launcher.data.model.HomeGridSpec
 import com.broeski.launcher.data.model.LauncherPage
@@ -52,14 +54,28 @@ fun WidgetCanvasPage(
     widgetHost: LauncherWidgetHost,
     isWideLayout: Boolean,
     resizingGridItemId: String?,
+    movingGridItem: HomeGridItemUi?,
+    activeGridDrag: ActiveGridDragState?,
+    dropPreview: GridDropPreview?,
+    isActiveHubPage: Boolean,
     hoveredDropCell: Pair<Int, Int>?,
     isDraggingExternalApp: Boolean,
     onGridMetricsChanged: (HomeGridDropMetrics) -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
     onOpenAppGridContextMenu: (HomeGridItemUi, AppInfo) -> Unit,
     onOpenWidgetContextMenu: (HomeGridItemUi) -> Unit,
+    onDirectDragStart: (
+        item: HomeGridItemUi,
+        startRootPos: Offset,
+        currentRootPos: Offset,
+        itemBoundsInRoot: Rect,
+        startedFromMoveMode: Boolean,
+    ) -> Unit,
+    onDirectDragMove: (currentRootPos: Offset) -> Unit,
+    onDirectDragEnd: () -> Unit,
+    onDirectDragCancel: () -> Unit,
+    onMoveModeTapCell: (cellX: Int, cellY: Int) -> Unit,
     onResizeItem: (gridItemId: String, cellX: Int, cellY: Int, spanX: Int, spanY: Int) -> Unit,
-    onMoveItem: (gridItemId: String, cellX: Int, cellY: Int) -> Unit,
     onFinishResize: () -> Unit,
     onOpenSettings: () -> Unit,
     onEmptySpaceLongPress: () -> Unit,
@@ -71,7 +87,8 @@ fun WidgetCanvasPage(
     val gridSpec = remember(isWideLayout) {
         HomeGridSpec.forPage(isMainHub = false, isWideLayout = isWideLayout)
     }
-    val gesturesEnabled = resizingGridItemId == null && !isDraggingExternalApp
+    val isGridDragOrMoveActive = movingGridItem != null || activeGridDrag != null
+    val gesturesEnabled = resizingGridItemId == null && !isDraggingExternalApp && !isGridDragOrMoveActive
 
     Column(
         modifier = modifier
@@ -149,7 +166,7 @@ fun WidgetCanvasPage(
             }
         }
 
-        if (gridItems.isNotEmpty() || isDraggingExternalApp) {
+        if (gridItems.isNotEmpty() || isDraggingExternalApp || isGridDragOrMoveActive) {
             HomeGridCanvas(
                 pageId = page.pageId,
                 gridSpec = gridSpec,
@@ -159,14 +176,22 @@ fun WidgetCanvasPage(
                 appPolicies = appPolicies,
                 resolveUsageBadge = resolveUsageBadge,
                 resizingGridItemId = resizingGridItemId,
+                movingGridItem = movingGridItem,
+                activeGridDrag = activeGridDrag,
+                dropPreview = dropPreview,
+                isActiveHubPage = isActiveHubPage,
                 hoveredDropCell = hoveredDropCell,
                 isDraggingExternalApp = isDraggingExternalApp,
                 onGridMetricsChanged = onGridMetricsChanged,
                 onLaunchApp = onLaunchApp,
                 onOpenAppGridContextMenu = onOpenAppGridContextMenu,
                 onOpenWidgetContextMenu = onOpenWidgetContextMenu,
+                onDirectDragStart = onDirectDragStart,
+                onDirectDragMove = onDirectDragMove,
+                onDirectDragEnd = onDirectDragEnd,
+                onDirectDragCancel = onDirectDragCancel,
+                onMoveModeTapCell = onMoveModeTapCell,
                 onResizeItem = onResizeItem,
-                onMoveItem = onMoveItem,
                 onFinishResize = onFinishResize,
                 onSwipeDown = onSwipeDown,
                 onBackgroundLongPress = onEmptySpaceLongPress,

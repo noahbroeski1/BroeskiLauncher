@@ -219,6 +219,58 @@ class RoomHomeGridRepository @Inject constructor(
         }
     }
 
+    override suspend fun moveItem(
+        id: String,
+        targetPageId: String,
+        cellX: Int,
+        cellY: Int,
+    ) {
+        withContext(ioDispatcher) {
+            val existing = homeGridDao.getItemById(id) ?: return@withContext
+            val safePageId = targetPageId.trim().ifEmpty { LauncherTheme.MAIN_HUB_PAGE_ID }
+            homeGridDao.updatePageAndPosition(
+                id = id,
+                pageId = safePageId,
+                cellX = cellX.coerceAtLeast(0),
+                cellY = cellY.coerceAtLeast(0),
+            )
+            if (existing.itemType == HomeGridItemType.WIDGET_STACK && existing.pageId != safePageId) {
+                widgetStackRepository.updateStackPageId(existing.packageOrStackId, safePageId)
+            }
+        }
+    }
+
+    override suspend fun swapItems(
+        firstId: String,
+        secondId: String,
+    ) {
+        withContext(ioDispatcher) {
+            if (firstId == secondId) return@withContext
+            val first = homeGridDao.getItemById(firstId) ?: return@withContext
+            val second = homeGridDao.getItemById(secondId) ?: return@withContext
+            homeGridDao.updatePageAndPosition(
+                id = first.id,
+                pageId = second.pageId,
+                cellX = second.cellX.coerceAtLeast(0),
+                cellY = second.cellY.coerceAtLeast(0),
+            )
+            homeGridDao.updatePageAndPosition(
+                id = second.id,
+                pageId = first.pageId,
+                cellX = first.cellX.coerceAtLeast(0),
+                cellY = first.cellY.coerceAtLeast(0),
+            )
+            if (first.pageId != second.pageId) {
+                if (first.itemType == HomeGridItemType.WIDGET_STACK) {
+                    widgetStackRepository.updateStackPageId(first.packageOrStackId, second.pageId)
+                }
+                if (second.itemType == HomeGridItemType.WIDGET_STACK) {
+                    widgetStackRepository.updateStackPageId(second.packageOrStackId, first.pageId)
+                }
+            }
+        }
+    }
+
     override suspend fun moveItemToPage(
         id: String,
         targetPageId: String,

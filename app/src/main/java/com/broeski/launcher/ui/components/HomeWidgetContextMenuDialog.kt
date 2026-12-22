@@ -52,6 +52,7 @@ fun HomeWidgetContextMenuDialog(
     item: HomeGridItemUi,
     widgetHubPages: List<LauncherPage>,
     onDismiss: () -> Unit,
+    onStartMove: () -> Unit,
     onStartResize: () -> Unit,
     onReconfigureWidget: (Int) -> Unit,
     onAddWidgetToStack: () -> Unit,
@@ -128,6 +129,14 @@ fun HomeWidgetContextMenuDialog(
                 HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
 
                 Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                    WidgetMenuActionRow(
+                        icon = MoveGridIcon,
+                        label = "Move",
+                        subtitle = "Drag freely or tap any open cell",
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = onStartMove,
+                    )
+
                     WidgetMenuActionRow(
                         icon = Icons.Rounded.Edit,
                         label = "Resize",

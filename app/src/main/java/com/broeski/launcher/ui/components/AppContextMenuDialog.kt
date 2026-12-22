@@ -101,6 +101,7 @@ fun AppContextMenuDialog(
     onAddToHomePage: (() -> Unit)? = null,
     onRemoveFromHomePage: (() -> Unit)? = null,
     onMoveHomePage: (() -> Unit)? = null,
+    onStartMove: (() -> Unit)? = null,
 ) {
     val app = menuState.app
     val monochromeFilter = remember {
@@ -243,7 +244,21 @@ fun AppContextMenuDialog(
                     HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
                 }
 
-                // 2. Standard system actions
+                // 2. Prominent Move action for items placed on a Home grid
+                if (menuState.homeGridItemId != null && onStartMove != null) {
+                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                        ContextMenuActionRow(
+                            icon = MoveGridIcon,
+                            label = "Move",
+                            subtitle = "Drag freely or tap any open cell",
+                            tint = MaterialTheme.colorScheme.primary,
+                            onClick = onStartMove,
+                        )
+                    }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+                }
+
+                // 3. Standard system actions
                 Column(modifier = Modifier.padding(vertical = 4.dp)) {
                     ContextMenuActionRow(
                         icon = Icons.Rounded.Info,
