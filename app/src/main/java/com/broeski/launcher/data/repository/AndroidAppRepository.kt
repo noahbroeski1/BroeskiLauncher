@@ -5,20 +5,23 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
 import android.graphics.drawable.Drawable
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
-import android.util.DisplayMetrics
+import android.provider.Settings
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import com.broeski.launcher.data.iconpack.IconPackManager
 import com.broeski.launcher.data.iconpack.LoadedIconPack
 import com.broeski.launcher.data.model.AppInfo
+import com.broeski.launcher.data.model.AppShortcutItem
 import com.broeski.launcher.di.IoDispatcher
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.ConcurrentHashMap
@@ -115,7 +118,7 @@ class AndroidAppRepository @Inject constructor(
                 val cacheKey = iconCacheKey(iconPackPackageName, component, info.user)
                 val icon = iconCache[cacheKey] ?: (
                     iconPack?.let { iconPackManager.loadIcon(it, component, iconSizePx) }
-                        ?: rasterizeIcon { info.getBadgedIcon(DisplayMetrics.DENSITY_DEFAULT) }
+                        ?: rasterizeIcon { info.getBadgedIcon(0) }
                     )?.also { iconCache[cacheKey] = it }
 
                 out.add(
@@ -247,6 +250,17 @@ class AndroidAppRepository @Inject constructor(
                 iconPackManager.clearCache()
                 trySend(Unit)
             }
+
+            override fun onShortcutsChanged(
+                packageName: String,
+                shortcuts: MutableList<ShortcutInfo>,
+                user: UserHandle,
+            ) {
+                if (shortcuts.any { it.isPinned }) {
+                    evictPackageIcons(packageName, user)
+                    trySend(Unit)
+                }
+            }
         }
 
         la.registerCallback(callback, Handler(Looper.getMainLooper()))
@@ -256,6 +270,15 @@ class AndroidAppRepository @Inject constructor(
     }
 
     override fun launchApp(app: AppInfo): Boolean {
+        val shortcutId = app.shortcutId
+        if (shortcutId != null) {
+            return runCatching {
+                val la = launcherApps ?: return@runCatching false
+                la.startShortcut(app.packageName, shortcutId, null, null, app.userHandle)
+                true
+            }.getOrDefault(false)
+        }
+
         val launchedViaLauncherApps = runCatching {
             val la = launcherApps ?: return@runCatching false
             la.startMainActivity(app.componentName, app.userHandle, null, null)
@@ -271,5 +294,89 @@ class AndroidAppRepository @Inject constructor(
             context.startActivity(intent)
             true
         }.getOrDefault(false)
+    }
+
+    override suspend fun getAppShortcuts(app: AppInfo): List<AppShortcutItem> =
+        withContext(ioDispatcher) {
+            if (app.isPinnedShortcut) return@withContext emptyList()
+            val la = launcherApps ?: return@withContext emptyList()
+            if (!la.hasShortcutHostPermission()) return@withContext emptyList()
+
+            val query = LauncherApps.ShortcutQuery().apply {
+                setPackage(app.packageName)
+                setQueryFlags(
+                    LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+                        LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                        LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED,
+                )
+            }
+
+            val rawShortcuts = runCatching {
+                la.getShortcuts(query, app.userHandle)
+            }.getOrNull().orEmpty()
+
+            val shortcutIconSizePx = (iconSizePx * 0.75f).roundToInt().coerceIn(48, 128)
+
+            rawShortcuts
+                .filter { it.isEnabled }
+                .sortedWith(
+                    compareBy<ShortcutInfo>(
+                        { if (it.isDeclaredInManifest) 0 else if (it.isDynamic) 1 else 2 },
+                        { it.rank },
+                    ),
+                )
+                .distinctBy { it.id }
+                .take(MAX_CONTEXT_SHORTCUTS)
+                .map { info ->
+                    val label = info.shortLabel?.toString()?.trim().takeUnless { it.isNullOrEmpty() }
+                        ?: info.longLabel?.toString()?.trim().takeUnless { it.isNullOrEmpty() }
+                        ?: info.id
+                    val icon = runCatching {
+                        val drawable = la.getShortcutBadgedIconDrawable(info, 0)
+                            ?: la.getShortcutIconDrawable(info, 0)
+                        drawable
+                            ?.toBitmap(width = shortcutIconSizePx, height = shortcutIconSizePx)
+                            ?.asImageBitmap()
+                    }.getOrNull()
+
+                    AppShortcutItem(
+                        id = info.id,
+                        packageName = info.`package`,
+                        userHandle = info.userHandle ?: app.userHandle,
+                        label = label,
+                        icon = icon,
+                        isPinned = info.isPinned,
+                        isDynamic = info.isDynamic,
+                        isDeclaredInManifest = info.isDeclaredInManifest,
+                    )
+                }
+        }
+
+    override fun launchShortcut(shortcut: AppShortcutItem): Boolean = runCatching {
+        val la = launcherApps ?: return@runCatching false
+        la.startShortcut(shortcut.packageName, shortcut.id, null, null, shortcut.userHandle)
+        true
+    }.getOrDefault(false)
+
+    override fun openAppInfo(app: AppInfo): Boolean = runCatching {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", app.packageName, null),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
+
+    override fun requestUninstallApp(app: AppInfo): Boolean = runCatching {
+        val intent = Intent(
+            Intent.ACTION_DELETE,
+            Uri.fromParts("package", app.packageName, null),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
+
+    private companion object {
+        const val MAX_CONTEXT_SHORTCUTS = 6
     }
 }

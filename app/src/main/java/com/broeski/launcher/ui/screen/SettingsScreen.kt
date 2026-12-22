@@ -917,7 +917,7 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(10.dp))
                         activePolicies.forEach { policy ->
                             val matchingApp = uiState.rawApps.firstOrNull {
-                                it.packageName == policy.packageName
+                                it.policyKey == policy.packageName
                             }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
@@ -1010,10 +1010,11 @@ fun SettingsScreen(
                 key = { "override_${it.appKey}:${it.userHandle.hashCode()}" },
             ) { app ->
                 val override = editingTheme.appOverrides[app.appKey]
-                val policy = uiState.appPolicies[app.packageName]
+                val policy = uiState.appPolicies[app.policyKey]
                 val effectiveLabel = override?.customLabel?.trim()?.takeIf { it.isNotEmpty() }
                     ?: app.originalLabel
                 val badges = buildList {
+                    if (app.isPinnedShortcut) add("Web Shortcut")
                     if (policy?.isActivePolicy == true) add("Gate: ${policy.challengeType.displayName}")
                     if (override?.isPinnedFavorite == true) add("Pinned")
                     if (override?.isHidden == true) add("Hidden")
@@ -1106,7 +1107,7 @@ fun SettingsScreen(
             initialCustomLabel = override?.customLabel,
             initialHidden = override?.isHidden ?: false,
             initialPinnedFavorite = override?.isPinnedFavorite ?: false,
-            initialPolicy = uiState.appPolicies[app.packageName],
+            initialPolicy = uiState.appPolicies[app.policyKey],
             onDismiss = { editingApp = null },
             onSave = { customLabel, isHidden, isPinnedFavorite ->
                 onUpdateAppOverride(app.appKey, customLabel, isHidden, isPinnedFavorite)

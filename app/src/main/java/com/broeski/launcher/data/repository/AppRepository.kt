@@ -1,6 +1,7 @@
 package com.broeski.launcher.data.repository
 
 import com.broeski.launcher.data.model.AppInfo
+import com.broeski.launcher.data.model.AppShortcutItem
 import kotlinx.coroutines.flow.Flow
 
 interface AppRepository {
@@ -10,4 +11,8 @@ interface AppRepository {
     ): List<AppInfo>
     fun observeAppChanges(): Flow<Unit>
     fun launchApp(app: AppInfo): Boolean
+    suspend fun getAppShortcuts(app: AppInfo): List<AppShortcutItem>
+    fun launchShortcut(shortcut: AppShortcutItem): Boolean
+    fun openAppInfo(app: AppInfo): Boolean
+    fun requestUninstallApp(app: AppInfo): Boolean
 }

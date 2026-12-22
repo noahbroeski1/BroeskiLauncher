@@ -4,11 +4,14 @@ import android.content.Context
 import androidx.room.Room
 import com.broeski.launcher.data.local.AppPolicyDao
 import com.broeski.launcher.data.local.LauncherDatabase
+import com.broeski.launcher.data.local.PinnedShortcutDao
 import com.broeski.launcher.data.repository.AndroidAppRepository
 import com.broeski.launcher.data.repository.AppPolicyRepository
 import com.broeski.launcher.data.repository.AppRepository
 import com.broeski.launcher.data.repository.DataStoreThemeRepository
+import com.broeski.launcher.data.repository.PinnedShortcutRepository
 import com.broeski.launcher.data.repository.RoomAppPolicyRepository
+import com.broeski.launcher.data.repository.RoomPinnedShortcutRepository
 import com.broeski.launcher.data.repository.ThemeRepository
 import com.broeski.launcher.ui.challenge.DelayBreatheChallengePlugin
 import com.broeski.launcher.ui.challenge.LaunchChallengePlugin
@@ -45,6 +48,12 @@ abstract class AppBindModule {
     @Binds
     @Singleton
     abstract fun bindAppPolicyRepository(impl: RoomAppPolicyRepository): AppPolicyRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindPinnedShortcutRepository(
+        impl: RoomPinnedShortcutRepository,
+    ): PinnedShortcutRepository
 
     @Binds
     @IntoSet
@@ -86,9 +95,16 @@ object AppProvideModule {
         context,
         LauncherDatabase::class.java,
         LauncherDatabase.DATABASE_NAME,
-    ).build()
+    )
+        .addMigrations(LauncherDatabase.MIGRATION_1_2)
+        .build()
 
     @Provides
     @Singleton
     fun provideAppPolicyDao(database: LauncherDatabase): AppPolicyDao = database.appPolicyDao()
+
+    @Provides
+    @Singleton
+    fun providePinnedShortcutDao(database: LauncherDatabase): PinnedShortcutDao =
+        database.pinnedShortcutDao()
 }

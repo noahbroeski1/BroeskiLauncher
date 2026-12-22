@@ -4,11 +4,19 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.font.FontFamily
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.AppShortcutItem
 import com.broeski.launcher.data.model.IconPackInfo
 import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.LauncherThemeConfig
 import com.broeski.launcher.data.model.ThemeLayoutTarget
 import com.broeski.launcher.ui.challenge.ActiveChallengeSession
+
+@Immutable
+data class AppContextMenuState(
+    val app: AppInfo,
+    val shortcuts: List<AppShortcutItem> = emptyList(),
+    val isLoadingShortcuts: Boolean = false,
+)
 
 @Immutable
 data class LauncherUiState(
@@ -32,6 +40,7 @@ data class LauncherUiState(
     val isAccessibilityFallbackEnabled: Boolean = false,
     val appPolicies: Map<String, AppPolicy> = emptyMap(),
     val activeChallenge: ActiveChallengeSession? = null,
+    val contextMenu: AppContextMenuState? = null,
 ) {
     val activeTheme: LauncherTheme
         get() = themeConfig.themeFor(isExpandedLayout)

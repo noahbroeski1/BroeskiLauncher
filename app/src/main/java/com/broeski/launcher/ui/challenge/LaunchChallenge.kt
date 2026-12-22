@@ -3,6 +3,7 @@ package com.broeski.launcher.ui.challenge
 import androidx.compose.runtime.Composable
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.AppShortcutItem
 import com.broeski.launcher.data.model.ChallengeType
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -42,4 +43,5 @@ data class ActiveChallengeSession(
     val app: AppInfo,
     val policy: AppPolicy,
     val challenge: LaunchChallenge,
+    val shortcut: AppShortcutItem? = null,
 )

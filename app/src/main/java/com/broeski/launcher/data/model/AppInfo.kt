@@ -16,9 +16,17 @@ data class AppInfo(
     val originalLabel: String = label,
     val isHidden: Boolean = false,
     val isPinnedFavorite: Boolean = false,
+    val shortcutId: String? = null,
+    val pinnedShortcutKey: String? = null,
 ) {
+    val isPinnedShortcut: Boolean
+        get() = shortcutId != null
+
     val appKey: String
-        get() = componentName.flattenToShortString()
+        get() = pinnedShortcutKey?.let { "shortcut:$it" } ?: componentName.flattenToShortString()
+
+    val policyKey: String
+        get() = pinnedShortcutKey?.let { "shortcut:$it" } ?: packageName
 
     companion object {
         fun computeFirstLetter(label: String): Char {

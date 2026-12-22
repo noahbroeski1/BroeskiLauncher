@@ -47,11 +47,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.AppShortcutItem
 import com.broeski.launcher.data.model.HomePageType
 import com.broeski.launcher.ui.LauncherUiState
+import com.broeski.launcher.ui.components.AppContextMenuDialog
 import com.broeski.launcher.ui.components.AppListPage
-import com.broeski.launcher.ui.components.AppOverrideDialog
+import com.broeski.launcher.ui.components.AppPolicyConfigDialog
 import com.broeski.launcher.ui.components.HomeHubPage
+import com.broeski.launcher.ui.components.RenameAppDialog
 import com.broeski.launcher.ui.components.WidgetCanvasPage
 import com.broeski.launcher.ui.components.swipeDownNotificationGesture
 import kotlinx.coroutines.launch
@@ -65,6 +68,12 @@ fun LauncherScreen(
     onAlphabetScrub: (Char) -> Unit,
     onAlphabetScrubEnd: () -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
+    onOpenAppContextMenu: (AppInfo) -> Unit,
+    onDismissAppContextMenu: () -> Unit,
+    onLaunchShortcut: (AppInfo, AppShortcutItem) -> Unit,
+    onOpenAppInfo: (AppInfo) -> Unit,
+    onUninstallApp: (AppInfo) -> Unit,
+    onRemovePinnedShortcut: (AppInfo) -> Unit,
     onSubmitSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     onExpandNotificationShade: () -> Unit,
@@ -81,7 +90,8 @@ fun LauncherScreen(
     val activeTheme = uiState.activeTheme
     val homePages = activeTheme.homePages
     val coroutineScope = rememberCoroutineScope()
-    var selectedAppForOverride by remember { mutableStateOf<AppInfo?>(null) }
+    var appForRename by remember { mutableStateOf<AppInfo?>(null) }
+    var appForPolicyConfig by remember { mutableStateOf<AppInfo?>(null) }
 
     val scrimBrush = remember {
         Brush.verticalGradient(
@@ -152,7 +162,7 @@ fun LauncherScreen(
                                     showAppListShortcut = false,
                                     totalAppCount = uiState.allApps.size,
                                     onLaunchApp = onLaunchApp,
-                                    onAppLongClick = { selectedAppForOverride = it },
+                                    onAppLongClick = onOpenAppContextMenu,
                                     onOpenAppList = {},
                                     onOpenSettings = onOpenSettings,
                                     onSwipeDown = onExpandNotificationShade,
@@ -198,7 +208,7 @@ fun LauncherScreen(
                         onAlphabetScrub = onAlphabetScrub,
                         onAlphabetScrubEnd = onAlphabetScrubEnd,
                         onLaunchApp = onLaunchApp,
-                        onAppLongClick = { selectedAppForOverride = it },
+                        onAppLongClick = onOpenAppContextMenu,
                         onOpenSettings = onOpenSettings,
                         onSwipeDown = onExpandNotificationShade,
                         modifier = Modifier
@@ -276,7 +286,7 @@ fun LauncherScreen(
                                         showAppListShortcut = true,
                                         totalAppCount = uiState.allApps.size,
                                         onLaunchApp = onLaunchApp,
-                                        onAppLongClick = { selectedAppForOverride = it },
+                                        onAppLongClick = onOpenAppContextMenu,
                                         onOpenAppList = {
                                             coroutineScope.launch {
                                                 pagerState.animateScrollToPage(appListPageIndex)
@@ -306,7 +316,7 @@ fun LauncherScreen(
                                     onAlphabetScrub = onAlphabetScrub,
                                     onAlphabetScrubEnd = onAlphabetScrubEnd,
                                     onLaunchApp = onLaunchApp,
-                                    onAppLongClick = { selectedAppForOverride = it },
+                                    onAppLongClick = onOpenAppContextMenu,
                                     onOpenSettings = onOpenSettings,
                                     onSwipeDown = onExpandNotificationShade,
                                     modifier = pageModifier,
@@ -329,18 +339,75 @@ fun LauncherScreen(
         }
     }
 
-    selectedAppForOverride?.let { app ->
+    uiState.contextMenu?.let { menuState ->
+        val app = menuState.app
         val override = activeTheme.appOverrides[app.appKey]
-        AppOverrideDialog(
+        val isPinnedFavorite = override?.isPinnedFavorite ?: false
+        val isHidden = override?.isHidden ?: false
+        AppContextMenuDialog(
+            menuState = menuState,
+            iconStyle = activeTheme.iconStyle,
+            isPinnedFavorite = isPinnedFavorite,
+            isHidden = isHidden,
+            activePolicy = uiState.appPolicies[app.policyKey],
+            onDismiss = onDismissAppContextMenu,
+            onLaunchShortcut = { shortcut -> onLaunchShortcut(app, shortcut) },
+            onOpenAppInfo = { onOpenAppInfo(app) },
+            onUninstallApp = { onUninstallApp(app) },
+            onRemovePinnedShortcut = { onRemovePinnedShortcut(app) },
+            onTogglePin = {
+                val nextPinned = !isPinnedFavorite
+                onUpdateAppOverride(
+                    app.appKey,
+                    override?.customLabel,
+                    if (nextPinned) false else isHidden,
+                    nextPinned,
+                )
+                onDismissAppContextMenu()
+            },
+            onRename = {
+                onDismissAppContextMenu()
+                appForRename = app
+            },
+            onToggleHide = {
+                val nextHidden = !isHidden
+                onUpdateAppOverride(
+                    app.appKey,
+                    override?.customLabel,
+                    nextHidden,
+                    if (nextHidden) false else isPinnedFavorite,
+                )
+                onDismissAppContextMenu()
+            },
+            onSetChallenge = {
+                onDismissAppContextMenu()
+                appForPolicyConfig = app
+            },
+        )
+    }
+
+    appForRename?.let { app ->
+        val override = activeTheme.appOverrides[app.appKey]
+        RenameAppDialog(
             app = app,
             initialCustomLabel = override?.customLabel,
-            initialHidden = override?.isHidden ?: false,
-            initialPinnedFavorite = override?.isPinnedFavorite ?: false,
-            initialPolicy = uiState.appPolicies[app.packageName],
-            onDismiss = { selectedAppForOverride = null },
-            onSave = { customLabel, isHidden, isPinnedFavorite ->
-                onUpdateAppOverride(app.appKey, customLabel, isHidden, isPinnedFavorite)
+            onDismiss = { appForRename = null },
+            onSave = { customLabel ->
+                onUpdateAppOverride(
+                    app.appKey,
+                    customLabel,
+                    override?.isHidden ?: false,
+                    override?.isPinnedFavorite ?: false,
+                )
             },
+        )
+    }
+
+    appForPolicyConfig?.let { app ->
+        AppPolicyConfigDialog(
+            app = app,
+            initialPolicy = uiState.appPolicies[app.policyKey],
+            onDismiss = { appForPolicyConfig = null },
             onSavePolicy = onSaveAppPolicy,
             onResetPolicyCooldown = onResetAppPolicyCooldown,
         )

@@ -8,6 +8,7 @@ import com.broeski.launcher.data.iconpack.IconPackManager
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppOverride
 import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.AppShortcutItem
 import com.broeski.launcher.data.model.FontChoice
 import com.broeski.launcher.data.model.HomePageConfig
 import com.broeski.launcher.data.model.HomePageType
@@ -21,6 +22,7 @@ import com.broeski.launcher.data.model.ThemeLayoutTarget
 import com.broeski.launcher.data.repository.AppPolicyRepository
 import com.broeski.launcher.data.repository.AppRepository
 import com.broeski.launcher.data.repository.LaunchDecision
+import com.broeski.launcher.data.repository.PinnedShortcutRepository
 import com.broeski.launcher.data.repository.ThemeRepository
 import com.broeski.launcher.system.NotificationShadeController
 import com.broeski.launcher.ui.challenge.ActiveChallengeSession
@@ -36,6 +38,7 @@ import kotlinx.coroutines.launch
 @HiltViewModel
 class LauncherViewModel @Inject constructor(
     private val appRepository: AppRepository,
+    private val pinnedShortcutRepository: PinnedShortcutRepository,
     private val themeRepository: ThemeRepository,
     private val appPolicyRepository: AppPolicyRepository,
     private val challengeRegistry: LaunchChallengeRegistry,
@@ -48,6 +51,7 @@ class LauncherViewModel @Inject constructor(
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
 
     private var cachedRawSystemApps: List<AppInfo> = emptyList()
+    private var cachedPinnedShortcuts: List<AppInfo> = emptyList()
     private var loadedIconPackPackage: String? = null
     private var hasLoadedAppsOnce: Boolean = false
     private var nextChallengeSessionId: Long = 1L
@@ -62,6 +66,14 @@ class LauncherViewModel @Inject constructor(
             appPolicyRepository.observePolicies().collect { policies ->
                 _uiState.update { state ->
                     state.copy(appPolicies = policies)
+                }
+            }
+        }
+        viewModelScope.launch {
+            pinnedShortcutRepository.observePinnedShortcuts().collect { shortcuts ->
+                cachedPinnedShortcuts = shortcuts
+                if (hasLoadedAppsOnce) {
+                    reapplyOverrides(_uiState.value.activeTheme)
                 }
             }
         }
@@ -140,7 +152,7 @@ class LauncherViewModel @Inject constructor(
 
     private fun reapplyOverrides(activeTheme: LauncherTheme) {
         val overrides = activeTheme.appOverrides
-        val transformed = cachedRawSystemApps.map { app ->
+        val transformed = (cachedRawSystemApps + cachedPinnedShortcuts).map { app ->
             val override = overrides[app.appKey]
             val effectiveLabel = override?.customLabel?.trim()?.takeIf { it.isNotEmpty() }
                 ?: app.originalLabel
@@ -209,6 +221,7 @@ class LauncherViewModel @Inject constructor(
             state.copy(
                 isSettingsOpen = false,
                 activeChallenge = null,
+                contextMenu = null,
                 searchQuery = "",
                 activeAlphabetLetter = null,
                 isScrubbingAlphabet = false,
@@ -255,11 +268,12 @@ class LauncherViewModel @Inject constructor(
     fun onLaunchApp(app: AppInfo) {
         if (_uiState.value.activeChallenge != null) return
         viewModelScope.launch {
-            when (val decision = appPolicyRepository.evaluateLaunch(app.packageName)) {
+            when (val decision = appPolicyRepository.evaluateLaunch(app.policyKey)) {
                 LaunchDecision.AllowImmediate -> {
                     appRepository.launchApp(app)
                     _uiState.update { state ->
                         state.copy(
+                            contextMenu = null,
                             searchQuery = "",
                             activeAlphabetLetter = null,
                             isScrubbingAlphabet = false,
@@ -273,6 +287,7 @@ class LauncherViewModel @Inject constructor(
                         appRepository.launchApp(app)
                         _uiState.update { state ->
                             state.copy(
+                                contextMenu = null,
                                 searchQuery = "",
                                 activeAlphabetLetter = null,
                                 isScrubbingAlphabet = false,
@@ -286,11 +301,124 @@ class LauncherViewModel @Inject constructor(
                             challenge = challenge,
                         )
                         _uiState.update { state ->
+                            state.copy(
+                                contextMenu = null,
+                                activeChallenge = session,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun onOpenAppContextMenu(app: AppInfo) {
+        if (_uiState.value.activeChallenge != null) return
+        val shouldLoadShortcuts = !app.isPinnedShortcut
+        _uiState.update { state ->
+            state.copy(
+                contextMenu = AppContextMenuState(
+                    app = app,
+                    shortcuts = emptyList(),
+                    isLoadingShortcuts = shouldLoadShortcuts,
+                ),
+            )
+        }
+        if (!shouldLoadShortcuts) return
+
+        viewModelScope.launch {
+            val shortcuts = appRepository.getAppShortcuts(app)
+            _uiState.update { state ->
+                val current = state.contextMenu ?: return@update state
+                if (current.app.appKey == app.appKey &&
+                    current.app.userHandle == app.userHandle
+                ) {
+                    state.copy(
+                        contextMenu = current.copy(
+                            shortcuts = shortcuts,
+                            isLoadingShortcuts = false,
+                        ),
+                    )
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
+    fun onDismissAppContextMenu() {
+        _uiState.update { state ->
+            if (state.contextMenu == null) state else state.copy(contextMenu = null)
+        }
+    }
+
+    fun onLaunchShortcut(app: AppInfo, shortcut: AppShortcutItem) {
+        if (_uiState.value.activeChallenge != null) return
+        _uiState.update { state -> state.copy(contextMenu = null) }
+        viewModelScope.launch {
+            when (val decision = appPolicyRepository.evaluateLaunch(app.policyKey)) {
+                LaunchDecision.AllowImmediate -> {
+                    appRepository.launchShortcut(shortcut)
+                    _uiState.update { state ->
+                        state.copy(
+                            searchQuery = "",
+                            activeAlphabetLetter = null,
+                            isScrubbingAlphabet = false,
+                        )
+                    }
+                }
+
+                is LaunchDecision.RequireChallenge -> {
+                    val challenge = challengeRegistry.createChallenge(decision.policy)
+                    if (challenge == null) {
+                        appRepository.launchShortcut(shortcut)
+                        _uiState.update { state ->
+                            state.copy(
+                                searchQuery = "",
+                                activeAlphabetLetter = null,
+                                isScrubbingAlphabet = false,
+                            )
+                        }
+                    } else {
+                        val session = ActiveChallengeSession(
+                            sessionId = nextChallengeSessionId++,
+                            app = app,
+                            policy = decision.policy,
+                            challenge = challenge,
+                            shortcut = shortcut,
+                        )
+                        _uiState.update { state ->
                             state.copy(activeChallenge = session)
                         }
                     }
                 }
             }
+        }
+    }
+
+    fun onOpenAppInfo(app: AppInfo) {
+        _uiState.update { state -> state.copy(contextMenu = null) }
+        appRepository.openAppInfo(app)
+    }
+
+    fun onUninstallApp(app: AppInfo) {
+        _uiState.update { state -> state.copy(contextMenu = null) }
+        appRepository.requestUninstallApp(app)
+    }
+
+    fun onRemovePinnedShortcut(app: AppInfo) {
+        val shortcutKey = app.pinnedShortcutKey ?: return
+        _uiState.update { state -> state.copy(contextMenu = null) }
+        val activeTarget = currentActiveTarget()
+        viewModelScope.launch {
+            pinnedShortcutRepository.deletePinnedShortcut(shortcutKey)
+            appPolicyRepository.deletePolicy(app.policyKey)
+            themeRepository.updateTheme(activeTarget) { theme ->
+                val updatedOverrides = theme.appOverrides.toMutableMap()
+                updatedOverrides.remove(app.appKey)
+                theme.copy(appOverrides = updatedOverrides)
+            }
+            postStatus("Removed \"${app.label}\"")
         }
     }
 
@@ -305,8 +433,13 @@ class LauncherViewModel @Inject constructor(
             )
         }
         viewModelScope.launch {
-            appPolicyRepository.recordChallengePassed(session.app.packageName)
-            appRepository.launchApp(session.app)
+            appPolicyRepository.recordChallengePassed(session.app.policyKey)
+            val shortcut = session.shortcut
+            if (shortcut != null) {
+                appRepository.launchShortcut(shortcut)
+            } else {
+                appRepository.launchApp(session.app)
+            }
         }
     }
 

@@ -275,7 +275,7 @@ private fun AlphabeticalAppList(
                         app = item.app,
                         iconStyle = activeTheme.iconStyle,
                         textAlignment = activeTheme.textAlignment,
-                        isPolicyActive = appPolicies[item.app.packageName]?.isActivePolicy == true,
+                        isPolicyActive = appPolicies[item.app.policyKey]?.isActivePolicy == true,
                         onClick = { onLaunchApp(item.app) },
                         onLongClick = { onAppLongClick(item.app) },
                     )
@@ -330,7 +330,7 @@ private fun SearchResultsList(
                 app = app,
                 iconStyle = activeTheme.iconStyle,
                 textAlignment = activeTheme.textAlignment,
-                isPolicyActive = appPolicies[app.packageName]?.isActivePolicy == true,
+                isPolicyActive = appPolicies[app.policyKey]?.isActivePolicy == true,
                 onClick = { onLaunchApp(app) },
                 onLongClick = { onAppLongClick(app) },
             )
