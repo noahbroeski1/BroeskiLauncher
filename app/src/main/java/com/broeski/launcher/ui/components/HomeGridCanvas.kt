@@ -265,6 +265,7 @@ fun HomeGridCanvas(
                                         item = item,
                                         app = app,
                                         iconStyle = activeTheme.iconStyle,
+                                        isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
                                         isPolicyActive = appPolicies[app.policyKey]?.isActivePolicy == true,
                                         usageBadge = resolveUsageBadge(app),
                                         cellWidthPx = cellWidthPx,
@@ -440,6 +441,7 @@ private fun HomeGridAppTile(
     item: HomeGridItemUi,
     app: AppInfo,
     iconStyle: IconStyle,
+    isCustomIconPackEnabled: Boolean,
     isPolicyActive: Boolean,
     usageBadge: String?,
     cellWidthPx: Float,
@@ -460,7 +462,7 @@ private fun HomeGridAppTile(
     val monochromeFilter = remember {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
     }
-    val iconFilter = if (iconStyle == IconStyle.MONOCHROME) monochromeFilter else null
+    val iconFilter = if (iconStyle == IconStyle.MONOCHROME && !isCustomIconPackEnabled) monochromeFilter else null
 
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnLongClick by rememberUpdatedState(onLongClick)
@@ -580,7 +582,13 @@ private fun HomeGridAppTile(
                             colorFilter = iconFilter,
                             modifier = Modifier
                                 .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp)),
+                                .then(
+                                    if (isCustomIconPackEnabled) {
+                                        Modifier
+                                    } else {
+                                        Modifier.clip(RoundedCornerShape(12.dp))
+                                    },
+                                ),
                         )
                     } else {
                         Box(

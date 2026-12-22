@@ -61,6 +61,7 @@ fun AppRowItem(
     textAlignment: LauncherTextAlignment = LauncherTextAlignment.LEFT,
     isPolicyActive: Boolean = false,
     usageBadge: String? = null,
+    isCustomIconPackEnabled: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     onDragStart: ((AppInfo, Offset) -> Unit)? = null,
     onDragMove: ((Offset) -> Unit)? = null,
@@ -159,6 +160,7 @@ fun AppRowItem(
                 app = app,
                 iconStyle = iconStyle,
                 monochromeFilter = monochromeFilter,
+                isCustomIconPackEnabled = isCustomIconPackEnabled,
             )
             Spacer(modifier = Modifier.width(spacing))
         }
@@ -217,6 +219,7 @@ fun AppRowItem(
                 app = app,
                 iconStyle = iconStyle,
                 monochromeFilter = monochromeFilter,
+                isCustomIconPackEnabled = isCustomIconPackEnabled,
             )
         }
     }
@@ -227,6 +230,7 @@ private fun AppIconOrDot(
     app: AppInfo,
     iconStyle: IconStyle,
     monochromeFilter: ColorFilter,
+    isCustomIconPackEnabled: Boolean,
 ) {
     when (iconStyle) {
         IconStyle.TEXT_ONLY_DOT -> {
@@ -247,7 +251,7 @@ private fun AppIconOrDot(
         IconStyle.FULL_COLOR,
         IconStyle.MONOCHROME,
         -> {
-            val filter = if (iconStyle == IconStyle.MONOCHROME) monochromeFilter else null
+            val filter = if (iconStyle == IconStyle.MONOCHROME && !isCustomIconPackEnabled) monochromeFilter else null
             if (app.icon != null) {
                 Image(
                     bitmap = app.icon,
@@ -256,7 +260,13 @@ private fun AppIconOrDot(
                     colorFilter = filter,
                     modifier = Modifier
                         .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp)),
+                        .then(
+                            if (isCustomIconPackEnabled) {
+                                Modifier
+                            } else {
+                                Modifier.clip(RoundedCornerShape(12.dp))
+                            },
+                        ),
                 )
             } else {
                 Box(

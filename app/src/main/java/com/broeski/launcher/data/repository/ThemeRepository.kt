@@ -1,6 +1,8 @@
 package com.broeski.launcher.data.repository
 
 import android.net.Uri
+import com.broeski.launcher.data.model.CustomIconPackConfig
+import com.broeski.launcher.data.model.CustomIconPackPreset
 import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.LauncherThemeConfig
 import com.broeski.launcher.data.model.ThemeLayoutTarget
@@ -17,6 +19,13 @@ interface ThemeRepository {
     )
 
     suspend fun resetTheme(target: ThemeLayoutTarget)
+
+    suspend fun saveCustomIconPackPreset(
+        name: String,
+        config: CustomIconPackConfig,
+    ): CustomIconPackPreset
+
+    suspend fun deleteCustomIconPackPreset(presetId: String)
 
     suspend fun exportThemeJson(): String
 

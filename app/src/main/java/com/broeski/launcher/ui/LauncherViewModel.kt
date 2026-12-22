@@ -3,14 +3,18 @@ package com.broeski.launcher.ui
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.broeski.launcher.data.font.FontLoader
+import com.broeski.launcher.data.iconpack.IconComposer
 import com.broeski.launcher.data.iconpack.IconPackManager
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppOverride
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.AppShortcutItem
+import com.broeski.launcher.data.model.CustomIconPackConfig
+import com.broeski.launcher.data.model.CustomIconPackPreset
 import com.broeski.launcher.data.model.DockConfig
 import com.broeski.launcher.data.model.DrawerFolderUi
 import com.broeski.launcher.data.model.DrawerFolderWithApps
@@ -55,6 +59,8 @@ import com.broeski.launcher.ui.challenge.ActiveChallengeSession
 import com.broeski.launcher.ui.challenge.LaunchChallengeRegistry
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,6 +79,7 @@ class LauncherViewModel @Inject constructor(
     private val launcherWidgetHost: LauncherWidgetHost,
     private val challengeRegistry: LaunchChallengeRegistry,
     private val iconPackManager: IconPackManager,
+    private val iconComposer: IconComposer,
     private val fontLoader: FontLoader,
     private val notificationShadeController: NotificationShadeController,
     private val notificationStatsRepository: NotificationStatsRepository,
@@ -104,6 +111,8 @@ class LauncherViewModel @Inject constructor(
     private var cachedCustomOrderByKey: Map<String, Int> = emptyMap()
     private var cachedUsageMetrics: Map<String, AppUsageMetrics> = emptyMap()
     private var loadedIconPackPackage: String? = null
+    private var loadedCustomIconPackHash: Int? = null
+    private var loadAppsJob: Job? = null
     private var hasLoadedAppsOnce: Boolean = false
     private var nextChallengeSessionId: Long = 1L
     private var pendingWidgetAdd: PendingWidgetAddRequest? = null
@@ -150,6 +159,7 @@ class LauncherViewModel @Inject constructor(
                 loadApps(
                     forceRefresh = true,
                     iconPackPackageName = _uiState.value.activeTheme.iconPackPackageName,
+                    customIconPackConfig = _uiState.value.activeTheme.customIconPack,
                 )
                 refreshIconPacks()
             }
@@ -219,6 +229,7 @@ class LauncherViewModel @Inject constructor(
             }
         }
         refreshIconPacks()
+        onRefreshWallpaperPalette()
         onRefreshAccessibilityStatus()
         onRefreshNotificationListenerStatus()
         onRefreshDefaultLauncherStatus()
@@ -259,10 +270,20 @@ class LauncherViewModel @Inject constructor(
         }
 
         val targetIconPack = activeTheme.iconPackPackageName
-        if (!hasLoadedAppsOnce || targetIconPack != loadedIconPackPackage) {
+        val targetCustomPack = activeTheme.customIconPack
+        val targetCustomPackHash = if (targetCustomPack.isEnabled) {
+            iconComposer.resolveSpec(targetCustomPack).configHash
+        } else {
+            null
+        }
+        if (!hasLoadedAppsOnce ||
+            targetIconPack != loadedIconPackPackage ||
+            targetCustomPackHash != loadedCustomIconPackHash
+        ) {
             loadApps(
                 forceRefresh = false,
                 iconPackPackageName = targetIconPack,
+                customIconPackConfig = targetCustomPack,
             )
         } else {
             reapplyOverrides(activeTheme)
@@ -272,14 +293,25 @@ class LauncherViewModel @Inject constructor(
     private fun loadApps(
         forceRefresh: Boolean,
         iconPackPackageName: String?,
+        customIconPackConfig: CustomIconPackConfig? = _uiState.value.activeTheme.customIconPack,
     ) {
-        viewModelScope.launch {
+        val shouldDebounce = hasLoadedAppsOnce && !forceRefresh && customIconPackConfig?.isEnabled == true
+        loadAppsJob?.cancel()
+        loadAppsJob = viewModelScope.launch {
+            if (shouldDebounce) {
+                delay(120L)
+            }
+            val effectiveHash = customIconPackConfig
+                ?.takeIf { it.isEnabled }
+                ?.let { iconComposer.resolveSpec(it).configHash }
             val apps = appRepository.getInstalledApps(
                 forceRefresh = forceRefresh,
                 iconPackPackageName = iconPackPackageName,
+                customIconPackConfig = customIconPackConfig,
             )
             cachedRawSystemApps = apps
             loadedIconPackPackage = iconPackPackageName
+            loadedCustomIconPackHash = effectiveHash
             hasLoadedAppsOnce = true
             reapplyOverrides(_uiState.value.activeTheme)
         }
@@ -980,6 +1012,7 @@ class LauncherViewModel @Inject constructor(
             )
         }
         refreshIconPacks()
+        onRefreshWallpaperPalette()
         viewModelScope.launch {
             applyThemeConfig(_uiState.value.themeConfig)
         }
@@ -1065,6 +1098,63 @@ class LauncherViewModel @Inject constructor(
             theme.copy(iconPackPackageName = packageName)
         }
     }
+
+    fun onUpdateCustomIconPack(transform: (CustomIconPackConfig) -> CustomIconPackConfig) {
+        updateEditingTheme { theme ->
+            theme.copy(customIconPack = transform(theme.customIconPack).sanitized())
+        }
+    }
+
+    fun onApplyCustomIconPackPreset(preset: CustomIconPackPreset) {
+        updateEditingTheme { theme ->
+            theme.copy(customIconPack = preset.config.copy(isEnabled = true).sanitized())
+        }
+        postStatus("Applied icon preset \"${preset.name}\"")
+    }
+
+    fun onSaveCustomIconPackPreset(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        val currentConfig = _uiState.value.editingTheme.customIconPack
+        viewModelScope.launch {
+            themeRepository.saveCustomIconPackPreset(trimmed, currentConfig)
+            postStatus("Saved icon preset \"$trimmed\"")
+        }
+    }
+
+    fun onDeleteCustomIconPackPreset(presetId: String) {
+        viewModelScope.launch {
+            themeRepository.deleteCustomIconPackPreset(presetId)
+            postStatus("Deleted icon preset")
+        }
+    }
+
+    fun onRefreshWallpaperPalette() {
+        val palette = iconComposer.extractWallpaperPalette()
+        _uiState.update { it.copy(wallpaperIconPalette = palette) }
+    }
+
+    fun onPullIconColorsFromWallpaper() {
+        val palette = iconComposer.extractWallpaperPalette()
+        _uiState.update { it.copy(wallpaperIconPalette = palette) }
+        updateEditingTheme { theme ->
+            theme.copy(
+                customIconPack = theme.customIconPack.copy(
+                    foregroundColorHex = palette.suggestedForegroundHex,
+                    backgroundColorHex = palette.suggestedBackgroundHex,
+                ).sanitized(),
+            )
+        }
+        postStatus("Pulled Material You colors from wallpaper")
+    }
+
+    suspend fun composeCustomIconPreviews(
+        apps: List<AppInfo>,
+        config: CustomIconPackConfig,
+    ): Map<String, ImageBitmap> = iconComposer.composePreviewIcons(apps, config)
+
+    fun resolveCustomColorArgb(colorSpec: String, fallbackArgb: Int): Int =
+        iconComposer.resolveColorArgb(colorSpec, fallbackArgb)
 
     fun onToggleShowHomeDock(enabled: Boolean) {
         onUpdateDockConfig(useActiveLayout = false) { config ->

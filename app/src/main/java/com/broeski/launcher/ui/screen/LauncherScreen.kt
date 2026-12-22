@@ -387,6 +387,7 @@ fun LauncherScreen(
                                     onOpenAppContextMenu(app, null, null, true, idx)
                                 },
                                 onOpenAppList = {},
+                                isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
                                 applyNavigationBarsPadding = true,
                                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                             )
@@ -723,6 +724,7 @@ fun LauncherScreen(
                                         pagerState.animateScrollToPage(appListPageIndex)
                                     }
                                 },
+                                isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
                                 applyNavigationBarsPadding = true,
                                 modifier = if (isMedium) {
                                     Modifier.widthIn(max = 600.dp)
@@ -760,7 +762,13 @@ fun LauncherScreen(
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .size(24.dp)
-                                .clip(RoundedCornerShape(6.dp)),
+                                .then(
+                                    if (activeTheme.customIconPack.isEnabled) {
+                                        Modifier
+                                    } else {
+                                        Modifier.clip(RoundedCornerShape(6.dp))
+                                    },
+                                ),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                     }
@@ -787,6 +795,7 @@ fun LauncherScreen(
         AppContextMenuDialog(
             menuState = menuState,
             iconStyle = activeTheme.iconStyle,
+            isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
             isPinnedFavorite = isPinnedFavorite,
             isHidden = isHidden,
             activePolicy = uiState.appPolicies[app.policyKey],

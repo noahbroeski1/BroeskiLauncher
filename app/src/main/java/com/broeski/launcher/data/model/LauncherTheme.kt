@@ -141,6 +141,7 @@ data class LauncherTheme(
     val showHomeDock: Boolean = true,
     val drawerSortMode: DrawerSortMode = DrawerSortMode.ALPHABETICAL,
     val dockConfig: DockConfig = DockConfig(),
+    val customIconPack: CustomIconPackConfig = CustomIconPackConfig(),
 ) {
     fun sanitized(): LauncherTheme {
         val cleanedOverrides = buildMap {
@@ -197,6 +198,7 @@ data class LauncherTheme(
             homePages = listOf(normalizedMainHub) + cleanedWidgetPages,
             dockConfig = cleanedDockConfig,
             showHomeDock = cleanedDockConfig.isEnabled,
+            customIconPack = customIconPack.sanitized(),
         )
     }
 
@@ -224,12 +226,20 @@ data class LauncherThemeConfig(
     val independentCoverAndInnerLayouts: Boolean = false,
     val compactTheme: LauncherTheme = LauncherTheme(),
     val expandedTheme: LauncherTheme = LauncherTheme(),
+    val savedIconPackPresets: List<CustomIconPackPreset> = emptyList(),
 ) {
     fun themeFor(isExpandedLayout: Boolean): LauncherTheme =
         if (independentCoverAndInnerLayouts && isExpandedLayout) expandedTheme else compactTheme
 
-    fun sanitized(): LauncherThemeConfig = copy(
-        compactTheme = compactTheme.sanitized(),
-        expandedTheme = expandedTheme.sanitized(),
-    )
+    fun sanitized(): LauncherThemeConfig {
+        val cleanedPresets = savedIconPackPresets
+            .map { it.sanitized() }
+            .filter { it.id.isNotEmpty() && it.name.isNotEmpty() }
+            .distinctBy { it.id }
+        return copy(
+            compactTheme = compactTheme.sanitized(),
+            expandedTheme = expandedTheme.sanitized(),
+            savedIconPackPresets = cleanedPresets,
+        )
+    }
 }

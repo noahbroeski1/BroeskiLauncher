@@ -18,10 +18,13 @@ import android.provider.Settings
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
+import com.broeski.launcher.data.iconpack.IconComposer
 import com.broeski.launcher.data.iconpack.IconPackManager
 import com.broeski.launcher.data.iconpack.LoadedIconPack
+import com.broeski.launcher.data.iconpack.ResolvedIconPackSpec
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppShortcutItem
+import com.broeski.launcher.data.model.CustomIconPackConfig
 import com.broeski.launcher.di.IoDispatcher
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.ConcurrentHashMap
@@ -39,6 +42,7 @@ class AndroidAppRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     private val iconPackManager: IconPackManager,
+    private val iconComposer: IconComposer,
 ) : AppRepository {
 
     private val iconCache = ConcurrentHashMap<String, ImageBitmap>()
@@ -54,17 +58,30 @@ class AndroidAppRepository @Inject constructor(
     override suspend fun getInstalledApps(
         forceRefresh: Boolean,
         iconPackPackageName: String?,
+        customIconPackConfig: CustomIconPackConfig?,
     ): List<AppInfo> =
         withContext(ioDispatcher) {
             if (forceRefresh) {
                 iconCache.clear()
                 iconPackManager.clearCache()
+                iconComposer.clearCache()
             }
 
-            val iconPack = iconPackPackageName
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?.let { iconPackManager.loadIconPack(it) }
+            val resolvedCustomSpec = customIconPackConfig
+                ?.takeIf { it.isEnabled }
+                ?.let { iconComposer.resolveSpec(it) }
+            if (resolvedCustomSpec != null) {
+                iconComposer.invalidateOtherConfigs(resolvedCustomSpec.configHash)
+            }
+
+            val iconPack = if (resolvedCustomSpec == null) {
+                iconPackPackageName
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { iconPackManager.loadIconPack(it) }
+            } else {
+                null
+            }
 
             val ownPackage = context.packageName
             val seenKeys = HashSet<Pair<ComponentName, UserHandle>>()
@@ -74,6 +91,7 @@ class AndroidAppRepository @Inject constructor(
                 ownPackage = ownPackage,
                 iconPack = iconPack,
                 iconPackPackageName = iconPackPackageName,
+                customSpec = resolvedCustomSpec,
                 seenKeys = seenKeys,
                 out = apps,
             )
@@ -82,6 +100,7 @@ class AndroidAppRepository @Inject constructor(
                     ownPackage = ownPackage,
                     iconPack = iconPack,
                     iconPackPackageName = iconPackPackageName,
+                    customSpec = resolvedCustomSpec,
                     seenKeys = seenKeys,
                     out = apps,
                 )
@@ -95,6 +114,7 @@ class AndroidAppRepository @Inject constructor(
         ownPackage: String,
         iconPack: LoadedIconPack?,
         iconPackPackageName: String?,
+        customSpec: ResolvedIconPackSpec?,
         seenKeys: MutableSet<Pair<ComponentName, UserHandle>>,
         out: MutableList<AppInfo>,
     ): Boolean {
@@ -115,11 +135,22 @@ class AndroidAppRepository @Inject constructor(
                 if (!seenKeys.add(key)) continue
 
                 val label = info.label?.toString()?.trim().takeUnless { it.isNullOrEmpty() } ?: pkg
-                val cacheKey = iconCacheKey(iconPackPackageName, component, info.user)
-                val icon = iconCache[cacheKey] ?: (
-                    iconPack?.let { iconPackManager.loadIcon(it, component, iconSizePx) }
-                        ?: rasterizeIcon { info.getBadgedIcon(0) }
-                    )?.also { iconCache[cacheKey] = it }
+                val icon = if (customSpec != null) {
+                    iconComposer.composeIconBlocking(
+                        packageName = pkg,
+                        spec = customSpec,
+                        componentName = component,
+                        userHandle = info.user,
+                        drawableProvider = { info.getIcon(0) },
+                        sizePx = iconSizePx,
+                    ) ?: rasterizeIcon { info.getBadgedIcon(0) }
+                } else {
+                    val cacheKey = iconCacheKey(iconPackPackageName, component, info.user)
+                    iconCache[cacheKey] ?: (
+                        iconPack?.let { iconPackManager.loadIcon(it, component, iconSizePx) }
+                            ?: rasterizeIcon { info.getBadgedIcon(0) }
+                        )?.also { iconCache[cacheKey] = it }
+                }
 
                 out.add(
                     AppInfo(
@@ -140,6 +171,7 @@ class AndroidAppRepository @Inject constructor(
         ownPackage: String,
         iconPack: LoadedIconPack?,
         iconPackPackageName: String?,
+        customSpec: ResolvedIconPackSpec?,
         seenKeys: MutableSet<Pair<ComponentName, UserHandle>>,
         out: MutableList<AppInfo>,
     ) {
@@ -168,11 +200,22 @@ class AndroidAppRepository @Inject constructor(
 
             val label = resolveInfo.loadLabel(packageManager)?.toString()?.trim()
                 .takeUnless { it.isNullOrEmpty() } ?: pkg
-            val cacheKey = iconCacheKey(iconPackPackageName, component, currentUser)
-            val icon = iconCache[cacheKey] ?: (
-                iconPack?.let { iconPackManager.loadIcon(it, component, iconSizePx) }
-                    ?: rasterizeIcon { resolveInfo.loadIcon(packageManager) }
-                )?.also { iconCache[cacheKey] = it }
+            val icon = if (customSpec != null) {
+                iconComposer.composeIconBlocking(
+                    packageName = pkg,
+                    spec = customSpec,
+                    componentName = component,
+                    userHandle = currentUser,
+                    drawableProvider = { resolveInfo.loadIcon(packageManager) },
+                    sizePx = iconSizePx,
+                ) ?: rasterizeIcon { resolveInfo.loadIcon(packageManager) }
+            } else {
+                val cacheKey = iconCacheKey(iconPackPackageName, component, currentUser)
+                iconCache[cacheKey] ?: (
+                    iconPack?.let { iconPackManager.loadIcon(it, component, iconSizePx) }
+                        ?: rasterizeIcon { resolveInfo.loadIcon(packageManager) }
+                    )?.also { iconCache[cacheKey] = it }
+            }
 
             out.add(
                 AppInfo(
@@ -216,18 +259,21 @@ class AndroidAppRepository @Inject constructor(
             override fun onPackageRemoved(packageName: String, user: UserHandle) {
                 evictPackageIcons(packageName, user)
                 iconPackManager.clearCache()
+                iconComposer.invalidateForPackage(packageName)
                 trySend(Unit)
             }
 
             override fun onPackageAdded(packageName: String, user: UserHandle) {
                 evictPackageIcons(packageName, user)
                 iconPackManager.clearCache()
+                iconComposer.invalidateForPackage(packageName)
                 trySend(Unit)
             }
 
             override fun onPackageChanged(packageName: String, user: UserHandle) {
                 evictPackageIcons(packageName, user)
                 iconPackManager.clearCache()
+                iconComposer.invalidateForPackage(packageName)
                 trySend(Unit)
             }
 
@@ -236,7 +282,10 @@ class AndroidAppRepository @Inject constructor(
                 user: UserHandle,
                 replacing: Boolean,
             ) {
-                packageNames.forEach { evictPackageIcons(it, user) }
+                packageNames.forEach {
+                    evictPackageIcons(it, user)
+                    iconComposer.invalidateForPackage(it)
+                }
                 iconPackManager.clearCache()
                 trySend(Unit)
             }
@@ -246,7 +295,10 @@ class AndroidAppRepository @Inject constructor(
                 user: UserHandle,
                 replacing: Boolean,
             ) {
-                packageNames.forEach { evictPackageIcons(it, user) }
+                packageNames.forEach {
+                    evictPackageIcons(it, user)
+                    iconComposer.invalidateForPackage(it)
+                }
                 iconPackManager.clearCache()
                 trySend(Unit)
             }

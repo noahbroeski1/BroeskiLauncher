@@ -100,7 +100,8 @@ fun DrawerFolderCard(
     val monochromeFilter = remember {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
     }
-    val filter = if (activeTheme.iconStyle == IconStyle.MONOCHROME) monochromeFilter else null
+    val isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled
+    val filter = if (activeTheme.iconStyle == IconStyle.MONOCHROME && !isCustomIconPackEnabled) monochromeFilter else null
 
     Surface(
         modifier = modifier
@@ -125,6 +126,7 @@ fun DrawerFolderCard(
                 FolderIconBadge(
                     folder = folder,
                     iconFilter = filter,
+                    isCustomIconPackEnabled = isCustomIconPackEnabled,
                 )
 
                 Spacer(modifier = Modifier.width(12.dp))
@@ -197,6 +199,7 @@ fun DrawerFolderCard(
                                 textAlignment = activeTheme.textAlignment,
                                 isPolicyActive = appPolicies[app.policyKey]?.isActivePolicy == true,
                                 usageBadge = resolveUsageBadge(app),
+                                isCustomIconPackEnabled = isCustomIconPackEnabled,
                                 onClick = { onLaunchApp(app) },
                                 onLongClick = { onAppLongClick(app) },
                                 onDragStart = onAppDragStart,
@@ -216,6 +219,7 @@ fun DrawerFolderCard(
 private fun FolderIconBadge(
     folder: DrawerFolderUi,
     iconFilter: ColorFilter?,
+    isCustomIconPackEnabled: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -256,12 +260,12 @@ private fun FolderIconBadge(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        MiniPreviewIcon(preview.getOrNull(0), iconFilter, Modifier.size(14.dp))
-                        MiniPreviewIcon(preview.getOrNull(1), iconFilter, Modifier.size(14.dp))
+                        MiniPreviewIcon(preview.getOrNull(0), iconFilter, isCustomIconPackEnabled, Modifier.size(14.dp))
+                        MiniPreviewIcon(preview.getOrNull(1), iconFilter, isCustomIconPackEnabled, Modifier.size(14.dp))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        MiniPreviewIcon(preview.getOrNull(2), iconFilter, Modifier.size(14.dp))
-                        MiniPreviewIcon(preview.getOrNull(3), iconFilter, Modifier.size(14.dp))
+                        MiniPreviewIcon(preview.getOrNull(2), iconFilter, isCustomIconPackEnabled, Modifier.size(14.dp))
+                        MiniPreviewIcon(preview.getOrNull(3), iconFilter, isCustomIconPackEnabled, Modifier.size(14.dp))
                     }
                 }
             }
@@ -273,6 +277,7 @@ private fun FolderIconBadge(
 private fun MiniPreviewIcon(
     app: AppInfo?,
     iconFilter: ColorFilter?,
+    isCustomIconPackEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     if (app == null) {
@@ -285,7 +290,9 @@ private fun MiniPreviewIcon(
             contentDescription = null,
             contentScale = ContentScale.Fit,
             colorFilter = iconFilter,
-            modifier = modifier.clip(RoundedCornerShape(3.dp)),
+            modifier = modifier.then(
+                if (isCustomIconPackEnabled) Modifier else Modifier.clip(RoundedCornerShape(3.dp)),
+            ),
         )
     } else {
         Box(
@@ -327,7 +334,11 @@ fun DrawerFolderSheet(
                     .padding(horizontal = 20.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FolderIconBadge(folder = folder, iconFilter = null)
+                FolderIconBadge(
+                    folder = folder,
+                    iconFilter = null,
+                    isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
+                )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -396,6 +407,7 @@ fun DrawerFolderSheet(
                             textAlignment = activeTheme.textAlignment,
                             isPolicyActive = appPolicies[app.policyKey]?.isActivePolicy == true,
                             usageBadge = resolveUsageBadge(app),
+                            isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
                             onClick = {
                                 onDismiss()
                                 onLaunchApp(app)

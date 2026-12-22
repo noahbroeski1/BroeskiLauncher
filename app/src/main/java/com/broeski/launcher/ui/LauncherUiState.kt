@@ -2,9 +2,11 @@ package com.broeski.launcher.ui
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.font.FontFamily
+import com.broeski.launcher.data.iconpack.WallpaperIconPalette
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.AppShortcutItem
+import com.broeski.launcher.data.model.CustomIconPackConfig
 import com.broeski.launcher.data.model.DrawerFolderUi
 import com.broeski.launcher.data.model.HomeGridItem
 import com.broeski.launcher.data.model.HomeGridItemUi
@@ -83,6 +85,12 @@ data class LauncherUiState(
     val customOrderByKey: Map<String, Int> = emptyMap(),
     val appUsageMetricsByPackage: Map<String, AppUsageMetrics> = emptyMap(),
     val dockApps: List<AppInfo> = emptyList(),
+    val wallpaperIconPalette: WallpaperIconPalette = WallpaperIconPalette(
+        dynamicTokens = emptyList(),
+        extractedSeeds = emptyList(),
+        suggestedForegroundHex = CustomIconPackConfig.DEFAULT_FOREGROUND_HEX,
+        suggestedBackgroundHex = CustomIconPackConfig.DEFAULT_BACKGROUND_HEX,
+    ),
 ) {
     fun restrictedUsageBadgeFor(app: AppInfo): String? {
         if (!isUsageAccessGranted || app.isPinnedShortcut) return null

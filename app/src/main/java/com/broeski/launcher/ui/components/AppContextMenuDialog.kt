@@ -67,6 +67,7 @@ import com.broeski.launcher.ui.AppContextMenuState
 fun AppContextMenuDialog(
     menuState: AppContextMenuState,
     iconStyle: IconStyle,
+    isCustomIconPackEnabled: Boolean = false,
     isPinnedFavorite: Boolean,
     isHidden: Boolean,
     activePolicy: AppPolicy?,
@@ -96,7 +97,7 @@ fun AppContextMenuDialog(
     val monochromeFilter = remember {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
     }
-    val iconFilter = if (iconStyle == IconStyle.MONOCHROME) monochromeFilter else null
+    val iconFilter = if (iconStyle == IconStyle.MONOCHROME && !isCustomIconPackEnabled) monochromeFilter else null
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -128,7 +129,13 @@ fun AppContextMenuDialog(
                             colorFilter = iconFilter,
                             modifier = Modifier
                                 .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp)),
+                                .then(
+                                    if (isCustomIconPackEnabled) {
+                                        Modifier
+                                    } else {
+                                        Modifier.clip(RoundedCornerShape(10.dp))
+                                    },
+                                ),
                         )
                     } else {
                         Box(

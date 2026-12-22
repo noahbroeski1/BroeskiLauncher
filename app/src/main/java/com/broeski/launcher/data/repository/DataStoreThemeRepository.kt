@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.broeski.launcher.data.model.CustomIconPackConfig
+import com.broeski.launcher.data.model.CustomIconPackPreset
 import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.LauncherThemeConfig
 import com.broeski.launcher.data.model.ThemeLayoutTarget
@@ -58,6 +60,7 @@ class DataStoreThemeRepository @Inject constructor(
                 independentCoverAndInnerLayouts = prefs[KEY_INDEPENDENT_LAYOUTS] ?: false,
                 compactTheme = decodeTheme(prefs[KEY_COMPACT_THEME]),
                 expandedTheme = decodeTheme(prefs[KEY_EXPANDED_THEME]),
+                savedIconPackPresets = decodePresets(prefs[KEY_SAVED_ICON_PRESETS]),
             ).sanitized()
         }
 
@@ -94,6 +97,32 @@ class DataStoreThemeRepository @Inject constructor(
         }
     }
 
+    override suspend fun saveCustomIconPackPreset(
+        name: String,
+        config: CustomIconPackConfig,
+    ): CustomIconPackPreset {
+        val cleanedName = name.trim().ifEmpty { "Custom Preset" }
+        val preset = CustomIconPackPreset(
+            id = "preset_${System.currentTimeMillis()}",
+            name = cleanedName,
+            config = config.copy(isEnabled = true).sanitized(),
+        )
+        context.themeDataStore.edit { prefs ->
+            val existing = decodePresets(prefs[KEY_SAVED_ICON_PRESETS])
+            val updated = (existing + preset).distinctBy { it.id }
+            prefs[KEY_SAVED_ICON_PRESETS] = json.encodeToString(updated)
+        }
+        return preset
+    }
+
+    override suspend fun deleteCustomIconPackPreset(presetId: String) {
+        context.themeDataStore.edit { prefs ->
+            val existing = decodePresets(prefs[KEY_SAVED_ICON_PRESETS])
+            val updated = existing.filterNot { it.id == presetId }
+            prefs[KEY_SAVED_ICON_PRESETS] = json.encodeToString(updated)
+        }
+    }
+
     override suspend fun exportThemeJson(): String = withContext(ioDispatcher) {
         val current = themeConfig.first().sanitized()
         json.encodeToString(current)
@@ -111,6 +140,7 @@ class DataStoreThemeRepository @Inject constructor(
                     "independentCoverAndInnerLayouts",
                     "compactTheme",
                     "expandedTheme",
+                    "savedIconPackPresets",
                 )
                 val themeKeys = setOf(
                     "fontChoice",
@@ -124,10 +154,12 @@ class DataStoreThemeRepository @Inject constructor(
                     "showHomeDock",
                     "drawerSortMode",
                     "dockConfig",
+                    "customIconPack",
                 )
 
+                val isConfigPayload = rootObject.keys.any { it in configKeys }
                 val decoded = when {
-                    rootObject.keys.any { it in configKeys } -> {
+                    isConfigPayload -> {
                         json.decodeFromString<LauncherThemeConfig>(trimmed)
                     }
                     rootObject.keys.any { it in themeKeys } -> {
@@ -146,6 +178,9 @@ class DataStoreThemeRepository @Inject constructor(
                     prefs[KEY_INDEPENDENT_LAYOUTS] = decoded.independentCoverAndInnerLayouts
                     prefs[KEY_COMPACT_THEME] = json.encodeToString(decoded.compactTheme)
                     prefs[KEY_EXPANDED_THEME] = json.encodeToString(decoded.expandedTheme)
+                    if (isConfigPayload) {
+                        prefs[KEY_SAVED_ICON_PRESETS] = json.encodeToString(decoded.savedIconPackPresets)
+                    }
                 }
 
                 decoded
@@ -194,9 +229,20 @@ class DataStoreThemeRepository @Inject constructor(
         }.getOrDefault(LauncherTheme())
     }
 
+    private fun decodePresets(raw: String?): List<CustomIconPackPreset> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            json.decodeFromString<List<CustomIconPackPreset>>(raw)
+                .map { it.sanitized() }
+                .filter { it.id.isNotEmpty() && it.name.isNotEmpty() }
+                .distinctBy { it.id }
+        }.getOrDefault(emptyList())
+    }
+
     private companion object {
         val KEY_INDEPENDENT_LAYOUTS = booleanPreferencesKey("independent_cover_inner_layouts")
         val KEY_COMPACT_THEME = stringPreferencesKey("compact_theme_json")
         val KEY_EXPANDED_THEME = stringPreferencesKey("expanded_theme_json")
+        val KEY_SAVED_ICON_PRESETS = stringPreferencesKey("saved_icon_pack_presets_json")
     }
 }

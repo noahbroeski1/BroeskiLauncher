@@ -59,6 +59,7 @@ fun HomeDockBar(
     onDockAppLongClick: (AppInfo, Int) -> Unit,
     onOpenAppList: () -> Unit,
     modifier: Modifier = Modifier,
+    isCustomIconPackEnabled: Boolean = false,
     applyNavigationBarsPadding: Boolean = true,
     onRequestSearch: (() -> Unit)? = null,
 ) {
@@ -183,7 +184,7 @@ fun HomeDockBar(
                         IconStyle.FULL_COLOR,
                         IconStyle.MONOCHROME,
                         -> {
-                            val filter = if (iconStyle == IconStyle.MONOCHROME) monochromeFilter else null
+                            val filter = if (iconStyle == IconStyle.MONOCHROME && !isCustomIconPackEnabled) monochromeFilter else null
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
@@ -207,7 +208,13 @@ fun HomeDockBar(
                                             colorFilter = filter,
                                             modifier = Modifier
                                                 .size(42.dp)
-                                                .clip(RoundedCornerShape(12.dp)),
+                                                .then(
+                                                    if (isCustomIconPackEnabled) {
+                                                        Modifier
+                                                    } else {
+                                                        Modifier.clip(RoundedCornerShape(12.dp))
+                                                    },
+                                                ),
                                         )
                                     } else {
                                         Box(

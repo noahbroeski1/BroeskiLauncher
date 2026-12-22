@@ -84,12 +84,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.CustomIconPackConfig
+import com.broeski.launcher.data.model.CustomIconPackPreset
 import com.broeski.launcher.data.model.DockBackgroundStyle
 import com.broeski.launcher.data.model.DockConfig
 import com.broeski.launcher.data.model.DrawerFolderUi
@@ -108,6 +111,7 @@ import com.broeski.launcher.ui.components.AppOverrideDialog
 import com.broeski.launcher.ui.components.AppRowItem
 import com.broeski.launcher.ui.components.CreateOrEditFolderDialog
 import com.broeski.launcher.ui.components.CustomAppOrderDialog
+import com.broeski.launcher.ui.components.CustomIconStudioSection
 import com.broeski.launcher.ui.components.HomeDockBar
 import com.broeski.launcher.ui.components.ScreenTimeBadge
 import com.broeski.launcher.ui.theme.BroeskiLauncherTheme
@@ -131,6 +135,13 @@ fun SettingsScreen(
     onSelectIconStyle: (IconStyle) -> Unit,
     onSelectIconPack: (String?) -> Unit,
     onRefreshIconPacks: () -> Unit,
+    onUpdateCustomIconPack: ((CustomIconPackConfig) -> CustomIconPackConfig) -> Unit,
+    onPullIconColorsFromWallpaper: () -> Unit,
+    onApplyCustomIconPackPreset: (CustomIconPackPreset) -> Unit,
+    onSaveCustomIconPackPreset: (String) -> Unit,
+    onDeleteCustomIconPackPreset: (String) -> Unit,
+    composeCustomIconPreviews: suspend (List<AppInfo>, CustomIconPackConfig) -> Map<String, ImageBitmap>,
+    resolveCustomColorArgb: (colorSpec: String, fallbackArgb: Int) -> Int,
     onToggleShowHomeDock: (Boolean) -> Unit,
     onSelectDrawerSortMode: (DrawerSortMode) -> Unit,
     onSaveCustomAppOrder: (orderedAppKeys: List<String>) -> Unit,
@@ -240,6 +251,10 @@ fun SettingsScreen(
                 isPinnedFavorite = override?.isPinnedFavorite ?: false,
             )
         }
+    }
+
+    val studioPreviewApps = remember(uiState.rawApps) {
+        uiState.rawApps.filterNot { it.isPinnedShortcut }.take(5)
     }
 
     Scaffold(
@@ -476,6 +491,7 @@ fun SettingsScreen(
                                 onLaunchApp = {},
                                 onDockAppLongClick = { _, _ -> },
                                 onOpenAppList = {},
+                                isCustomIconPackEnabled = editingTheme.customIconPack.isEnabled,
                                 applyNavigationBarsPadding = false,
                             )
                         }
@@ -613,7 +629,13 @@ fun SettingsScreen(
                                             contentDescription = app.label,
                                             modifier = Modifier
                                                 .size(28.dp)
-                                                .clip(RoundedCornerShape(7.dp)),
+                                                .then(
+                                                    if (editingTheme.customIconPack.isEnabled) {
+                                                        Modifier
+                                                    } else {
+                                                        Modifier.clip(RoundedCornerShape(7.dp))
+                                                    },
+                                                ),
                                         )
                                         Spacer(modifier = Modifier.width(10.dp))
                                     }
@@ -1192,9 +1214,39 @@ fun SettingsScreen(
                 }
             }
 
+            // 5a. Custom Icon Studio (In-App Material 3 Icon Pack Creator)
+            item(key = "section_custom_icon_studio") {
+                SettingsSectionCard(title = "Custom Icon Studio") {
+                    CustomIconStudioSection(
+                        config = editingTheme.customIconPack,
+                        savedPresets = uiState.themeConfig.savedIconPackPresets,
+                        previewApps = studioPreviewApps,
+                        wallpaperPalette = uiState.wallpaperIconPalette,
+                        resolveColorArgb = resolveCustomColorArgb,
+                        composePreviewIcons = composeCustomIconPreviews,
+                        onUpdateConfig = onUpdateCustomIconPack,
+                        onPullFromWallpaper = onPullIconColorsFromWallpaper,
+                        onApplyPreset = onApplyCustomIconPackPreset,
+                        onSavePreset = onSaveCustomIconPackPreset,
+                        onDeletePreset = onDeleteCustomIconPackPreset,
+                        onExportThemeJson = {
+                            exportJsonLauncher.launch("broeski-launcher-theme.json")
+                        },
+                    )
+                }
+            }
+
             // 5. Icon Style & Third-Party Icon Packs
             item(key = "section_icons") {
                 SettingsSectionCard(title = "Icons & Icon Packs") {
+                    if (editingTheme.customIconPack.isEnabled) {
+                        Text(
+                            text = "Custom Icon Studio is active and overrides third-party icon packs.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(bottom = 10.dp),
+                        )
+                    }
                     Text(
                         text = "Icon style",
                         style = MaterialTheme.typography.titleSmall,
@@ -1634,7 +1686,13 @@ fun SettingsScreen(
                                 contentDescription = effectiveLabel,
                                 modifier = Modifier
                                     .size(36.dp)
-                                    .clip(RoundedCornerShape(8.dp)),
+                                    .then(
+                                        if (editingTheme.customIconPack.isEnabled) {
+                                            Modifier
+                                        } else {
+                                            Modifier.clip(RoundedCornerShape(8.dp))
+                                        },
+                                    ),
                             )
                         } else {
                             Box(
@@ -1878,6 +1936,7 @@ private fun LiveThemePreviewCard(
                     app = app,
                     iconStyle = theme.iconStyle,
                     textAlignment = theme.textAlignment,
+                    isCustomIconPackEnabled = theme.customIconPack.isEnabled,
                     onClick = {},
                 )
             }
