@@ -157,6 +157,7 @@ fun LauncherScreen(
     onRemovePinnedShortcut: (AppInfo) -> Unit,
     onSubmitSearch: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenPageManager: () -> Unit,
     onDateClick: () -> Unit,
     onClockClick: () -> Unit,
     onBatteryClick: () -> Unit,
@@ -761,7 +762,7 @@ fun LauncherScreen(
                                 } else {
                                     WidgetCanvasPage(
                                         page = page,
-                                        pageNumber = pageIndex + 1,
+                                        pageNumber = activeTheme.regularPageNumberFor(page.pageId),
                                         gridItems = pageItems,
                                         activeTheme = activeTheme,
                                         appPolicies = uiState.appPolicies,
@@ -1208,7 +1209,7 @@ fun LauncherScreen(
                                     } else {
                                         WidgetCanvasPage(
                                             page = page,
-                                            pageNumber = pageIndex + 1,
+                                            pageNumber = activeTheme.regularPageNumberFor(page.pageId),
                                             gridItems = pageItems,
                                             activeTheme = activeTheme,
                                             appPolicies = uiState.appPolicies,
@@ -1858,6 +1859,7 @@ fun LauncherScreen(
         SelectHomePageDialog(
             title = "Add \"${app.label}\" to…",
             pages = widgetHubPages,
+            homePageId = activeTheme.homePageId,
             onSelectPage = { pageId ->
                 onAddAppToHomePage(app, pageId, null, null)
                 appForAddToPage = null
@@ -1871,6 +1873,7 @@ fun LauncherScreen(
             title = "Move to Page",
             pages = widgetHubPages,
             currentPageId = item.pageId,
+            homePageId = activeTheme.homePageId,
             onSelectPage = { pageId ->
                 onMoveHomeGridItemToPage(item.id, pageId)
                 gridItemForMovePage = null
@@ -1981,7 +1984,7 @@ fun LauncherScreen(
     }
 
     homeActionMenuPageId?.let { targetPageId ->
-        val pageTitle = pages.firstOrNull { it.pageId == targetPageId }?.title ?: "Home"
+        val pageTitle = activeTheme.displayTitleForPageId(targetPageId)
         HomeSpaceActionSheet(
             pageTitle = pageTitle,
             activeTheme = activeTheme,
@@ -1995,6 +1998,10 @@ fun LauncherScreen(
             onAddWidget = {
                 homeActionMenuPageId = null
                 onAddWidget(null, targetPageId, null)
+            },
+            onOpenPageManager = {
+                homeActionMenuPageId = null
+                onOpenPageManager()
             },
             onOpenSettings = {
                 homeActionMenuPageId = null
@@ -2011,7 +2018,7 @@ fun LauncherScreen(
     }
 
     appPickerTargetPageId?.let { targetPageId ->
-        val pageTitle = pages.firstOrNull { it.pageId == targetPageId }?.title ?: "Home"
+        val pageTitle = activeTheme.displayTitleForPageId(targetPageId)
         HomeAddAppPickerSheet(
             pageTitle = pageTitle,
             apps = uiState.allApps,

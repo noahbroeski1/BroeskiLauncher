@@ -18,6 +18,7 @@ import com.broeski.launcher.data.model.WidgetStackUi
 import com.broeski.launcher.system.AppUsageMetrics
 import com.broeski.launcher.system.UsageStatsHelper
 import com.broeski.launcher.ui.challenge.ActiveChallengeSession
+import com.broeski.launcher.ui.screen.settings.SettingsDestination
 
 @Immutable
 data class AppContextMenuState(
@@ -59,6 +60,7 @@ data class LauncherUiState(
     val activeFontFamily: FontFamily = FontFamily.Default,
     val activeHeaderFontFamily: FontFamily = FontFamily.SansSerif,
     val isSettingsOpen: Boolean = false,
+    val settingsInitialDestination: SettingsDestination = SettingsDestination.HUB,
     val editingLayoutTarget: ThemeLayoutTarget = ThemeLayoutTarget.COMPACT,
     val editingFontFamily: FontFamily = FontFamily.Default,
     val editingHeaderFontFamily: FontFamily = FontFamily.SansSerif,

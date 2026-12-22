@@ -599,6 +599,7 @@ fun SelectHomePageDialog(
     title: String,
     pages: List<LauncherPage>,
     currentPageId: String? = null,
+    homePageId: String? = null,
     onSelectPage: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -624,9 +625,10 @@ fun SelectHomePageDialog(
                 Column(modifier = Modifier.padding(vertical = 4.dp)) {
                     pages.forEachIndexed { index, page ->
                         val isCurrent = currentPageId == page.pageId
+                        val isHome = homePageId != null && page.pageId == homePageId
                         ContextMenuActionRow(
-                            icon = Icons.Rounded.Home,
-                            label = "Page ${index + 1}: ${page.title}",
+                            icon = if (isHome) Icons.Rounded.Home else DogEaredPageIcon,
+                            label = page.formattedSequentialLabel(index),
                             subtitle = if (isCurrent) "Current page" else null,
                             tint = if (isCurrent) MaterialTheme.colorScheme.primary else Color.White,
                             onClick = { onSelectPage(page.pageId) },

@@ -63,11 +63,13 @@ import com.broeski.launcher.data.model.DrawerSortMode
 import com.broeski.launcher.data.model.HeaderWidgetConfig
 import com.broeski.launcher.data.model.HeaderWidgetFont
 import com.broeski.launcher.data.model.HeaderWidgetStyle
+import com.broeski.launcher.data.model.LauncherPage
 import com.broeski.launcher.data.model.LauncherPageType
 import com.broeski.launcher.data.model.LauncherTextAlignment
 import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.ThemeLayoutTarget
 import com.broeski.launcher.ui.LauncherUiState
+import com.broeski.launcher.ui.components.DogEaredPageIcon
 import com.broeski.launcher.ui.components.HomeHeaderWidget
 
 @Composable
@@ -78,13 +80,16 @@ fun PageManagerSubScreen(
     onAddPage: () -> Unit,
     onDeletePage: (String) -> Unit,
     onMovePage: (pageId: String, moveEarlier: Boolean) -> Unit,
+    onRenamePage: (pageId: String, newTitle: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val editingTheme = uiState.editingTheme
     val pages = editingTheme.pages
     val homePageId = editingTheme.homePageId
     val homePage = pages.firstOrNull { it.pageId == homePageId } ?: pages.firstOrNull()
-    val widgetHubCount = pages.count { it.pageType == LauncherPageType.WIDGET_HUB }
+    val homePageLabel = homePage?.let { editingTheme.displayTitleFor(it) } ?: "Page 1"
+    val regularPageCount = pages.count { it.pageType == LauncherPageType.WIDGET_HUB }
+    var renamingPage by remember { mutableStateOf<LauncherPage?>(null) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -110,7 +115,7 @@ fun PageManagerSubScreen(
                         color = Color.White,
                     )
                     Text(
-                        text = "Home: ${homePage?.title ?: "Home"} • $widgetHubCount Widget Hub + 1 App List",
+                        text = "Home: $homePageLabel • $regularPageCount ${if (regularPageCount == 1) "Page" else "Pages"} + 1 App List",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.65f),
                     )
@@ -118,7 +123,7 @@ fun PageManagerSubScreen(
 
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Reorder any page—including the App List—using the up/down arrows. Tap the star icon to set the Home page opened on launch, Home press, or Back.",
+                    text = "Tap a page to rename it, use the arrows to reorder, or tap the star to set your Home page.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.65f),
                 )
@@ -127,9 +132,23 @@ fun PageManagerSubScreen(
                 pages.forEachIndexed { index, page ->
                     val isHomePage = page.pageId == homePageId
                     val isAppList = page.pageType == LauncherPageType.APP_LIST
+                    val displayTitle = editingTheme.displayTitleFor(page)
+                    val regularNumber = editingTheme.regularPageNumberFor(page.pageId)
                     val canMoveUp = index > 0
                     val canMoveDown = index < pages.lastIndex
                     val canDelete = !isAppList && pages.size > 1
+                    val subtitleText = buildString {
+                        when {
+                            isAppList -> append("Position ${index + 1} • App List")
+                            page.isCustomTitle && displayTitle != "Page $regularNumber" -> {
+                                append("Page $regularNumber • Position ${index + 1}")
+                            }
+                            else -> append("Position ${index + 1}")
+                        }
+                        if (isHomePage) {
+                            append(" • Home")
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (isHomePage) {
@@ -147,39 +166,54 @@ fun PageManagerSubScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 3.dp),
+                            .padding(vertical = 3.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { renamingPage = page },
                     ) {
                         Row(
                             modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                imageVector = if (isAppList) Icons.Rounded.List else Icons.Rounded.Home,
-                                contentDescription = null,
-                                tint = if (isHomePage) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    Color.White.copy(alpha = 0.78f)
-                                },
-                                modifier = Modifier.size(18.dp),
-                            )
+                            val iconContainerColor = when {
+                                isHomePage -> MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                isAppList -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)
+                                else -> Color.White.copy(alpha = 0.08f)
+                            }
+                            val iconTint = when {
+                                isHomePage -> MaterialTheme.colorScheme.primary
+                                isAppList -> MaterialTheme.colorScheme.secondary
+                                else -> Color.White.copy(alpha = 0.82f)
+                            }
+                            val iconVector = when {
+                                isHomePage -> Icons.Rounded.Home
+                                isAppList -> Icons.Rounded.List
+                                else -> DogEaredPageIcon
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(iconContainerColor),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = iconVector,
+                                    contentDescription = null,
+                                    tint = iconTint,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = page.title,
+                                    text = displayTitle,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = buildString {
-                                        append("Position ${index + 1} • ")
-                                        append(page.pageType.displayName)
-                                        if (isHomePage) {
-                                            append(" • Home")
-                                        }
-                                    },
+                                    text = subtitleText,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isHomePage) {
                                         MaterialTheme.colorScheme.primary
@@ -273,6 +307,58 @@ fun PageManagerSubScreen(
         item(key = "bottom_spacer") {
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+
+    renamingPage?.let { page ->
+        val defaultLabel = if (page.pageType == LauncherPageType.APP_LIST) {
+            "App List"
+        } else {
+            "Page ${editingTheme.regularPageNumberFor(page.pageId)}"
+        }
+        var draftTitle by remember(page.pageId) {
+            mutableStateOf(if (page.isCustomTitle) page.title else "")
+        }
+        AlertDialog(
+            onDismissRequest = { renamingPage = null },
+            title = { Text("Rename $defaultLabel") },
+            text = {
+                OutlinedTextField(
+                    value = draftTitle,
+                    onValueChange = { draftTitle = it },
+                    singleLine = true,
+                    placeholder = { Text(defaultLabel) },
+                    label = { Text("Page title") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onRenamePage(page.pageId, draftTitle.trim().takeIf { it.isNotEmpty() })
+                        renamingPage = null
+                    },
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (page.isCustomTitle) {
+                        TextButton(
+                            onClick = {
+                                onRenamePage(page.pageId, null)
+                                renamingPage = null
+                            },
+                        ) {
+                            Text("Use Default")
+                        }
+                    }
+                    TextButton(onClick = { renamingPage = null }) {
+                        Text("Cancel")
+                    }
+                }
+            },
+        )
     }
 }
 

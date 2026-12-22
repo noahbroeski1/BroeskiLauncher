@@ -999,7 +999,7 @@ fun HomeFolderContextMenuDialog(
                         ) {
                             widgetHubPages.forEachIndexed { pageIndex, page ->
                                 FolderMenuChip(
-                                    label = "P${pageIndex + 1}: ${page.title}",
+                                    label = page.formattedSequentialLabel(pageIndex),
                                     selected = item.pageId == page.pageId,
                                     onClick = { onMoveToPage(page.pageId) },
                                 )

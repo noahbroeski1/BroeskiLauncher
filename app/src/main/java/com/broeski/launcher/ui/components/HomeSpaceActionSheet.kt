@@ -98,6 +98,7 @@ import com.broeski.launcher.data.model.HeaderWidgetStyle
 import com.broeski.launcher.data.model.HomeGridDensity
 import com.broeski.launcher.data.model.LauncherTextAlignment
 import com.broeski.launcher.data.model.LauncherTheme
+import com.broeski.launcher.ui.theme.rememberWallpaperPreviewSnapshot
 
 private enum class HomeWizardStep {
     MAIN,
@@ -166,6 +167,7 @@ fun HomeSpaceActionSheet(
     resolveCustomColorArgb: (colorSpec: String, fallbackArgb: Int) -> Int,
     onAddApp: () -> Unit,
     onAddWidget: () -> Unit,
+    onOpenPageManager: () -> Unit,
     onOpenSettings: () -> Unit,
     onUpdateHeaderWidget: ((HeaderWidgetConfig) -> HeaderWidgetConfig) -> Unit,
     onImportHeaderCustomFont: (Uri) -> Unit,
@@ -233,7 +235,7 @@ fun HomeSpaceActionSheet(
                         onAddApp = onAddApp,
                         onAddWidget = onAddWidget,
                         onOpenWallpaperStyle = { step = HomeWizardStep.WALLPAPER_STYLE },
-                        onOpenSystemWallpaper = { launchSystemWallpaperPicker(context) },
+                        onOpenPageManager = onOpenPageManager,
                         onOpenSettings = onOpenSettings,
                         onDismiss = onDismiss,
                     )
@@ -270,7 +272,7 @@ private fun HomeWizardMainContent(
     onAddApp: () -> Unit,
     onAddWidget: () -> Unit,
     onOpenWallpaperStyle: () -> Unit,
-    onOpenSystemWallpaper: () -> Unit,
+    onOpenPageManager: () -> Unit,
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -397,28 +399,67 @@ private fun HomeWizardMainContent(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = onOpenSystemWallpaper),
-                    ) {
-                        Text(
-                            text = "Change Wallpaper",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
-                    }
                 }
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = null,
                     tint = Color.White.copy(alpha = 0.55f),
                     modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+
+        // Manage Pages Visual Card
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color.White.copy(alpha = 0.06f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .clickable(onClick = onOpenPageManager),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = ManagePagesIcon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Manage Pages",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Home: ${activeTheme.displayTitleForPageId(activeTheme.homePageId)} · ${activeTheme.pages.size} ${if (activeTheme.pages.size == 1) "page" else "pages"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.62f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.5f),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -462,7 +503,7 @@ private fun HomeWizardMainContent(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "Pages, folders, focus rules & backup",
+                        text = "Folders, focus rules, dock & backup",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.62f),
                         maxLines = 1,
@@ -568,6 +609,7 @@ private fun HomeWizardStyleContent(
             AndroidColor.WHITE,
         ),
     )
+    val wallpaperPreview = rememberWallpaperPreviewSnapshot()
     val previewBrush = remember {
         Brush.linearGradient(
             colors = listOf(Color(0xFF1A2034), Color(0xFF2B2246), Color(0xFF141824)),
@@ -602,21 +644,6 @@ private fun HomeWizardStyleContent(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(onClick = onOpenSystemWallpaper),
-            ) {
-                Text(
-                    text = "Wallpaper",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
-            }
         }
 
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
@@ -629,6 +656,134 @@ private fun HomeWizardStyleContent(
                 .padding(horizontal = 18.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            // Dedicated Wallpaper Section Card (above Clock & Header widget preview)
+            WizardSectionCard(title = "Wallpaper") {
+                val wallpaperSummary = if (wallpaperPreview.isLiveWallpaper) {
+                    wallpaperPreview.liveWallpaperLabel?.let { "Live · $it" }
+                        ?: "Live wallpaper active"
+                } else {
+                    "Current · ${if (wallpaperPreview.isLight) "Light" else "Dark"} wallpaper"
+                }
+                val wallpaperThumbBrush = remember(wallpaperPreview.colors) {
+                    Brush.linearGradient(colors = wallpaperPreview.colors)
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White.copy(alpha = 0.06f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(onClick = onOpenSystemWallpaper),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 56.dp, height = 78.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(wallpaperThumbBrush)
+                                .border(
+                                    width = 1.dp,
+                                    color = Color.White.copy(alpha = 0.22f),
+                                    shape = RoundedCornerShape(12.dp),
+                                ),
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.18f),
+                                    radius = size.minDimension * 0.42f,
+                                    center = Offset(size.width * 0.22f, size.height * 0.26f),
+                                )
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.12f),
+                                    radius = size.minDimension * 0.34f,
+                                    center = Offset(size.width * 0.80f, size.height * 0.72f),
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 7.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.SpaceBetween,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 22.dp, height = 4.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color.White.copy(alpha = 0.72f)),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 30.dp, height = 5.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color.White.copy(alpha = 0.48f)),
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = "Change Wallpaper",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = wallpaperSummary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.80f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "Tap to open system wallpaper picker",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.58f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                wallpaperPreview.colors.take(3).forEach { swatchColor ->
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(swatchColor)
+                                            .border(
+                                                width = 1.dp,
+                                                color = Color.White.copy(alpha = 0.25f),
+                                                shape = CircleShape,
+                                            ),
+                                    )
+                                }
+                            }
+                        }
+
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.55f),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+
             // Live Preview Banner
             Box(
                 modifier = Modifier

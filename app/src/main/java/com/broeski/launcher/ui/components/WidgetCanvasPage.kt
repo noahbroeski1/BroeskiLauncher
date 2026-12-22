@@ -97,6 +97,8 @@ fun WidgetCanvasPage(
             .padding(horizontal = 20.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        val displayTitle = activeTheme.displayTitleFor(page)
+        val defaultPageLabel = "Page $pageNumber"
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -105,7 +107,7 @@ fun WidgetCanvasPage(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = page.title,
+                text = displayTitle,
                 style = MaterialTheme.typography.titleLarge.copy(
                     shadow = Shadow(
                         color = Color.Black.copy(alpha = 0.5f),
@@ -116,17 +118,19 @@ fun WidgetCanvasPage(
                 fontWeight = FontWeight.Medium,
                 color = Color.White,
             )
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = Color.Black.copy(alpha = 0.28f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-            ) {
-                Text(
-                    text = "Page $pageNumber",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.78f),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                )
+            if (displayTitle != defaultPageLabel) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.Black.copy(alpha = 0.28f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                ) {
+                    Text(
+                        text = defaultPageLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
             }
         }
 

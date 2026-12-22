@@ -258,7 +258,7 @@ fun EditWidgetStackDialog(
                         ) {
                             widgetHubPages.forEachIndexed { pageIndex, page ->
                                 StackSelectionChip(
-                                    label = "P${pageIndex + 1}: ${page.title}",
+                                    label = page.formattedSequentialLabel(pageIndex),
                                     selected = stack.pageId == page.pageId,
                                     onClick = { onUpdatePageId(page.pageId) },
                                 )

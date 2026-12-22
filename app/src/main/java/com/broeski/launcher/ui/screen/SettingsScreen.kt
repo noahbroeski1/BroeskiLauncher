@@ -161,6 +161,7 @@ fun SettingsScreen(
     onAddPage: () -> Unit,
     onDeletePage: (String) -> Unit,
     onMovePage: (pageId: String, moveEarlier: Boolean) -> Unit,
+    onRenamePage: (pageId: String, newTitle: String?) -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenNotificationListenerSettings: () -> Unit,
     onTurnOffPromoChannel: (PromoOffenderItem) -> Unit,
@@ -182,7 +183,9 @@ fun SettingsScreen(
     onSetClockPackageOverride: (String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var currentDestination by rememberSaveable { mutableStateOf(SettingsDestination.HUB) }
+    var currentDestination by rememberSaveable(uiState.settingsInitialDestination) {
+        mutableStateOf(uiState.settingsInitialDestination)
+    }
     var hubSearchQuery by rememberSaveable { mutableStateOf("") }
     var appFilterQuery by remember { mutableStateOf("") }
     var editingApp by remember { mutableStateOf<AppInfo?>(null) }
@@ -193,10 +196,19 @@ fun SettingsScreen(
     var isResetConfirmDialogOpen by remember { mutableStateOf(false) }
 
     val navigateBack: () -> Unit = {
-        if (currentDestination != SettingsDestination.HUB) {
-            currentDestination = SettingsDestination.HUB
-        } else {
-            onClose()
+        when {
+            uiState.settingsInitialDestination != SettingsDestination.HUB &&
+                currentDestination == uiState.settingsInitialDestination -> {
+                onClose()
+            }
+
+            currentDestination != SettingsDestination.HUB -> {
+                currentDestination = SettingsDestination.HUB
+            }
+
+            else -> {
+                onClose()
+            }
         }
     }
 
@@ -300,7 +312,8 @@ fun SettingsScreen(
     ).count { it }
     val homePageTitle = editingTheme.pages
         .firstOrNull { it.pageId == editingTheme.homePageId }
-        ?.title ?: "Home"
+        ?.let { editingTheme.displayTitleFor(it) }
+        ?: "Page 1"
     val totalPageCount = editingTheme.pages.size
     val dateTapLabel = uiState.themeConfig.calendarPackageOverride?.let { pkg ->
         uiState.rawApps.firstOrNull { !it.isPinnedShortcut && it.packageName == pkg }?.label ?: pkg
@@ -386,7 +399,7 @@ fun SettingsScreen(
             icon = Icons.Rounded.Home,
             title = "Page Manager",
             subtitle = "Home: $homePageTitle • $totalPageCount ${if (totalPageCount == 1) "page" else "pages"}",
-            keywords = "reorder add remove delete widget pages default home hub app list move",
+            keywords = "reorder add remove delete rename pages default home page app list move",
             onClick = { currentDestination = SettingsDestination.PAGE_MANAGER },
         ),
         SettingsHubItem(
@@ -704,6 +717,7 @@ fun SettingsScreen(
                         onAddPage = onAddPage,
                         onDeletePage = onDeletePage,
                         onMovePage = onMovePage,
+                        onRenamePage = onRenamePage,
                     )
                 }
 

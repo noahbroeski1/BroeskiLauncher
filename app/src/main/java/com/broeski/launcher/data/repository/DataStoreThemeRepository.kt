@@ -309,14 +309,16 @@ class DataStoreThemeRepository @Inject constructor(
             val mainHubObj = legacyObjects.firstOrNull { obj ->
                 obj["type"]?.jsonPrimitive?.contentOrNull == "MAIN_HUB"
             }
+            val mainHubRawTitle = mainHubObj?.get("title")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val mainHubIsCustom = mainHubRawTitle.isNotEmpty() &&
+                !LauncherPage.isDefaultRegularPageTitle(mainHubRawTitle)
             val normalizedMainHub = LauncherPage(
                 pageId = mainHubObj?.get("id")?.jsonPrimitive?.contentOrNull
                     ?.trim()?.takeIf { it.isNotEmpty() }
                     ?: LauncherTheme.MAIN_HUB_PAGE_ID,
                 pageType = LauncherPageType.WIDGET_HUB,
-                title = mainHubObj?.get("title")?.jsonPrimitive?.contentOrNull
-                    ?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: "Home",
+                title = if (mainHubIsCustom) mainHubRawTitle else "",
+                isCustomTitle = mainHubIsCustom,
             )
 
             val orderedWidgetHubs = mutableListOf(normalizedMainHub)
@@ -327,14 +329,15 @@ class DataStoreThemeRepository @Inject constructor(
                 val id = obj["id"]?.jsonPrimitive?.contentOrNull
                     ?.trim()?.takeIf { it.isNotEmpty() }
                     ?: "widget_$widgetCounter"
-                val title = obj["title"]?.jsonPrimitive?.contentOrNull
-                    ?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: "Widget Page $widgetCounter"
+                val rawTitle = obj["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val isCustom = rawTitle.isNotEmpty() &&
+                    !LauncherPage.isDefaultRegularPageTitle(rawTitle)
                 orderedWidgetHubs.add(
                     LauncherPage(
                         pageId = id,
                         pageType = LauncherPageType.WIDGET_HUB,
-                        title = title,
+                        title = if (isCustom) rawTitle else "",
+                        isCustomTitle = isCustom,
                     ),
                 )
                 widgetCounter++
@@ -344,6 +347,7 @@ class DataStoreThemeRepository @Inject constructor(
                 pageId = LauncherTheme.APP_LIST_PAGE_ID,
                 pageType = LauncherPageType.APP_LIST,
                 title = "App List",
+                isCustomTitle = false,
             )
 
             val migratedHomePageId = if (rootObject.containsKey("homePageId")) {

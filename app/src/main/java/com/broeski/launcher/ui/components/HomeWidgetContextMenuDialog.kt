@@ -214,7 +214,7 @@ fun HomeWidgetContextMenuDialog(
                         ) {
                             widgetHubPages.forEachIndexed { pageIndex, page ->
                                 MenuChip(
-                                    label = "P${pageIndex + 1}: ${page.title}",
+                                    label = page.formattedSequentialLabel(pageIndex),
                                     selected = item.pageId == page.pageId,
                                     onClick = { onMoveToPage(page.pageId) },
                                 )

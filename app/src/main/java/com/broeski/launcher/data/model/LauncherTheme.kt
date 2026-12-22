@@ -56,7 +56,7 @@ enum class ThemeLayoutTarget(val displayName: String) {
 
 @Serializable
 enum class LauncherPageType(val displayName: String) {
-    WIDGET_HUB("Widget Hub"),
+    WIDGET_HUB("Page"),
     APP_LIST("App List"),
 }
 
@@ -65,8 +65,35 @@ enum class LauncherPageType(val displayName: String) {
 data class LauncherPage(
     val pageId: String,
     val pageType: LauncherPageType = LauncherPageType.WIDGET_HUB,
-    val title: String,
-)
+    val title: String = "",
+    val isCustomTitle: Boolean = false,
+) {
+    fun formattedSequentialLabel(regularIndex: Int): String {
+        val defaultName = "Page ${regularIndex + 1}"
+        val trimmed = title.trim()
+        val hasCustom = trimmed.isNotEmpty() && (isCustomTitle || !isDefaultRegularPageTitle(trimmed))
+        return if (hasCustom && !trimmed.equals(defaultName, ignoreCase = true)) {
+            "$defaultName: $trimmed"
+        } else {
+            defaultName
+        }
+    }
+
+    companion object {
+        private val DEFAULT_REGULAR_TITLE_REGEX =
+            Regex("^(widget\\s+page|widget\\s+hub|page)\\s+\\d+$", RegexOption.IGNORE_CASE)
+
+        fun isDefaultRegularPageTitle(rawTitle: String): Boolean {
+            val trimmed = rawTitle.trim()
+            if (trimmed.isEmpty()) return true
+            if (trimmed.equals("Home", ignoreCase = true)) return true
+            if (trimmed.equals("Widget Hub", ignoreCase = true)) return true
+            if (trimmed.equals("Widget Page", ignoreCase = true)) return true
+            if (trimmed.equals("Page", ignoreCase = true)) return true
+            return DEFAULT_REGULAR_TITLE_REGEX.matches(trimmed)
+        }
+    }
+}
 
 @Immutable
 @Serializable
@@ -224,6 +251,37 @@ data class LauncherTheme(
             }?.pageId
             ?: pages.firstOrNull { it.pageType == LauncherPageType.WIDGET_HUB }?.pageId
 
+    fun regularPageNumberFor(pageId: String): Int {
+        val index = widgetHubPages.indexOfFirst { it.pageId == pageId }
+        return if (index >= 0) index + 1 else 1
+    }
+
+    fun displayTitleFor(page: LauncherPage): String {
+        val trimmed = page.title.trim()
+        return when (page.pageType) {
+            LauncherPageType.APP_LIST -> {
+                if (trimmed.isNotEmpty() && (page.isCustomTitle || !trimmed.equals("App List", ignoreCase = true))) {
+                    trimmed
+                } else {
+                    "App List"
+                }
+            }
+
+            LauncherPageType.WIDGET_HUB -> {
+                if (trimmed.isNotEmpty() && (page.isCustomTitle || !LauncherPage.isDefaultRegularPageTitle(trimmed))) {
+                    trimmed
+                } else {
+                    "Page ${regularPageNumberFor(page.pageId)}"
+                }
+            }
+        }
+    }
+
+    fun displayTitleForPageId(pageId: String): String {
+        val page = pages.firstOrNull { it.pageId == pageId } ?: return "Page 1"
+        return displayTitleFor(page)
+    }
+
     fun sanitized(): LauncherTheme {
         val cleanedOverrides = buildMap {
             for ((key, override) in appOverrides) {
@@ -257,12 +315,15 @@ data class LauncherTheme(
                         }
                         candidateId = "${APP_LIST_PAGE_ID}_$suffix"
                     }
-                    val cleanedTitle = page.title.trim().takeIf { it.isNotEmpty() } ?: "App List"
+                    val rawTitle = page.title.trim()
+                    val custom = rawTitle.isNotEmpty() &&
+                        (page.isCustomTitle || !rawTitle.equals("App List", ignoreCase = true))
                     cleanedPages.add(
                         LauncherPage(
                             pageId = candidateId,
                             pageType = LauncherPageType.APP_LIST,
-                            title = cleanedTitle,
+                            title = if (custom) rawTitle else "App List",
+                            isCustomTitle = custom,
                         ),
                     )
                 }
@@ -282,13 +343,15 @@ data class LauncherTheme(
                         }
                         candidateId = "widget_$suffix"
                     }
-                    val cleanedTitle = page.title.trim().takeIf { it.isNotEmpty() }
-                        ?: if (candidateId == MAIN_HUB_PAGE_ID) "Home" else "Widget Page $widgetCounter"
+                    val rawTitle = page.title.trim()
+                    val custom = rawTitle.isNotEmpty() &&
+                        (page.isCustomTitle || !LauncherPage.isDefaultRegularPageTitle(rawTitle))
                     cleanedPages.add(
                         LauncherPage(
                             pageId = candidateId,
                             pageType = LauncherPageType.WIDGET_HUB,
-                            title = cleanedTitle,
+                            title = if (custom) rawTitle else "Page $widgetCounter",
+                            isCustomTitle = custom,
                         ),
                     )
                     widgetHubCount++
@@ -350,12 +413,14 @@ data class LauncherTheme(
             LauncherPage(
                 pageId = MAIN_HUB_PAGE_ID,
                 pageType = LauncherPageType.WIDGET_HUB,
-                title = "Home",
+                title = "Page 1",
+                isCustomTitle = false,
             ),
             LauncherPage(
                 pageId = APP_LIST_PAGE_ID,
                 pageType = LauncherPageType.APP_LIST,
                 title = "App List",
+                isCustomTitle = false,
             ),
         )
     }

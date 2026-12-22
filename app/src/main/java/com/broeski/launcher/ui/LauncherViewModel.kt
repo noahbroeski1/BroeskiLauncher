@@ -64,6 +64,7 @@ import com.broeski.launcher.system.PromoNotificationController
 import com.broeski.launcher.system.UsageStatsHelper
 import com.broeski.launcher.ui.challenge.ActiveChallengeSession
 import com.broeski.launcher.ui.challenge.LaunchChallengeRegistry
+import com.broeski.launcher.ui.screen.settings.SettingsDestination
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Job
@@ -726,6 +727,7 @@ class LauncherViewModel @Inject constructor(
         _uiState.update { state ->
             state.copy(
                 isSettingsOpen = false,
+                settingsInitialDestination = SettingsDestination.HUB,
                 activeChallenge = null,
                 contextMenu = null,
                 editingWidgetStackId = null,
@@ -784,6 +786,7 @@ class LauncherViewModel @Inject constructor(
         _uiState.update { state ->
             state.copy(
                 isSettingsOpen = false,
+                settingsInitialDestination = SettingsDestination.HUB,
                 isOnboardingOpen = true,
             )
         }
@@ -1147,6 +1150,14 @@ class LauncherViewModel @Inject constructor(
     }
 
     fun onOpenSettings() {
+        openSettingsAt(SettingsDestination.HUB)
+    }
+
+    fun onOpenPageManager() {
+        openSettingsAt(SettingsDestination.PAGE_MANAGER)
+    }
+
+    private fun openSettingsAt(initialDestination: SettingsDestination) {
         val state = _uiState.value
         val initialTarget = if (
             state.themeConfig.independentCoverAndInnerLayouts &&
@@ -1159,6 +1170,7 @@ class LauncherViewModel @Inject constructor(
         _uiState.update { current ->
             current.copy(
                 isSettingsOpen = true,
+                settingsInitialDestination = initialDestination,
                 editingLayoutTarget = initialTarget,
             )
         }
@@ -1171,7 +1183,10 @@ class LauncherViewModel @Inject constructor(
 
     fun onCloseSettings() {
         _uiState.update { state ->
-            state.copy(isSettingsOpen = false)
+            state.copy(
+                isSettingsOpen = false,
+                settingsInitialDestination = SettingsDestination.HUB,
+            )
         }
     }
 
@@ -1633,9 +1648,26 @@ class LauncherViewModel @Inject constructor(
             val newPage = LauncherPage(
                 pageId = "widget_${System.currentTimeMillis()}_$nextNumber",
                 pageType = LauncherPageType.WIDGET_HUB,
-                title = "Widget Page $nextNumber",
+                title = "Page $nextNumber",
+                isCustomTitle = false,
             )
             theme.copy(pages = theme.pages + newPage)
+        }
+    }
+
+    fun onRenamePage(pageId: String, newTitle: String?) {
+        updateEditingTheme { theme ->
+            val trimmed = newTitle?.trim().orEmpty()
+            val updated = theme.pages.map { page ->
+                if (page.pageId != pageId) {
+                    page
+                } else if (trimmed.isEmpty()) {
+                    page.copy(title = "", isCustomTitle = false)
+                } else {
+                    page.copy(title = trimmed, isCustomTitle = true)
+                }
+            }
+            theme.copy(pages = updated)
         }
     }
 
