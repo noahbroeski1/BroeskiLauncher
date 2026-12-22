@@ -9,6 +9,7 @@ import com.broeski.launcher.data.model.IconPackInfo
 import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.LauncherThemeConfig
 import com.broeski.launcher.data.model.ThemeLayoutTarget
+import com.broeski.launcher.data.model.WidgetStackUi
 import com.broeski.launcher.ui.challenge.ActiveChallengeSession
 
 @Immutable
@@ -52,7 +53,15 @@ data class LauncherUiState(
     val appPolicies: Map<String, AppPolicy> = emptyMap(),
     val activeChallenge: ActiveChallengeSession? = null,
     val contextMenu: AppContextMenuState? = null,
+    val widgetStacks: List<WidgetStackUi> = emptyList(),
+    val editingWidgetStackId: String? = null,
 ) {
+    val activeWidgetStacks: List<WidgetStackUi>
+        get() = widgetStacks.filter { it.displayTarget.matchesLayout(isExpandedLayout) }
+
+    val editingWidgetStack: WidgetStackUi?
+        get() = editingWidgetStackId?.let { id -> widgetStacks.firstOrNull { it.stackId == id } }
+
     val activeTheme: LauncherTheme
         get() = themeConfig.themeFor(isExpandedLayout)
 

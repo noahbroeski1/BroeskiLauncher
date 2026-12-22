@@ -20,12 +20,16 @@ import com.broeski.launcher.data.model.NotificationStats
 import com.broeski.launcher.data.model.ScrollbarSide
 import com.broeski.launcher.data.model.SystemFont
 import com.broeski.launcher.data.model.ThemeLayoutTarget
+import com.broeski.launcher.data.model.WidgetDisplayTarget
+import com.broeski.launcher.data.model.WidgetStackEntity
 import com.broeski.launcher.data.repository.AppPolicyRepository
 import com.broeski.launcher.data.repository.AppRepository
 import com.broeski.launcher.data.repository.LaunchDecision
 import com.broeski.launcher.data.repository.NotificationStatsRepository
 import com.broeski.launcher.data.repository.PinnedShortcutRepository
 import com.broeski.launcher.data.repository.ThemeRepository
+import com.broeski.launcher.data.repository.WidgetStackRepository
+import com.broeski.launcher.system.LauncherWidgetHost
 import com.broeski.launcher.system.NotificationShadeController
 import com.broeski.launcher.system.PromoNotificationController
 import com.broeski.launcher.ui.challenge.ActiveChallengeSession
@@ -44,6 +48,8 @@ class LauncherViewModel @Inject constructor(
     private val pinnedShortcutRepository: PinnedShortcutRepository,
     private val themeRepository: ThemeRepository,
     private val appPolicyRepository: AppPolicyRepository,
+    private val widgetStackRepository: WidgetStackRepository,
+    private val launcherWidgetHost: LauncherWidgetHost,
     private val challengeRegistry: LaunchChallengeRegistry,
     private val iconPackManager: IconPackManager,
     private val fontLoader: FontLoader,
@@ -51,6 +57,14 @@ class LauncherViewModel @Inject constructor(
     private val notificationStatsRepository: NotificationStatsRepository,
     private val promoNotificationController: PromoNotificationController,
 ) : ViewModel() {
+
+    data class PendingWidgetAddRequest(
+        val stackId: String?,
+        val pageIndex: Int,
+        val displayTarget: WidgetDisplayTarget,
+        val heightDp: Int,
+        val appWidgetId: Int,
+    )
 
     private val _uiState = MutableStateFlow(LauncherUiState())
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
@@ -61,6 +75,7 @@ class LauncherViewModel @Inject constructor(
     private var loadedIconPackPackage: String? = null
     private var hasLoadedAppsOnce: Boolean = false
     private var nextChallengeSessionId: Long = 1L
+    private var pendingWidgetAdd: PendingWidgetAddRequest? = null
 
     init {
         viewModelScope.launch {
@@ -98,6 +113,19 @@ class LauncherViewModel @Inject constructor(
                 val resolved = resolvePromoOffenders(offenders, _uiState.value.rawApps)
                 _uiState.update { state ->
                     state.copy(promoOffenders = resolved)
+                }
+            }
+        }
+        viewModelScope.launch {
+            widgetStackRepository.observeWidgetStacks().collect { stacks ->
+                _uiState.update { state ->
+                    val nextEditingId = state.editingWidgetStackId?.takeIf { id ->
+                        stacks.any { it.stackId == id }
+                    }
+                    state.copy(
+                        widgetStacks = stacks,
+                        editingWidgetStackId = nextEditingId,
+                    )
                 }
             }
         }
@@ -255,6 +283,7 @@ class LauncherViewModel @Inject constructor(
                 isSettingsOpen = false,
                 activeChallenge = null,
                 contextMenu = null,
+                editingWidgetStackId = null,
                 searchQuery = "",
                 activeAlphabetLetter = null,
                 isScrubbingAlphabet = false,
@@ -786,6 +815,114 @@ class LauncherViewModel @Inject constructor(
 
     fun onClearStatusMessage() {
         _uiState.update { it.copy(statusMessage = null) }
+    }
+
+    fun onOpenEditWidgetStack(stackId: String) {
+        if (_uiState.value.activeChallenge != null) return
+        _uiState.update { it.copy(editingWidgetStackId = stackId) }
+    }
+
+    fun onDismissEditWidgetStack() {
+        _uiState.update { it.copy(editingWidgetStackId = null) }
+    }
+
+    fun prepareAddWidget(
+        stackId: String?,
+        pageIndex: Int,
+    ): PendingWidgetAddRequest {
+        pendingWidgetAdd?.let { stale ->
+            launcherWidgetHost.deleteAppWidgetId(stale.appWidgetId)
+        }
+        val existingStack = stackId?.let { id ->
+            _uiState.value.widgetStacks.firstOrNull { it.stackId == id }
+        }
+        val appWidgetId = launcherWidgetHost.allocateAppWidgetId()
+        val request = PendingWidgetAddRequest(
+            stackId = existingStack?.stackId,
+            pageIndex = existingStack?.pageIndex ?: pageIndex.coerceAtLeast(0),
+            displayTarget = existingStack?.displayTarget ?: WidgetDisplayTarget.BOTH,
+            heightDp = existingStack?.heightDp ?: WidgetStackEntity.DEFAULT_HEIGHT_DP,
+            appWidgetId = appWidgetId,
+        )
+        pendingWidgetAdd = request
+        return request
+    }
+
+    fun getPendingWidgetAdd(): PendingWidgetAddRequest? = pendingWidgetAdd
+
+    fun onWidgetAddCancelled(appWidgetId: Int? = null) {
+        val pending = pendingWidgetAdd
+        val idToDelete = appWidgetId ?: pending?.appWidgetId
+        if (idToDelete != null) {
+            launcherWidgetHost.deleteAppWidgetId(idToDelete)
+        }
+        if (pending != null && (appWidgetId == null || pending.appWidgetId == appWidgetId)) {
+            pendingWidgetAdd = null
+        }
+    }
+
+    fun onWidgetAddCompleted(appWidgetId: Int) {
+        val pending = pendingWidgetAdd
+        val resolvedStackId = pending?.stackId
+        val resolvedPageIndex = pending?.pageIndex ?: 0
+        val resolvedDisplayTarget = pending?.displayTarget ?: WidgetDisplayTarget.BOTH
+        val resolvedHeightDp = pending?.heightDp ?: WidgetStackEntity.DEFAULT_HEIGHT_DP
+        pendingWidgetAdd = null
+        viewModelScope.launch {
+            widgetStackRepository.addWidgetToStack(
+                stackId = resolvedStackId,
+                pageIndex = resolvedPageIndex,
+                displayTarget = resolvedDisplayTarget,
+                heightDp = resolvedHeightDp,
+                appWidgetId = appWidgetId,
+            )
+        }
+    }
+
+    fun onRemoveWidgetFromStack(stackId: String, appWidgetId: Int) {
+        viewModelScope.launch {
+            widgetStackRepository.removeWidget(stackId, appWidgetId)
+        }
+    }
+
+    fun onDeleteWidgetStack(stackId: String) {
+        _uiState.update { state ->
+            if (state.editingWidgetStackId == stackId) {
+                state.copy(editingWidgetStackId = null)
+            } else {
+                state
+            }
+        }
+        viewModelScope.launch {
+            widgetStackRepository.deleteStack(stackId)
+        }
+    }
+
+    fun onReorderWidgetsInStack(stackId: String, orderedWidgetIds: List<Int>) {
+        viewModelScope.launch {
+            widgetStackRepository.reorderWidgetsInStack(stackId, orderedWidgetIds)
+        }
+    }
+
+    fun onUpdateWidgetStackHeight(stackId: String, heightDp: Int) {
+        viewModelScope.launch {
+            widgetStackRepository.updateStackHeight(stackId, heightDp)
+        }
+    }
+
+    fun onUpdateWidgetStackDisplayTarget(
+        stackId: String,
+        displayTarget: WidgetDisplayTarget,
+    ) {
+        viewModelScope.launch {
+            widgetStackRepository.updateStackDisplayTarget(stackId, displayTarget)
+        }
+    }
+
+    fun onUpdateWidgetStackPageIndex(stackId: String, pageIndex: Int) {
+        viewModelScope.launch {
+            widgetStackRepository.updateStackPageIndex(stackId, pageIndex)
+        }
     }
 
     private fun updateEditingTheme(transform: (LauncherTheme) -> LauncherTheme) {

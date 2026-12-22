@@ -49,11 +49,15 @@ import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.AppShortcutItem
 import com.broeski.launcher.data.model.HomePageType
+import com.broeski.launcher.data.model.WidgetDisplayTarget
+import com.broeski.launcher.data.model.WidgetStackUi
+import com.broeski.launcher.system.LauncherWidgetHost
 import com.broeski.launcher.ui.LauncherUiState
 import com.broeski.launcher.ui.PromoOffenderItem
 import com.broeski.launcher.ui.components.AppContextMenuDialog
 import com.broeski.launcher.ui.components.AppListPage
 import com.broeski.launcher.ui.components.AppPolicyConfigDialog
+import com.broeski.launcher.ui.components.EditWidgetStackDialog
 import com.broeski.launcher.ui.components.HomeHubPage
 import com.broeski.launcher.ui.components.RenameAppDialog
 import com.broeski.launcher.ui.components.WidgetCanvasPage
@@ -64,6 +68,7 @@ import kotlinx.coroutines.launch
 fun LauncherScreen(
     windowSizeClass: WindowSizeClass,
     uiState: LauncherUiState,
+    widgetHost: LauncherWidgetHost,
     onSearchQueryChange: (String) -> Unit,
     onClearSearch: () -> Unit,
     onAlphabetScrub: (Char) -> Unit,
@@ -80,6 +85,16 @@ fun LauncherScreen(
     onExpandNotificationShade: () -> Unit,
     onTurnOffPromoChannel: (PromoOffenderItem) -> Unit,
     onKeepPromoChannel: (PromoOffenderItem) -> Unit,
+    onAddWidgetToStack: (stackId: String?, pageIndex: Int) -> Unit,
+    onOpenEditWidgetStack: (WidgetStackUi) -> Unit,
+    onDismissEditWidgetStack: () -> Unit,
+    onRemoveWidgetFromStack: (stackId: String, appWidgetId: Int) -> Unit,
+    onReorderWidgetsInStack: (stackId: String, orderedWidgetIds: List<Int>) -> Unit,
+    onReconfigureWidget: (appWidgetId: Int) -> Unit,
+    onUpdateWidgetStackHeight: (stackId: String, heightDp: Int) -> Unit,
+    onUpdateWidgetStackDisplayTarget: (stackId: String, displayTarget: WidgetDisplayTarget) -> Unit,
+    onUpdateWidgetStackPageIndex: (stackId: String, pageIndex: Int) -> Unit,
+    onDeleteWidgetStack: (stackId: String) -> Unit,
     onUpdateAppOverride: (
         appKey: String,
         customLabel: String?,
@@ -157,10 +172,15 @@ fun LauncherScreen(
                                 .fillMaxWidth(),
                         ) { pageIndex ->
                             val page = homePages[pageIndex]
+                            val pageStacks = uiState.activeWidgetStacks.filter {
+                                it.pageIndex == pageIndex
+                            }
                             if (page.type == HomePageType.MAIN_HUB) {
                                 HomeHubPage(
                                     favoriteApps = uiState.favoriteApps,
                                     promoOffenders = uiState.promoOffenders,
+                                    widgetStacks = pageStacks,
+                                    widgetHost = widgetHost,
                                     activeTheme = activeTheme,
                                     isWideLayout = true,
                                     showAppListShortcut = false,
@@ -172,14 +192,20 @@ fun LauncherScreen(
                                     onSwipeDown = onExpandNotificationShade,
                                     onTurnOffPromoChannel = onTurnOffPromoChannel,
                                     onKeepPromoChannel = onKeepPromoChannel,
+                                    onAddWidgetStack = { onAddWidgetToStack(null, pageIndex) },
+                                    onEditWidgetStack = onOpenEditWidgetStack,
                                 )
                             } else {
                                 WidgetCanvasPage(
                                     page = page,
                                     pageIndex = pageIndex,
+                                    widgetStacks = pageStacks,
+                                    widgetHost = widgetHost,
                                     isWideLayout = true,
                                     onOpenSettings = onOpenSettings,
                                     onSwipeDown = onExpandNotificationShade,
+                                    onAddWidgetStack = { onAddWidgetToStack(null, pageIndex) },
+                                    onEditWidgetStack = onOpenEditWidgetStack,
                                 )
                             }
                         }
@@ -284,10 +310,15 @@ fun LauncherScreen(
 
                             if (pageIndex < homePages.size) {
                                 val page = homePages[pageIndex]
+                                val pageStacks = uiState.activeWidgetStacks.filter {
+                                    it.pageIndex == pageIndex
+                                }
                                 if (page.type == HomePageType.MAIN_HUB) {
                                     HomeHubPage(
                                         favoriteApps = uiState.favoriteApps,
                                         promoOffenders = uiState.promoOffenders,
+                                        widgetStacks = pageStacks,
+                                        widgetHost = widgetHost,
                                         activeTheme = activeTheme,
                                         isWideLayout = isMedium,
                                         showAppListShortcut = true,
@@ -303,15 +334,21 @@ fun LauncherScreen(
                                         onSwipeDown = onExpandNotificationShade,
                                         onTurnOffPromoChannel = onTurnOffPromoChannel,
                                         onKeepPromoChannel = onKeepPromoChannel,
+                                        onAddWidgetStack = { onAddWidgetToStack(null, pageIndex) },
+                                        onEditWidgetStack = onOpenEditWidgetStack,
                                         modifier = pageModifier,
                                     )
                                 } else {
                                     WidgetCanvasPage(
                                         page = page,
                                         pageIndex = pageIndex,
+                                        widgetStacks = pageStacks,
+                                        widgetHost = widgetHost,
                                         isWideLayout = isMedium,
                                         onOpenSettings = onOpenSettings,
                                         onSwipeDown = onExpandNotificationShade,
+                                        onAddWidgetStack = { onAddWidgetToStack(null, pageIndex) },
+                                        onEditWidgetStack = onOpenEditWidgetStack,
                                         modifier = pageModifier,
                                     )
                                 }
@@ -419,6 +456,32 @@ fun LauncherScreen(
             onDismiss = { appForPolicyConfig = null },
             onSavePolicy = onSaveAppPolicy,
             onResetPolicyCooldown = onResetAppPolicyCooldown,
+        )
+    }
+
+    uiState.editingWidgetStack?.let { stack ->
+        EditWidgetStackDialog(
+            stack = stack,
+            homePages = homePages,
+            onDismiss = onDismissEditWidgetStack,
+            onAddWidget = { onAddWidgetToStack(stack.stackId, stack.pageIndex) },
+            onRemoveWidget = { appWidgetId ->
+                onRemoveWidgetFromStack(stack.stackId, appWidgetId)
+            },
+            onReorderWidgets = { orderedIds ->
+                onReorderWidgetsInStack(stack.stackId, orderedIds)
+            },
+            onReconfigureWidget = onReconfigureWidget,
+            onUpdateHeight = { heightDp ->
+                onUpdateWidgetStackHeight(stack.stackId, heightDp)
+            },
+            onUpdateDisplayTarget = { target ->
+                onUpdateWidgetStackDisplayTarget(stack.stackId, target)
+            },
+            onUpdatePageIndex = { pageIndex ->
+                onUpdateWidgetStackPageIndex(stack.stackId, pageIndex)
+            },
+            onDeleteStack = { onDeleteWidgetStack(stack.stackId) },
         )
     }
 }

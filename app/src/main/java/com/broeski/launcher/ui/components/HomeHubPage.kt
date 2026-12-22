@@ -21,10 +21,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.List
 import androidx.compose.material.icons.rounded.Star
@@ -59,6 +62,8 @@ import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.IconStyle
 import com.broeski.launcher.data.model.LauncherTextAlignment
 import com.broeski.launcher.data.model.LauncherTheme
+import com.broeski.launcher.data.model.WidgetStackUi
+import com.broeski.launcher.system.LauncherWidgetHost
 import com.broeski.launcher.ui.PromoOffenderItem
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -100,6 +105,8 @@ private fun rememberBatteryPercent(): Int? {
 fun HomeHubPage(
     favoriteApps: List<AppInfo>,
     promoOffenders: List<PromoOffenderItem>,
+    widgetStacks: List<WidgetStackUi>,
+    widgetHost: LauncherWidgetHost,
     activeTheme: LauncherTheme,
     isWideLayout: Boolean,
     showAppListShortcut: Boolean,
@@ -111,6 +118,8 @@ fun HomeHubPage(
     onSwipeDown: () -> Unit,
     onTurnOffPromoChannel: (PromoOffenderItem) -> Unit,
     onKeepPromoChannel: (PromoOffenderItem) -> Unit,
+    onAddWidgetStack: () -> Unit,
+    onEditWidgetStack: (WidgetStackUi) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val nowMillis = rememberCurrentTimeMillis()
@@ -204,8 +213,50 @@ fun HomeHubPage(
             )
         }
 
-        // Spacious Widget & Digest Canvas
-        if (isWideLayout) {
+        // Spacious Widget Stacks & Digest Canvas
+        if (widgetStacks.isNotEmpty()) {
+            val scrollState = rememberScrollState()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .nestedSwipeDownNotificationGesture(
+                        canScrollUp = { scrollState.value > 0 },
+                        onTrigger = onSwipeDown,
+                    )
+                    .verticalScroll(scrollState),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                widgetStacks.forEach { stack ->
+                    WidgetStackCard(
+                        stack = stack,
+                        widgetHost = widgetHost,
+                        onEditStack = onEditWidgetStack,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HubActionPill(
+                        icon = Icons.Rounded.Add,
+                        label = "Add Widget Stack",
+                        onClick = onAddWidgetStack,
+                    )
+                    if (showAppListShortcut) {
+                        HubActionPill(
+                            icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            label = "Open App List",
+                            onClick = onOpenAppList,
+                        )
+                    }
+                }
+            }
+        } else if (isWideLayout) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -214,8 +265,10 @@ fun HomeHubPage(
             ) {
                 HubCard(
                     icon = Icons.Rounded.Star,
-                    title = "Widget Canvas",
-                    subtitle = "Space reserved for pinned widgets • Long-press wallpaper to customize",
+                    title = "Widget Stacks",
+                    subtitle = "Swipe between stacked widgets • Long-press a stack to edit",
+                    actionLabel = "Add Widget",
+                    onActionClick = onAddWidgetStack,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
@@ -240,8 +293,10 @@ fun HomeHubPage(
             ) {
                 HubCard(
                     icon = Icons.Rounded.Star,
-                    title = "Widget Canvas",
-                    subtitle = "Space reserved for pinned widgets • Long-press wallpaper to customize",
+                    title = "Widget Stacks",
+                    subtitle = "Swipe between stacked widgets • Long-press a stack to edit",
+                    actionLabel = "Add Widget",
+                    onActionClick = onAddWidgetStack,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1.1f),
@@ -268,6 +323,40 @@ fun HomeHubPage(
                 onLaunchApp = onLaunchApp,
                 onAppLongClick = onAppLongClick,
                 onOpenAppList = onOpenAppList,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HubActionPill(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = Color.Black.copy(alpha = 0.28f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.88f),
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.9f),
             )
         }
     }

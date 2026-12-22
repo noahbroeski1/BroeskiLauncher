@@ -6,6 +6,7 @@ import com.broeski.launcher.data.local.AppPolicyDao
 import com.broeski.launcher.data.local.LauncherDatabase
 import com.broeski.launcher.data.local.NotificationStatsDao
 import com.broeski.launcher.data.local.PinnedShortcutDao
+import com.broeski.launcher.data.local.WidgetStackDao
 import com.broeski.launcher.data.repository.AndroidAppRepository
 import com.broeski.launcher.data.repository.AppPolicyRepository
 import com.broeski.launcher.data.repository.AppRepository
@@ -15,7 +16,9 @@ import com.broeski.launcher.data.repository.PinnedShortcutRepository
 import com.broeski.launcher.data.repository.RoomAppPolicyRepository
 import com.broeski.launcher.data.repository.RoomNotificationStatsRepository
 import com.broeski.launcher.data.repository.RoomPinnedShortcutRepository
+import com.broeski.launcher.data.repository.RoomWidgetStackRepository
 import com.broeski.launcher.data.repository.ThemeRepository
+import com.broeski.launcher.data.repository.WidgetStackRepository
 import com.broeski.launcher.ui.challenge.DelayBreatheChallengePlugin
 import com.broeski.launcher.ui.challenge.LaunchChallengePlugin
 import com.broeski.launcher.ui.challenge.MathQuizChallengePlugin
@@ -65,6 +68,12 @@ abstract class AppBindModule {
     ): NotificationStatsRepository
 
     @Binds
+    @Singleton
+    abstract fun bindWidgetStackRepository(
+        impl: RoomWidgetStackRepository,
+    ): WidgetStackRepository
+
+    @Binds
     @IntoSet
     abstract fun bindDelayBreatheChallengePlugin(
         impl: DelayBreatheChallengePlugin,
@@ -105,7 +114,11 @@ object AppProvideModule {
         LauncherDatabase::class.java,
         LauncherDatabase.DATABASE_NAME,
     )
-        .addMigrations(LauncherDatabase.MIGRATION_1_2, LauncherDatabase.MIGRATION_2_3)
+        .addMigrations(
+            LauncherDatabase.MIGRATION_1_2,
+            LauncherDatabase.MIGRATION_2_3,
+            LauncherDatabase.MIGRATION_3_4,
+        )
         .build()
 
     @Provides
@@ -121,4 +134,9 @@ object AppProvideModule {
     @Singleton
     fun provideNotificationStatsDao(database: LauncherDatabase): NotificationStatsDao =
         database.notificationStatsDao()
+
+    @Provides
+    @Singleton
+    fun provideWidgetStackDao(database: LauncherDatabase): WidgetStackDao =
+        database.widgetStackDao()
 }
