@@ -68,6 +68,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,6 +85,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -233,44 +235,39 @@ fun HomeFolderPreviewIcon(
     }
     val iconFilter = if (iconStyle == IconStyle.MONOCHROME && !isCustomIconPackEnabled) monochromeFilter else null
 
-    val bgColor = if (isCustomIconPackEnabled && customIconBackgroundArgb != null) {
-        Color(customIconBackgroundArgb).copy(alpha = 0.88f)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.56f)
-    }
-    val borderColor = if (isCustomIconPackEnabled && customIconForegroundArgb != null) {
-        Color(customIconForegroundArgb).copy(alpha = 0.28f)
-    } else {
-        Color.White.copy(alpha = 0.24f)
-    }
-    val dotColor = if (isCustomIconPackEnabled && customIconForegroundArgb != null) {
-        Color(customIconForegroundArgb).copy(alpha = 0.90f)
-    } else {
-        Color.White.copy(alpha = 0.86f)
-    }
+    val containerBrush = Brush.verticalGradient(
+        colors = listOf(
+            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.95f),
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
+        ),
+    )
+    val fallbackBgColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val dotColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f)
 
     val preview = folder.items.take(4)
-    val miniSize = (size - 12.dp) / 2f
+    val innerPadding = if (size >= 44.dp) 8.dp else (size * 0.18f).coerceAtLeast(3.dp)
+    val gridSpacing = if (size >= 44.dp) 2.dp else 1.5.dp
+    val miniSize = ((size - innerPadding * 2 - gridSpacing) / 2f).coerceAtLeast(6.dp)
 
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
-            .background(bgColor)
-            .border(width = 1.dp, color = borderColor, shape = shape),
+            .background(brush = containerBrush),
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier.padding(5.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.padding(innerPadding),
+            verticalArrangement = Arrangement.spacedBy(gridSpacing),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(gridSpacing)) {
                 FolderMiniIconSlot(
                     item = preview.getOrNull(0),
                     iconStyle = iconStyle,
                     iconFilter = iconFilter,
                     isCustomIconPackEnabled = isCustomIconPackEnabled,
+                    fallbackBgColor = fallbackBgColor,
                     dotColor = dotColor,
                     slotSize = miniSize,
                 )
@@ -279,16 +276,18 @@ fun HomeFolderPreviewIcon(
                     iconStyle = iconStyle,
                     iconFilter = iconFilter,
                     isCustomIconPackEnabled = isCustomIconPackEnabled,
+                    fallbackBgColor = fallbackBgColor,
                     dotColor = dotColor,
                     slotSize = miniSize,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(gridSpacing)) {
                 FolderMiniIconSlot(
                     item = preview.getOrNull(2),
                     iconStyle = iconStyle,
                     iconFilter = iconFilter,
                     isCustomIconPackEnabled = isCustomIconPackEnabled,
+                    fallbackBgColor = fallbackBgColor,
                     dotColor = dotColor,
                     slotSize = miniSize,
                 )
@@ -297,6 +296,7 @@ fun HomeFolderPreviewIcon(
                     iconStyle = iconStyle,
                     iconFilter = iconFilter,
                     isCustomIconPackEnabled = isCustomIconPackEnabled,
+                    fallbackBgColor = fallbackBgColor,
                     dotColor = dotColor,
                     slotSize = miniSize,
                 )
@@ -311,6 +311,7 @@ private fun FolderMiniIconSlot(
     iconStyle: IconStyle,
     iconFilter: ColorFilter?,
     isCustomIconPackEnabled: Boolean,
+    fallbackBgColor: Color,
     dotColor: Color,
     slotSize: Dp,
 ) {
@@ -350,7 +351,7 @@ private fun FolderMiniIconSlot(
             modifier = Modifier
                 .size(slotSize)
                 .clip(RoundedCornerShape(4.dp))
-                .background(dotColor.copy(alpha = 0.25f)),
+                .background(fallbackBgColor),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -591,7 +592,7 @@ fun HomeFolderOverlay(
                             ),
                         ),
                     )
-                    .background(Color.Black.copy(alpha = 0.50f))
+                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.48f))
                     .clickable(
                         enabled = visible && activeExtractDrag == null,
                         interactionSource = remember { MutableInteractionSource() },
@@ -658,7 +659,7 @@ fun HomeFolderOverlay(
                                         .widthIn(max = 360.dp)
                                 },
                             )
-                            .heightIn(max = if (isWideLayout) 520.dp else 420.dp)
+                            .heightIn(max = if (isWideLayout) 520.dp else 440.dp)
                             .onGloballyPositioned { coords ->
                                 folderCardCoords = coords
                                 folderCardBoundsInRoot = coords.boundsInRoot()
@@ -673,86 +674,119 @@ fun HomeFolderOverlay(
                                     }
                                 },
                             ),
-                        shape = RoundedCornerShape(28.dp),
-                        color = Color(0xDE161822),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                        shadowElevation = 16.dp,
+                        shape = RoundedCornerShape(32.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        tonalElevation = 4.dp,
+                        shadowElevation = 12.dp,
                     ) {
+                    val appCountLabel = if (folder.items.size == 1) "1 app" else "${folder.items.size} apps"
+                    val titleStyle = MaterialTheme.typography.headlineSmall.copy(
+                        fontFamily = MaterialTheme.typography.titleLarge.fontFamily,
+                        fontWeight = FontWeight.Bold,
+                    )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                            .padding(horizontal = 24.dp, vertical = 22.dp),
+                        horizontalAlignment = Alignment.Start,
                     ) {
-                        // Inline editable folder title header
+                        // Left-aligned header with inline rename support
                         if (isEditingTitle) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color.White.copy(alpha = 0.10f))
-                                    .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                BasicTextField(
-                                    value = titleField,
-                                    onValueChange = { value ->
-                                        if (value.text.length <= 32) {
-                                            titleField = value
-                                        }
-                                    },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.titleLarge.copy(
-                                        color = Color.White,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                    keyboardActions = KeyboardActions(onDone = { commitTitleEdit() }),
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .focusRequester(titleFocusRequester),
-                                )
-                                IconButton(onClick = { commitTitleEdit() }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = "Save folder name",
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                        .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    BasicTextField(
+                                        value = titleField,
+                                        onValueChange = { value ->
+                                            if (value.text.length <= 32) {
+                                                titleField = value
+                                            }
+                                        },
+                                        singleLine = true,
+                                        textStyle = titleStyle.copy(
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                        keyboardActions = KeyboardActions(onDone = { commitTitleEdit() }),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .focusRequester(titleFocusRequester),
                                     )
-                                }
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable(enabled = visible && activeExtractDrag == null) {
-                                        titleField = TextFieldValue(folder.name, TextRange(folder.name.length))
-                                        isEditingTitle = true
+                                    IconButton(onClick = { commitTitleEdit() }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Save folder name",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = folder.name,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
+                                    text = appCountLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                Icon(
-                                    imageVector = Icons.Rounded.Edit,
-                                    contentDescription = "Rename folder",
-                                    tint = Color.White.copy(alpha = 0.62f),
-                                    modifier = Modifier.size(16.dp),
-                                )
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable(enabled = visible && activeExtractDrag == null) {
+                                            titleField = TextFieldValue(folder.name, TextRange(folder.name.length))
+                                            isEditingTitle = true
+                                        }
+                                        .padding(vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = folder.name,
+                                        style = titleStyle,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = appCountLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                IconButton(
+                                    enabled = visible && activeExtractDrag == null,
+                                    onClick = {
+                                        titleField = TextFieldValue(folder.name, TextRange(folder.name.length))
+                                        isEditingTitle = true
+                                    },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Rename folder",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(14.dp))
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(20.dp))
 
                         // Non-lazy scrollable grid so pointerInput drag-out streams survive smoothly
                         Column(
@@ -762,12 +796,12 @@ fun HomeFolderOverlay(
                                     state = rememberScrollState(),
                                     enabled = visible && activeExtractDrag == null,
                                 ),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             rows.forEach { rowItems ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     rowItems.forEach { item ->
                                         val app = item.app
@@ -946,8 +980,8 @@ private fun FolderOverlayAppTile(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .indication(interactionSource, LocalIndication.current)
-            .padding(horizontal = 4.dp, vertical = 8.dp),
+            .indication(interactionSource, ripple(bounded = true))
+            .padding(horizontal = 4.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -962,7 +996,7 @@ private fun FolderOverlayAppTile(
                                 if (app.isPinnedFavorite) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
-                                    Color.White.copy(alpha = 0.85f)
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
                                 },
                             ),
                     )
@@ -992,14 +1026,14 @@ private fun FolderOverlayAppTile(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Color.White.copy(alpha = 0.22f)),
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = app.firstLetter.toString(),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }
@@ -1009,7 +1043,7 @@ private fun FolderOverlayAppTile(
             if (isPolicyActive) {
                 Surface(
                     shape = CircleShape,
-                    color = Color(0xCC161820),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .offset(x = 4.dp, y = (-4).dp)
@@ -1039,14 +1073,14 @@ private fun FolderOverlayAppTile(
 
         Text(
             text = app.label,
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.92f),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp),
+                .padding(top = 8.dp),
         )
     }
 }
