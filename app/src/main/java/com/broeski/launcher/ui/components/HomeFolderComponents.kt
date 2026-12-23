@@ -1067,9 +1067,12 @@ fun HomeFolderContextMenuDialog(
                             overflow = TextOverflow.Ellipsis,
                         )
                         val countLabel = if (folder.items.size == 1) "1 item" else "${folder.items.size} items"
-                        val currentPageTitle = widgetHubPages
-                            .firstOrNull { it.pageId == item.pageId }
-                            ?.title ?: "Home"
+                        val currentPageIndex = widgetHubPages.indexOfFirst { it.pageId == item.pageId }
+                        val currentPageTitle = if (currentPageIndex >= 0) {
+                            widgetHubPages[currentPageIndex].formattedSequentialLabel(currentPageIndex)
+                        } else {
+                            "Page 1"
+                        }
                         Text(
                             text = "$countLabel • $currentPageTitle",
                             style = MaterialTheme.typography.labelSmall,

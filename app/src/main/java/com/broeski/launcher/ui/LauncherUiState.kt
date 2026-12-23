@@ -84,6 +84,7 @@ data class LauncherUiState(
     val customIconBackgroundArgb: Int? = null,
     val customIconForegroundArgb: Int? = null,
     val isWidgetPickerOpen: Boolean = false,
+    val pendingAddPageId: String? = null,
     val isOnboardingChecked: Boolean = false,
     val hasCompletedOnboarding: Boolean = false,
     val isOnboardingOpen: Boolean = false,

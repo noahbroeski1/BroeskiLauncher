@@ -108,9 +108,12 @@ fun HomeWidgetContextMenuDialog(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val currentPageTitle = widgetHubPages
-                            .firstOrNull { it.pageId == item.pageId }
-                            ?.title ?: "Home"
+                        val currentPageIndex = widgetHubPages.indexOfFirst { it.pageId == item.pageId }
+                        val currentPageTitle = if (currentPageIndex >= 0) {
+                            widgetHubPages[currentPageIndex].formattedSequentialLabel(currentPageIndex)
+                        } else {
+                            "Page 1"
+                        }
                         Text(
                             text = "${item.spanX} × ${item.spanY} • $currentPageTitle",
                             style = MaterialTheme.typography.labelSmall,

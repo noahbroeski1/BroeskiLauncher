@@ -77,6 +77,7 @@ fun HomeHubPage(
     modifier: Modifier = Modifier,
     resolveUsageBadge: (AppInfo) -> String? = { null },
     externalHoveredFolderId: String? = null,
+    onGridMetricsRemoved: (String) -> Unit = {},
 ) {
     val gridSpec = remember(isWideLayout, activeTheme.homeGridDensity) {
         HomeGridSpec.forPage(
@@ -151,6 +152,7 @@ fun HomeHubPage(
             hoveredDropCell = hoveredDropCell,
             isDraggingExternalApp = isDraggingExternalApp,
             onGridMetricsChanged = onGridMetricsChanged,
+            onGridMetricsRemoved = onGridMetricsRemoved,
             onItemLongPressArmedChanged = onItemLongPressArmedChanged,
             onLaunchApp = onLaunchApp,
             onOpenHomeFolder = onOpenHomeFolder,

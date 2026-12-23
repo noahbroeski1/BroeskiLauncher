@@ -313,6 +313,7 @@ class MainActivity : ComponentActivity() {
                                     promoteGridItemId = promoteGridItemId,
                                 )
                             },
+                            onSetPendingAddPageId = viewModel::onSetPendingAddPageId,
                             onOpenWidgetContextMenu = viewModel::onOpenWidgetContextMenu,
                             onDismissWidgetContextMenu = viewModel::onDismissWidgetContextMenu,
                             onOpenFolderContextMenu = viewModel::onOpenFolderContextMenu,
@@ -388,7 +389,8 @@ class MainActivity : ComponentActivity() {
                     }
 
                     if (uiState.isWidgetPickerOpen) {
-                        val pendingPageId = viewModel.getPendingWidgetAdd()?.pageId
+                        val pendingPageId = uiState.pendingAddPageId
+                            ?: viewModel.getPendingWidgetAdd()?.pageId
                             ?: uiState.activeTheme.primaryHubPageId
                         val spec = HomeGridSpec.forPage(
                             isMainHub = pendingPageId == uiState.activeTheme.primaryHubPageId,
@@ -399,6 +401,7 @@ class MainActivity : ComponentActivity() {
                             widgetHost = launcherWidgetHost,
                             gridColumns = spec.columns,
                             gridRows = spec.rows,
+                            pageTitle = pendingPageId?.let { uiState.activeTheme.displayTitleForPageId(it) },
                             onSelectWidget = { info ->
                                 val pending = viewModel.onSelectWidgetProvider(info)
                                     ?: return@GroupedWidgetPickerSheet

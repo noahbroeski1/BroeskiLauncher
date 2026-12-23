@@ -106,9 +106,12 @@ fun EditWidgetStackDialog(
                             color = Color.White,
                         )
                         val countLabel = if (stack.items.size == 1) "1 widget" else "${stack.items.size} widgets"
-                        val currentPageTitle = widgetHubPages
-                            .firstOrNull { it.pageId == stack.pageId }
-                            ?.title ?: "Home"
+                        val currentPageIndex = widgetHubPages.indexOfFirst { it.pageId == stack.pageId }
+                        val currentPageTitle = if (currentPageIndex >= 0) {
+                            widgetHubPages[currentPageIndex].formattedSequentialLabel(currentPageIndex)
+                        } else {
+                            "Page 1"
+                        }
                         Text(
                             text = "$countLabel • $currentPageTitle",
                             style = MaterialTheme.typography.labelSmall,

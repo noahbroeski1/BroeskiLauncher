@@ -1,9 +1,11 @@
 package com.broeski.launcher.ui
 
+import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.broeski.launcher.data.font.FontLoader
@@ -74,6 +76,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -97,6 +100,7 @@ class LauncherViewModel @Inject constructor(
     private val onboardingRepository: OnboardingRepository,
     private val defaultLauncherController: DefaultLauncherController,
     private val usageStatsHelper: UsageStatsHelper,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
     data class PendingWidgetAddRequest(
@@ -136,6 +140,22 @@ class LauncherViewModel @Inject constructor(
     private var pendingWidgetAdd: PendingWidgetAddRequest? = null
 
     init {
+        val restoredPendingWidget = restorePendingWidgetAddFromSavedState()
+        val restoredPickerOpen = savedStateHandle.get<Boolean>(KEY_IS_WIDGET_PICKER_OPEN) == true &&
+            restoredPendingWidget != null
+        val restoredPendingAddPageId = restoredPendingWidget?.pageId
+            ?: savedStateHandle.get<String>(KEY_PENDING_ADD_PAGE_ID)?.trim()?.takeIf { it.isNotEmpty() }
+        if (restoredPendingWidget != null) {
+            pendingWidgetAdd = restoredPendingWidget
+        }
+        if (restoredPendingAddPageId != null || restoredPickerOpen) {
+            _uiState.update { state ->
+                state.copy(
+                    pendingAddPageId = restoredPendingAddPageId,
+                    isWidgetPickerOpen = restoredPickerOpen,
+                )
+            }
+        }
         viewModelScope.launch {
             themeRepository.seedDefaultDockIfNeeded()
         }
@@ -738,6 +758,9 @@ class LauncherViewModel @Inject constructor(
     }
 
     fun onHomePressed() {
+        if (_uiState.value.isWidgetPickerOpen) {
+            onWidgetAddCancelled()
+        }
         _uiState.update { state ->
             state.copy(
                 isSettingsOpen = false,
@@ -2016,6 +2039,22 @@ class LauncherViewModel @Inject constructor(
         _uiState.update { it.copy(movingGridItemId = null) }
     }
 
+    fun onSetPendingAddPageId(pageId: String?) {
+        val cleaned = pageId?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleaned != null) {
+            savedStateHandle[KEY_PENDING_ADD_PAGE_ID] = cleaned
+            _uiState.update { it.copy(pendingAddPageId = cleaned) }
+        } else {
+            val preserved = pendingWidgetAdd?.pageId
+            if (preserved != null) {
+                savedStateHandle[KEY_PENDING_ADD_PAGE_ID] = preserved
+            } else {
+                savedStateHandle.remove<String>(KEY_PENDING_ADD_PAGE_ID)
+            }
+            _uiState.update { it.copy(pendingAddPageId = preserved) }
+        }
+    }
+
     fun onAddAppToHomePage(
         app: AppInfo,
         pageId: String,
@@ -2023,13 +2062,18 @@ class LauncherViewModel @Inject constructor(
         preferredCellY: Int? = null,
     ) {
         val state = _uiState.value
-        val spec = gridSpecForPage(pageId, state)
-        val pageTitle = state.activeTheme.pages.firstOrNull { it.pageId == pageId }?.title ?: "Home"
+        val resolvedPageId = resolveTargetWidgetHubPageId(pageId, state.themeConfig, state.isExpandedLayout)
+        if (resolvedPageId == null) {
+            postStatus("No Home page available")
+            return
+        }
+        val spec = gridSpecForPage(resolvedPageId, state)
+        val pageTitle = state.activeTheme.displayTitleForPageId(resolvedPageId)
         viewModelScope.launch {
             homeGridRepository.addAppOrShortcut(
                 packageOrKey = app.appKey,
                 isShortcut = app.isPinnedShortcut,
-                pageId = pageId,
+                pageId = resolvedPageId,
                 preferredCellX = preferredCellX,
                 preferredCellY = preferredCellY,
                 columns = spec.columns,
@@ -2075,12 +2119,14 @@ class LauncherViewModel @Inject constructor(
         val state = _uiState.value
         val existing = state.homeGridItems.firstOrNull { it.id == gridItemId } ?: return
         if (!existing.displayTarget.matchesLayout(state.isExpandedLayout)) return
+        val resolvedPageId = resolveTargetWidgetHubPageId(targetPageId, state.themeConfig, state.isExpandedLayout)
+            ?: return
         viewModelScope.launch {
             homeGridRepository.moveItem(
                 id = gridItemId,
-                targetPageId = targetPageId,
-                cellX = cellX,
-                cellY = cellY,
+                targetPageId = resolvedPageId,
+                cellX = cellX.coerceAtLeast(0),
+                cellY = cellY.coerceAtLeast(0),
             )
         }
     }
@@ -2162,13 +2208,15 @@ class LauncherViewModel @Inject constructor(
         preferredCellY: Int?,
     ) {
         val state = _uiState.value
-        val spec = gridSpecForPage(targetPageId, state)
+        val resolvedPageId = resolveTargetWidgetHubPageId(targetPageId, state.themeConfig, state.isExpandedLayout)
+            ?: return
+        val spec = gridSpecForPage(resolvedPageId, state)
         viewModelScope.launch {
             homeGridRepository.extractItemFromHomeFolderToGrid(
                 folderId = folderId,
                 packageOrKey = app.appKey,
                 isShortcut = isShortcut,
-                targetPageId = targetPageId,
+                targetPageId = resolvedPageId,
                 preferredCellX = preferredCellX,
                 preferredCellY = preferredCellY,
                 columns = spec.columns,
@@ -2202,11 +2250,13 @@ class LauncherViewModel @Inject constructor(
         targetPageId: String,
     ) {
         val state = _uiState.value
-        val spec = gridSpecForPage(targetPageId, state)
+        val resolvedPageId = resolveTargetWidgetHubPageId(targetPageId, state.themeConfig, state.isExpandedLayout)
+            ?: return
+        val spec = gridSpecForPage(resolvedPageId, state)
         viewModelScope.launch {
             homeGridRepository.moveItemToPage(
                 id = gridItemId,
-                targetPageId = targetPageId,
+                targetPageId = resolvedPageId,
                 columns = spec.columns,
                 baseRows = spec.rows,
             )
@@ -2228,23 +2278,32 @@ class LauncherViewModel @Inject constructor(
         promoteGridItemId: String? = null,
         preferredCellX: Int? = null,
         preferredCellY: Int? = null,
-    ): PendingWidgetAddRequest {
-        pendingWidgetAdd?.let { stale ->
+    ): PendingWidgetAddRequest? {
+        getPendingWidgetAdd()?.let { stale ->
             launcherWidgetHost.deleteAppWidgetId(stale.appWidgetId)
         }
+        val state = _uiState.value
         val existingStack = stackId?.let { id ->
-            _uiState.value.widgetStacks.firstOrNull { it.stackId == id }
+            state.widgetStacks.firstOrNull { it.stackId == id }
         }
         val promotedItem = promoteGridItemId?.let { id ->
-            _uiState.value.homeGridItems.firstOrNull { it.id == id }
+            state.homeGridItems.firstOrNull { it.id == id }
+        }
+        val resolvedPageId = resolveTargetWidgetHubPageId(
+            candidatePageId = existingStack?.pageId ?: promotedItem?.pageId ?: pageId,
+            themeConfig = state.themeConfig,
+            isExpandedLayout = state.isExpandedLayout,
+        )
+        if (resolvedPageId == null) {
+            persistPendingWidgetAdd(null, isPickerOpen = false)
+            postStatus("No Home page available for widgets")
+            return null
         }
         val appWidgetId = launcherWidgetHost.allocateAppWidgetId()
         val request = PendingWidgetAddRequest(
             stackId = existingStack?.stackId,
             promoteGridItemId = promotedItem?.id,
-            pageId = existingStack?.pageId
-                ?: promotedItem?.pageId
-                ?: pageId.trim().ifEmpty { LauncherTheme.MAIN_HUB_PAGE_ID },
+            pageId = resolvedPageId,
             displayTarget = existingStack?.displayTarget ?: promotedItem?.displayTarget ?: WidgetDisplayTarget.BOTH,
             preferredCellX = preferredCellX,
             preferredCellY = preferredCellY,
@@ -2252,7 +2311,7 @@ class LauncherViewModel @Inject constructor(
             spanY = promotedItem?.spanY ?: 2,
             appWidgetId = appWidgetId,
         )
-        pendingWidgetAdd = request
+        persistPendingWidgetAdd(request, isPickerOpen = true)
         _uiState.update {
             it.copy(
                 widgetContextMenuGridItemId = null,
@@ -2261,13 +2320,14 @@ class LauncherViewModel @Inject constructor(
                 resizingGridItemId = null,
                 movingGridItemId = null,
                 isWidgetPickerOpen = true,
+                pendingAddPageId = resolvedPageId,
             )
         }
         return request
     }
 
     fun onSelectWidgetProvider(info: AppWidgetProviderInfo): PendingWidgetAddRequest? {
-        val pending = pendingWidgetAdd ?: return null
+        val pending = getPendingWidgetAdd() ?: return null
         val state = _uiState.value
         val spec = gridSpecForPage(pending.pageId, state)
         val (cellWidthPx, cellHeightPx) = launcherWidgetHost.getDefaultCellSizePx()
@@ -2282,42 +2342,76 @@ class LauncherViewModel @Inject constructor(
             spanX = bounds.defaultSpanX,
             spanY = bounds.defaultSpanY,
         )
-        pendingWidgetAdd = updated
-        _uiState.update { it.copy(isWidgetPickerOpen = false) }
+        persistPendingWidgetAdd(updated, isPickerOpen = false)
+        _uiState.update {
+            it.copy(
+                isWidgetPickerOpen = false,
+                pendingAddPageId = updated.pageId,
+            )
+        }
         return updated
     }
 
-    fun getPendingWidgetAdd(): PendingWidgetAddRequest? = pendingWidgetAdd
+    fun getPendingWidgetAdd(): PendingWidgetAddRequest? =
+        pendingWidgetAdd ?: restorePendingWidgetAddFromSavedState()?.also { pendingWidgetAdd = it }
 
     fun onWidgetAddCancelled(appWidgetId: Int? = null) {
-        val pending = pendingWidgetAdd
+        val pending = getPendingWidgetAdd()
         val idToDelete = appWidgetId ?: pending?.appWidgetId
-        if (idToDelete != null) {
+        if (idToDelete != null && idToDelete != AppWidgetManager.INVALID_APPWIDGET_ID) {
             launcherWidgetHost.deleteAppWidgetId(idToDelete)
         }
-        if (pending != null && (appWidgetId == null || pending.appWidgetId == appWidgetId)) {
-            pendingWidgetAdd = null
+        if (appWidgetId == null || pending == null || pending.appWidgetId == appWidgetId) {
+            persistPendingWidgetAdd(null, isPickerOpen = false)
+            _uiState.update {
+                it.copy(
+                    isWidgetPickerOpen = false,
+                    pendingAddPageId = null,
+                )
+            }
+        } else {
+            savedStateHandle[KEY_IS_WIDGET_PICKER_OPEN] = false
+            _uiState.update { it.copy(isWidgetPickerOpen = false) }
         }
-        _uiState.update { it.copy(isWidgetPickerOpen = false) }
     }
 
     fun onWidgetAddCompleted(appWidgetId: Int) {
-        val pending = pendingWidgetAdd
+        val pending = getPendingWidgetAdd()
         val resolvedStackId = pending?.stackId
         val resolvedPromoteId = pending?.promoteGridItemId
-        val resolvedPageId = pending?.pageId
-            ?: _uiState.value.activeTheme.primaryHubPageId
-            ?: LauncherTheme.MAIN_HUB_PAGE_ID
+        val savedPageId = pending?.pageId ?: savedStateHandle.get<String>(KEY_PENDING_ADD_PAGE_ID)
         val resolvedDisplayTarget = pending?.displayTarget ?: WidgetDisplayTarget.BOTH
         val resolvedSpanX = pending?.spanX ?: 2
         val resolvedSpanY = pending?.spanY ?: 2
         val resolvedPreferredX = pending?.preferredCellX
         val resolvedPreferredY = pending?.preferredCellY
-        pendingWidgetAdd = null
-        _uiState.update { it.copy(isWidgetPickerOpen = false) }
+        persistPendingWidgetAdd(null, isPickerOpen = false)
+        _uiState.update {
+            it.copy(
+                isWidgetPickerOpen = false,
+                pendingAddPageId = null,
+            )
+        }
 
-        val spec = gridSpecForPage(resolvedPageId, _uiState.value)
         viewModelScope.launch {
+            val config = if (hasLoadedThemeConfig) {
+                _uiState.value.themeConfig
+            } else {
+                themeRepository.themeConfig.first()
+            }
+            val isExpanded = _uiState.value.isExpandedLayout
+            val resolvedPageId = resolveTargetWidgetHubPageId(savedPageId, config, isExpanded)
+            if (resolvedPageId == null) {
+                launcherWidgetHost.deleteAppWidgetId(appWidgetId)
+                postStatus("No Home page available for widgets")
+                return@launch
+            }
+            val activeTheme = config.themeFor(isExpanded)
+            val spec = HomeGridSpec.forPage(
+                isMainHub = resolvedPageId == activeTheme.primaryHubPageId,
+                isWideLayout = isExpanded,
+                density = activeTheme.homeGridDensity,
+            )
             when {
                 resolvedPromoteId != null -> {
                     homeGridRepository.promoteWidgetToStack(
@@ -2337,6 +2431,7 @@ class LauncherViewModel @Inject constructor(
                         columns = spec.columns,
                         baseRows = spec.rows,
                     )
+                    postStatus("Added widget to ${activeTheme.displayTitleForPageId(resolvedPageId)}")
                 }
 
                 else -> {
@@ -2351,6 +2446,7 @@ class LauncherViewModel @Inject constructor(
                         baseRows = spec.rows,
                         displayTarget = resolvedDisplayTarget,
                     )
+                    postStatus("Added widget to ${activeTheme.displayTitleForPageId(resolvedPageId)}")
                 }
             }
         }
@@ -2396,12 +2492,15 @@ class LauncherViewModel @Inject constructor(
     }
 
     fun onUpdateWidgetStackPageId(stackId: String, pageId: String) {
-        val gridItem = _uiState.value.homeGridItems.firstOrNull { it.packageOrStackId == stackId }
+        val state = _uiState.value
+        val resolvedPageId = resolveTargetWidgetHubPageId(pageId, state.themeConfig, state.isExpandedLayout)
+            ?: return
+        val gridItem = state.homeGridItems.firstOrNull { it.packageOrStackId == stackId }
         if (gridItem != null) {
-            onMoveHomeGridItemToPage(gridItem.id, pageId)
+            onMoveHomeGridItemToPage(gridItem.id, resolvedPageId)
         } else {
             viewModelScope.launch {
-                widgetStackRepository.updateStackPageId(stackId, pageId)
+                widgetStackRepository.updateStackPageId(stackId, resolvedPageId)
             }
         }
     }
@@ -2482,7 +2581,95 @@ class LauncherViewModel @Inject constructor(
         _uiState.update { it.copy(statusMessage = message) }
     }
 
+    private fun resolveTargetWidgetHubPageId(
+        candidatePageId: String?,
+        themeConfig: LauncherThemeConfig = _uiState.value.themeConfig,
+        isExpandedLayout: Boolean = _uiState.value.isExpandedLayout,
+    ): String? {
+        val activeTheme = themeConfig.themeFor(isExpandedLayout)
+        val activeHubs = activeTheme.widgetHubPages
+        val trimmed = candidatePageId?.trim()?.takeIf { it.isNotEmpty() }
+        if (trimmed != null) {
+            if (activeHubs.any { it.pageId == trimmed }) {
+                return trimmed
+            }
+            if (themeConfig.independentCoverAndInnerLayouts) {
+                val existsInAnyLayout = themeConfig.compactTheme.widgetHubPages.any { it.pageId == trimmed } ||
+                    themeConfig.expandedTheme.widgetHubPages.any { it.pageId == trimmed }
+                if (existsInAnyLayout) {
+                    return trimmed
+                }
+            }
+        }
+        return activeTheme.primaryHubPageId?.takeIf { primary -> activeHubs.any { it.pageId == primary } }
+            ?: activeHubs.firstOrNull()?.pageId
+    }
+
+    private fun persistPendingWidgetAdd(
+        request: PendingWidgetAddRequest?,
+        isPickerOpen: Boolean,
+    ) {
+        pendingWidgetAdd = request
+        savedStateHandle[KEY_IS_WIDGET_PICKER_OPEN] = isPickerOpen && request != null
+        if (request == null) {
+            savedStateHandle.remove<String>(KEY_PENDING_ADD_PAGE_ID)
+            savedStateHandle.remove<String>(KEY_PENDING_WIDGET_STACK_ID)
+            savedStateHandle.remove<String>(KEY_PENDING_WIDGET_PROMOTE_ID)
+            savedStateHandle.remove<String>(KEY_PENDING_WIDGET_PAGE_ID)
+            savedStateHandle.remove<String>(KEY_PENDING_WIDGET_DISPLAY_TARGET)
+            savedStateHandle.remove<Int>(KEY_PENDING_WIDGET_CELL_X)
+            savedStateHandle.remove<Int>(KEY_PENDING_WIDGET_CELL_Y)
+            savedStateHandle.remove<Int>(KEY_PENDING_WIDGET_SPAN_X)
+            savedStateHandle.remove<Int>(KEY_PENDING_WIDGET_SPAN_Y)
+            savedStateHandle.remove<Int>(KEY_PENDING_WIDGET_APP_WIDGET_ID)
+        } else {
+            savedStateHandle[KEY_PENDING_ADD_PAGE_ID] = request.pageId
+            savedStateHandle[KEY_PENDING_WIDGET_STACK_ID] = request.stackId
+            savedStateHandle[KEY_PENDING_WIDGET_PROMOTE_ID] = request.promoteGridItemId
+            savedStateHandle[KEY_PENDING_WIDGET_PAGE_ID] = request.pageId
+            savedStateHandle[KEY_PENDING_WIDGET_DISPLAY_TARGET] = request.displayTarget.name
+            savedStateHandle[KEY_PENDING_WIDGET_CELL_X] = request.preferredCellX
+            savedStateHandle[KEY_PENDING_WIDGET_CELL_Y] = request.preferredCellY
+            savedStateHandle[KEY_PENDING_WIDGET_SPAN_X] = request.spanX
+            savedStateHandle[KEY_PENDING_WIDGET_SPAN_Y] = request.spanY
+            savedStateHandle[KEY_PENDING_WIDGET_APP_WIDGET_ID] = request.appWidgetId
+        }
+    }
+
+    private fun restorePendingWidgetAddFromSavedState(): PendingWidgetAddRequest? {
+        val appWidgetId = savedStateHandle.get<Int>(KEY_PENDING_WIDGET_APP_WIDGET_ID) ?: return null
+        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return null
+        val pageId = savedStateHandle.get<String>(KEY_PENDING_WIDGET_PAGE_ID)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: savedStateHandle.get<String>(KEY_PENDING_ADD_PAGE_ID)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val targetName = savedStateHandle.get<String>(KEY_PENDING_WIDGET_DISPLAY_TARGET)
+        val displayTarget = WidgetDisplayTarget.entries.firstOrNull { it.name == targetName }
+            ?: WidgetDisplayTarget.BOTH
+        return PendingWidgetAddRequest(
+            stackId = savedStateHandle.get<String>(KEY_PENDING_WIDGET_STACK_ID),
+            promoteGridItemId = savedStateHandle.get<String>(KEY_PENDING_WIDGET_PROMOTE_ID),
+            pageId = pageId,
+            displayTarget = displayTarget,
+            preferredCellX = savedStateHandle.get<Int>(KEY_PENDING_WIDGET_CELL_X),
+            preferredCellY = savedStateHandle.get<Int>(KEY_PENDING_WIDGET_CELL_Y),
+            spanX = (savedStateHandle.get<Int>(KEY_PENDING_WIDGET_SPAN_X) ?: 2).coerceAtLeast(1),
+            spanY = (savedStateHandle.get<Int>(KEY_PENDING_WIDGET_SPAN_Y) ?: 2).coerceAtLeast(1),
+            appWidgetId = appWidgetId,
+        )
+    }
+
     private companion object {
         const val DEFAULT_FAVORITES_COUNT = 6
+        const val KEY_PENDING_ADD_PAGE_ID = "pending_add_page_id"
+        const val KEY_PENDING_WIDGET_STACK_ID = "pending_widget_stack_id"
+        const val KEY_PENDING_WIDGET_PROMOTE_ID = "pending_widget_promote_id"
+        const val KEY_PENDING_WIDGET_PAGE_ID = "pending_widget_page_id"
+        const val KEY_PENDING_WIDGET_DISPLAY_TARGET = "pending_widget_display_target"
+        const val KEY_PENDING_WIDGET_CELL_X = "pending_widget_cell_x"
+        const val KEY_PENDING_WIDGET_CELL_Y = "pending_widget_cell_y"
+        const val KEY_PENDING_WIDGET_SPAN_X = "pending_widget_span_x"
+        const val KEY_PENDING_WIDGET_SPAN_Y = "pending_widget_span_y"
+        const val KEY_PENDING_WIDGET_APP_WIDGET_ID = "pending_widget_app_widget_id"
+        const val KEY_IS_WIDGET_PICKER_OPEN = "is_widget_picker_open"
     }
 }

@@ -260,10 +260,10 @@ data class LauncherTheme(
         }
 
     val appListPageIndex: Int
-        get() = pages.indexOfFirst { it.pageType == LauncherPageType.APP_LIST }.coerceAtLeast(0)
+        get() = if (pages.isEmpty()) 0 else pages.indexOfFirst { it.pageType == LauncherPageType.APP_LIST }.coerceIn(0, pages.lastIndex)
 
     val homePageIndex: Int
-        get() = pages.indexOfFirst { it.pageId == homePageId }.coerceAtLeast(0)
+        get() = if (pages.isEmpty()) 0 else pages.indexOfFirst { it.pageId == homePageId }.coerceIn(0, pages.lastIndex)
 
     val primaryHubPageId: String?
         get() = pages.firstOrNull {
@@ -301,7 +301,9 @@ data class LauncherTheme(
     }
 
     fun displayTitleForPageId(pageId: String): String {
-        val page = pages.firstOrNull { it.pageId == pageId } ?: return "Page 1"
+        val page = pages.firstOrNull { it.pageId == pageId }
+            ?: pages.firstOrNull { it.pageType == LauncherPageType.WIDGET_HUB }
+            ?: return "Page 1"
         return displayTitleFor(page)
     }
 

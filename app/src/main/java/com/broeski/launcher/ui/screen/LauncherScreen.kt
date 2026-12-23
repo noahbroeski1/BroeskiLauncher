@@ -1,6 +1,7 @@
 package com.broeski.launcher.ui.screen
 
 import android.net.Uri
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -98,6 +100,7 @@ import com.broeski.launcher.data.model.HomeGridDensity
 import com.broeski.launcher.data.model.HomeGridItemType
 import com.broeski.launcher.data.model.HomeGridItemUi
 import com.broeski.launcher.data.model.HomeGridLayoutEngine
+import com.broeski.launcher.data.model.LauncherPage
 import com.broeski.launcher.data.model.LauncherPageType
 import com.broeski.launcher.data.model.WidgetDisplayTarget
 import com.broeski.launcher.system.LauncherWidgetHost
@@ -132,8 +135,12 @@ import com.broeski.launcher.ui.components.swipeDownNotificationGesture
 import com.broeski.launcher.ui.theme.rememberIsLightWallpaper
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun LauncherScreen(
@@ -175,6 +182,7 @@ fun LauncherScreen(
     onTurnOffPromoChannel: (PromoOffenderItem) -> Unit,
     onKeepPromoChannel: (PromoOffenderItem) -> Unit,
     onAddWidget: (stackId: String?, pageId: String, promoteGridItemId: String?) -> Unit,
+    onSetPendingAddPageId: (String?) -> Unit,
     onOpenWidgetContextMenu: (gridItemId: String) -> Unit,
     onDismissWidgetContextMenu: () -> Unit,
     onOpenFolderContextMenu: (gridItemId: String) -> Unit,
@@ -257,8 +265,9 @@ fun LauncherScreen(
     var editingFolder by remember { mutableStateOf<DrawerFolderUi?>(null) }
     var isCustomOrderDialogOpen by remember { mutableStateOf(false) }
     var gridItemForMovePage by remember { mutableStateOf<HomeGridItemUi?>(null) }
-    var homeActionMenuPageId by remember { mutableStateOf<String?>(null) }
-    var appPickerTargetPageId by remember { mutableStateOf<String?>(null) }
+    var homeActionMenuPageId by rememberSaveable { mutableStateOf<String?>(null) }
+    var appPickerTargetPageId by rememberSaveable { mutableStateOf<String?>(null) }
+    var activePagerSettleCallback by remember { mutableStateOf<(() -> Unit)?>(null) }
     var searchFocusNonce by remember { mutableIntStateOf(0) }
 
     var draggedApp by remember { mutableStateOf<AppInfo?>(null) }
@@ -332,13 +341,34 @@ fun LauncherScreen(
 
     LaunchedEffect(uiState.homeResetNonce) {
         if (uiState.homeResetNonce > 0) {
-            homeActionMenuPageId = null
-            appPickerTargetPageId = null
+            if (homeActionMenuPageId != null || appPickerTargetPageId != null) {
+                homeActionMenuPageId = null
+                appPickerTargetPageId = null
+                onSetPendingAddPageId(null)
+            }
             activeGridDrag = null
             armedGridItemId = null
             activeFolderExtractDrag = null
             openHomeFolderGridItemId = null
             renamingHomeFolder = null
+            activePagerSettleCallback?.invoke()
+        }
+    }
+
+    LaunchedEffect(uiState.isThemeLoaded, widgetHubPages) {
+        val validIds = widgetHubPages.mapTo(mutableSetOf()) { it.pageId }
+        gridMetricsByPage.keys.retainAll(validIds)
+        if (uiState.isThemeLoaded) {
+            val currentMenuPageId = homeActionMenuPageId
+            if (currentMenuPageId != null && currentMenuPageId !in validIds) {
+                homeActionMenuPageId = null
+                onSetPendingAddPageId(null)
+            }
+            val currentPickerPageId = appPickerTargetPageId
+            if (currentPickerPageId != null && currentPickerPageId !in validIds) {
+                appPickerTargetPageId = null
+                onSetPendingAddPageId(null)
+            }
         }
     }
 
@@ -374,9 +404,14 @@ fun LauncherScreen(
     }
 
     fun openHomeSpaceMenu(pageId: String) {
-        if (isGlobalGestureBlocked) return
+        if (currentIsGlobalGestureBlocked) return
+        val validPageId = widgetHubPages.firstOrNull { it.pageId == pageId }?.pageId
+            ?: activeTheme.primaryHubPageId
+            ?: widgetHubPages.firstOrNull()?.pageId
+            ?: return
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        homeActionMenuPageId = pageId
+        onSetPendingAddPageId(validPageId)
+        homeActionMenuPageId = validPageId
     }
 
     fun openHomeFolderFromBounds(item: HomeGridItemUi, bounds: Rect) {
@@ -391,6 +426,7 @@ fun LauncherScreen(
 
     fun computeDropCell(pageId: String, rootPos: Offset): Pair<Int, Int>? {
         val metrics = gridMetricsByPage[pageId] ?: return null
+        if (metrics.cellWidthPx <= 0f || metrics.cellHeightPx <= 0f) return null
         if (!metrics.boundsInRoot.contains(rootPos)) return null
         val relX = rootPos.x - metrics.boundsInRoot.left
         val relY = rootPos.y - metrics.boundsInRoot.top
@@ -490,21 +526,33 @@ fun LauncherScreen(
     }
 
     fun handleDirectDragCancel() {
-        activeGridDrag = null
-        armedGridItemId = null
-        activeEdgeGlowZone = 0
-        lastHapticSnapKey = null
-        confirmedMergeTargetKey = null
+        try {
+            // Ensure drag cancellation always exits cleanly.
+        } finally {
+            activeGridDrag = null
+            armedGridItemId = null
+            activeEdgeGlowZone = 0
+            lastHapticSnapKey = null
+            confirmedMergeTargetKey = null
+            activePagerSettleCallback?.invoke()
+        }
     }
 
     fun commitGridDragEnd(targetPageId: String?) {
-        val drag = activeGridDrag ?: return
-        val preview = targetPageId?.let { computeGridDropPreview(drag, it) }
-        activeGridDrag = null
-        armedGridItemId = null
-        activeEdgeGlowZone = 0
-        lastHapticSnapKey = null
-        confirmedMergeTargetKey = null
+        val drag = activeGridDrag ?: run {
+            activePagerSettleCallback?.invoke()
+            return
+        }
+        val preview = try {
+            targetPageId?.let { computeGridDropPreview(drag, it) }
+        } finally {
+            activeGridDrag = null
+            armedGridItemId = null
+            activeEdgeGlowZone = 0
+            lastHapticSnapKey = null
+            confirmedMergeTargetKey = null
+            activePagerSettleCallback?.invoke()
+        }
         if (preview == null) return
 
         when (preview.status) {
@@ -653,11 +701,36 @@ fun LauncherScreen(
                     ?: widgetHubPages.indexOfFirst { it.pageId == primaryHubPageId }
                         .takeIf { it >= 0 }
                     ?: 0
+                val safeInitialExpandedIndex = if (widgetHubPages.isNotEmpty()) {
+                    expandedHomePageIndex.coerceIn(0, widgetHubPages.lastIndex)
+                } else {
+                    0
+                }
                 val pagerState = rememberPagerState(
-                    initialPage = expandedHomePageIndex,
+                    initialPage = safeInitialExpandedIndex,
                     pageCount = { widgetHubPages.size },
                 )
+                val currentExpandedHubPages by rememberUpdatedState(widgetHubPages)
+                val currentExpandedHomePageIndex by rememberUpdatedState(expandedHomePageIndex)
+                val pagerAutoScrollController = remember(pagerState, coroutineScope) {
+                    PagerDragAutoScrollController(
+                        pagerState = pagerState,
+                        coroutineScope = coroutineScope,
+                        pageCountProvider = { currentExpandedHubPages.size },
+                    )
+                }
+                SideEffect {
+                    activePagerSettleCallback = { pagerAutoScrollController.settleAfterDragRelease() }
+                }
+                var wasExpandedGestureBlocked by remember { mutableStateOf(isGlobalGestureBlocked) }
+                LaunchedEffect(isGlobalGestureBlocked) {
+                    if (wasExpandedGestureBlocked && !isGlobalGestureBlocked) {
+                        pagerAutoScrollController.settleAfterDragRelease()
+                    }
+                    wasExpandedGestureBlocked = isGlobalGestureBlocked
+                }
                 var hasAppliedInitialHomePage by rememberSaveable { mutableStateOf(false) }
+                var lastHandledExpandedResetNonce by rememberSaveable { mutableIntStateOf(uiState.homeResetNonce) }
                 val activeHubPage = widgetHubPages.getOrNull(
                     pagerState.currentPage.coerceIn(0, (widgetHubPages.size - 1).coerceAtLeast(0)),
                 )
@@ -736,40 +809,48 @@ fun LauncherScreen(
                 }
 
                 // Discrete edge-dwell paging for dragging grid items or App List apps across WIDGET_HUB pages (Expanded)
-                val expandedEdgeZone = when {
-                    activeGridDrag != null -> {
-                        val drag = activeGridDrag!!
-                        when {
-                            pagerBoundsInRoot.width > 0f && drag.currentRootPosition.x <= pagerBoundsInRoot.left + edgeDwellPx -> -1
-                            pagerBoundsInRoot.width > 0f && drag.currentRootPosition.x >= pagerBoundsInRoot.right - edgeDwellPx -> 1
-                            else -> 0
+                val expandedEdgeZone = run {
+                    val drag = activeGridDrag
+                    when {
+                        drag != null && widgetHubPages.size > 1 -> {
+                            when {
+                                pagerBoundsInRoot.width > 0f && drag.currentRootPosition.x <= pagerBoundsInRoot.left + edgeDwellPx -> -1
+                                pagerBoundsInRoot.width > 0f && drag.currentRootPosition.x >= pagerBoundsInRoot.right - edgeDwellPx -> 1
+                                else -> 0
+                            }
                         }
-                    }
 
-                    isExternalDragActive && widgetHubPages.size > 1 -> {
-                        val pos = dragRootPosition
-                        when {
-                            pagerBoundsInRoot.width > 0f && pos.x <= pagerBoundsInRoot.left + edgeDwellPx -> -1
-                            pagerBoundsInRoot.width > 0f &&
-                                pos.x in (pagerBoundsInRoot.right - edgeDwellPx)..pagerBoundsInRoot.right -> 1
-                            else -> 0
+                        isExternalDragActive && widgetHubPages.size > 1 -> {
+                            val pos = dragRootPosition
+                            when {
+                                pagerBoundsInRoot.width > 0f && pos.x <= pagerBoundsInRoot.left + edgeDwellPx -> -1
+                                pagerBoundsInRoot.width > 0f &&
+                                    pos.x in (pagerBoundsInRoot.right - edgeDwellPx)..pagerBoundsInRoot.right -> 1
+                                else -> 0
+                            }
                         }
-                    }
 
-                    else -> 0
+                        else -> 0
+                    }
                 }
-                LaunchedEffect(activeGridDrag != null, isExternalDragActive, expandedEdgeZone, pagerState.currentPage, widgetHubPages) {
+                LaunchedEffect(
+                    activeGridDrag != null,
+                    isExternalDragActive,
+                    expandedEdgeZone,
+                    pagerAutoScrollController.isAutoScrollingPage,
+                ) {
                     val isDraggingAny = activeGridDrag != null || isExternalDragActive
-                    if (!isDraggingAny || expandedEdgeZone == 0) {
+                    if (!isDraggingAny || expandedEdgeZone == 0 || pagerAutoScrollController.isAutoScrollingPage) {
                         activeEdgeGlowZone = 0
                         activeExternalEdgeZone = 0
                         return@LaunchedEffect
                     }
-                    val targetIdx = if (expandedEdgeZone < 0) {
-                        (pagerState.currentPage - 1).takeIf { it >= 0 }
-                    } else {
-                        (pagerState.currentPage + 1).takeIf { it <= widgetHubPages.lastIndex }
-                    }
+                    val livePages = currentExpandedHubPages
+                    val targetIdx = findAdjacentHubIndex(
+                        pages = livePages,
+                        currentPageIndex = pagerState.currentPage,
+                        direction = expandedEdgeZone,
+                    )
                     if (targetIdx == null) {
                         activeEdgeGlowZone = 0
                         activeExternalEdgeZone = 0
@@ -780,10 +861,17 @@ fun LauncherScreen(
                     } else {
                         activeExternalEdgeZone = expandedEdgeZone
                     }
-                    delay(500L)
+                    val dwellMs = maxOf(500L, pagerAutoScrollController.remainingCooldownMs())
+                    delay(dwellMs)
                     if (activeGridDrag != null || draggedApp != null) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        pagerState.animateScrollToPage(targetIdx)
+                        val refreshedTargetIdx = findAdjacentHubIndex(
+                            pages = currentExpandedHubPages,
+                            currentPageIndex = pagerState.currentPage,
+                            direction = expandedEdgeZone,
+                        ) ?: return@LaunchedEffect
+                        pagerAutoScrollController.requestAutoScrollToPage(refreshedTargetIdx) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
                     }
                 }
 
@@ -797,18 +885,18 @@ fun LauncherScreen(
                     if (uiState.isThemeLoaded && !hasAppliedInitialHomePage) {
                         hasAppliedInitialHomePage = true
                         if (widgetHubPages.isNotEmpty() && pagerState.currentPage != expandedHomePageIndex) {
-                            pagerState.animateScrollToPage(expandedHomePageIndex)
+                            pagerAutoScrollController.safeAnimateScrollToPage(expandedHomePageIndex)
                         }
                     }
                 }
 
-                LaunchedEffect(uiState.homeResetNonce, expandedHomePageIndex, widgetHubPages.size) {
-                    if (
-                        uiState.homeResetNonce > 0 &&
-                        widgetHubPages.isNotEmpty() &&
-                        pagerState.currentPage != expandedHomePageIndex
-                    ) {
-                        pagerState.animateScrollToPage(expandedHomePageIndex)
+                LaunchedEffect(uiState.homeResetNonce) {
+                    if (uiState.homeResetNonce > lastHandledExpandedResetNonce) {
+                        lastHandledExpandedResetNonce = uiState.homeResetNonce
+                        val targetIdx = currentExpandedHomePageIndex
+                        if (currentExpandedHubPages.isNotEmpty() && pagerState.currentPage != targetIdx) {
+                            pagerAutoScrollController.safeAnimateScrollToPage(targetIdx)
+                        }
                     }
                 }
 
@@ -816,7 +904,10 @@ fun LauncherScreen(
                     focusManager.clearFocus()
                     keyboardController?.hide()
                     when {
-                        activeFolderExtractDrag != null -> activeFolderExtractDrag = null
+                        activeFolderExtractDrag != null -> {
+                            activeFolderExtractDrag = null
+                            pagerAutoScrollController.settleAfterDragRelease()
+                        }
                         openHomeFolderItem != null -> openHomeFolderGridItemId = null
                         activeGridDrag != null -> handleDirectDragCancel()
                         armedGridItemId != null -> armedGridItemId = null
@@ -825,7 +916,7 @@ fun LauncherScreen(
                         uiState.isSearching -> onClearSearch()
                         widgetHubPages.isNotEmpty() &&
                             (pagerState.currentPage != expandedHomePageIndex || pagerState.targetPage != expandedHomePageIndex) -> {
-                            coroutineScope.launch { pagerState.animateScrollToPage(expandedHomePageIndex) }
+                            coroutineScope.launch { pagerAutoScrollController.safeAnimateScrollToPage(expandedHomePageIndex) }
                         }
                     }
                 }
@@ -839,7 +930,7 @@ fun LauncherScreen(
                         ) {
                             HorizontalPager(
                                 state = pagerState,
-                                key = { pageIndex -> widgetHubPages[pageIndex].pageId },
+                                key = { pageIndex -> widgetHubPages.getOrNull(pageIndex)?.pageId ?: "hub_$pageIndex" },
                                 userScrollEnabled = !isGlobalGestureBlocked,
                                 beyondViewportPageCount = if (isGridDragOrMoveActive) {
                                     maxOf(1, widgetHubPages.size)
@@ -853,7 +944,7 @@ fun LauncherScreen(
                                         pagerBoundsInRoot = coords.boundsInRoot()
                                     },
                             ) { pageIndex ->
-                                val page = widgetHubPages[pageIndex]
+                                val page = widgetHubPages.getOrNull(pageIndex) ?: return@HorizontalPager
                                 val pageItems = uiState.activeHomeGridItems.filter {
                                     it.pageId == page.pageId
                                 }
@@ -887,6 +978,9 @@ fun LauncherScreen(
                                         onGridMetricsChanged = { metrics ->
                                             gridMetricsByPage[metrics.pageId] = metrics
                                         },
+                                        onGridMetricsRemoved = { removedPageId ->
+                                            gridMetricsByPage.remove(removedPageId)
+                                        },
                                         onItemLongPressArmedChanged = { armedGridItemId = it },
                                         onLaunchApp = onLaunchApp,
                                         onOpenHomeFolder = ::openHomeFolderFromBounds,
@@ -897,7 +991,13 @@ fun LauncherScreen(
                                         onOpenFolderContextMenu = { item -> onOpenFolderContextMenu(item.id) },
                                         onDirectDragStart = ::handleDirectDragStart,
                                         onDirectDragMove = ::handleDirectDragMove,
-                                        onDirectDragEnd = { commitGridDragEnd(activeHubPage?.pageId) },
+                                        onDirectDragEnd = {
+                                            val livePages = currentExpandedHubPages
+                                            val resolvedIdx = (pagerAutoScrollController.activeTargetPageIndex ?: pagerState.currentPage)
+                                                .coerceIn(0, (livePages.size - 1).coerceAtLeast(0))
+                                            val targetId = livePages.getOrNull(resolvedIdx)?.pageId ?: activeHubPage?.pageId
+                                            commitGridDragEnd(targetId)
+                                        },
                                         onDirectDragCancel = ::handleDirectDragCancel,
                                         onMoveModeTapCell = { cx, cy -> handleMoveModeTapCell(page.pageId, cx, cy) },
                                         onResizeItem = onResizeHomeGridItem,
@@ -939,6 +1039,9 @@ fun LauncherScreen(
                                         onGridMetricsChanged = { metrics ->
                                             gridMetricsByPage[metrics.pageId] = metrics
                                         },
+                                        onGridMetricsRemoved = { removedPageId ->
+                                            gridMetricsByPage.remove(removedPageId)
+                                        },
                                         onItemLongPressArmedChanged = { armedGridItemId = it },
                                         onLaunchApp = onLaunchApp,
                                         onOpenHomeFolder = ::openHomeFolderFromBounds,
@@ -949,7 +1052,13 @@ fun LauncherScreen(
                                         onOpenFolderContextMenu = { item -> onOpenFolderContextMenu(item.id) },
                                         onDirectDragStart = ::handleDirectDragStart,
                                         onDirectDragMove = ::handleDirectDragMove,
-                                        onDirectDragEnd = { commitGridDragEnd(activeHubPage?.pageId) },
+                                        onDirectDragEnd = {
+                                            val livePages = currentExpandedHubPages
+                                            val resolvedIdx = (pagerAutoScrollController.activeTargetPageIndex ?: pagerState.currentPage)
+                                                .coerceIn(0, (livePages.size - 1).coerceAtLeast(0))
+                                            val targetId = livePages.getOrNull(resolvedIdx)?.pageId ?: activeHubPage?.pageId
+                                            commitGridDragEnd(targetId)
+                                        },
                                         onDirectDragCancel = ::handleDirectDragCancel,
                                         onMoveModeTapCell = { cx, cy -> handleMoveModeTapCell(page.pageId, cx, cy) },
                                         onResizeItem = onResizeHomeGridItem,
@@ -970,7 +1079,7 @@ fun LauncherScreen(
                                     applyNavigationBarsPadding = !showExpandedDock,
                                     swipeDownEnabled = !isGlobalGestureBlocked,
                                     onSelectPage = { target ->
-                                        coroutineScope.launch { pagerState.animateScrollToPage(target) }
+                                        coroutineScope.launch { pagerAutoScrollController.safeAnimateScrollToPage(target) }
                                     },
                                     onSwipeDown = onExpandNotificationShade,
                                 )
@@ -1051,30 +1160,42 @@ fun LauncherScreen(
                             dragRootPosition = rootPos
                         },
                         onAppDragEnd = {
-                            val app = draggedApp
-                            val targetPageId = activeHubPage?.pageId
-                            val dropCell = if (app != null && targetPageId != null) {
-                                computeDropCell(targetPageId, dragRootPosition)
-                            } else {
-                                null
-                            }
-                            when {
-                                app == null -> Unit
-                                isHoveringQuickFolderDrop -> appForQuickFolderSheet = app
-                                hoveredDrawerFolderId != null -> onMoveAppToFolder(app, hoveredDrawerFolderId)
-                                hoveredHomeFolderItem?.homeFolder != null -> {
-                                    onAddAppToHomeFolder(app, hoveredHomeFolderItem.homeFolder.folderId)
+                            try {
+                                val app = draggedApp
+                                val livePages = currentExpandedHubPages
+                                val resolvedIdx = (pagerAutoScrollController.activeTargetPageIndex ?: pagerState.currentPage)
+                                    .coerceIn(0, (livePages.size - 1).coerceAtLeast(0))
+                                val targetPageId = livePages.getOrNull(resolvedIdx)?.pageId ?: activeHubPage?.pageId
+                                val dropCell = if (app != null && targetPageId != null) {
+                                    computeDropCell(targetPageId, dragRootPosition)
+                                } else {
+                                    null
                                 }
-                                targetPageId != null && dropCell != null -> {
-                                    onAddAppToHomePage(app, targetPageId, dropCell.first, dropCell.second)
+                                when {
+                                    app == null -> Unit
+                                    isHoveringQuickFolderDrop -> appForQuickFolderSheet = app
+                                    hoveredDrawerFolderId != null -> onMoveAppToFolder(app, hoveredDrawerFolderId)
+                                    hoveredHomeFolderItem?.homeFolder != null -> {
+                                        onAddAppToHomeFolder(app, hoveredHomeFolderItem.homeFolder.folderId)
+                                    }
+                                    targetPageId != null && dropCell != null -> {
+                                        onAddAppToHomePage(app, targetPageId, dropCell.first, dropCell.second)
+                                    }
                                 }
+                            } finally {
+                                draggedApp = null
+                                activeExternalEdgeZone = 0
+                                pagerAutoScrollController.settleAfterDragRelease()
                             }
-                            draggedApp = null
-                            activeExternalEdgeZone = 0
                         },
                         onAppDragCancel = {
-                            draggedApp = null
-                            activeExternalEdgeZone = 0
+                            try {
+                                // Ensure external drag cancel always restores pager state.
+                            } finally {
+                                draggedApp = null
+                                activeExternalEdgeZone = 0
+                                pagerAutoScrollController.settleAfterDragRelease()
+                            }
                         },
                         draggedApp = draggedApp,
                         hoveredDrawerFolderId = hoveredDrawerFolderId,
@@ -1103,11 +1224,36 @@ fun LauncherScreen(
                 val totalPages = pages.size
                 val appListPageIndex = activeTheme.appListPageIndex
                 val homePageIndex = activeTheme.homePageIndex
+                val safeInitialCompactIndex = if (totalPages > 0) {
+                    homePageIndex.coerceIn(0, totalPages - 1)
+                } else {
+                    0
+                }
                 val pagerState = rememberPagerState(
-                    initialPage = homePageIndex,
+                    initialPage = safeInitialCompactIndex,
                     pageCount = { totalPages },
                 )
+                val currentCompactPages by rememberUpdatedState(pages)
+                val currentCompactHomePageIndex by rememberUpdatedState(homePageIndex)
+                val pagerAutoScrollController = remember(pagerState, coroutineScope) {
+                    PagerDragAutoScrollController(
+                        pagerState = pagerState,
+                        coroutineScope = coroutineScope,
+                        pageCountProvider = { currentCompactPages.size },
+                    )
+                }
+                SideEffect {
+                    activePagerSettleCallback = { pagerAutoScrollController.settleAfterDragRelease() }
+                }
+                var wasCompactGestureBlocked by remember { mutableStateOf(isGlobalGestureBlocked) }
+                LaunchedEffect(isGlobalGestureBlocked) {
+                    if (wasCompactGestureBlocked && !isGlobalGestureBlocked) {
+                        pagerAutoScrollController.settleAfterDragRelease()
+                    }
+                    wasCompactGestureBlocked = isGlobalGestureBlocked
+                }
                 var hasAppliedInitialHomePage by rememberSaveable { mutableStateOf(false) }
+                var lastHandledCompactResetNonce by rememberSaveable { mutableIntStateOf(uiState.homeResetNonce) }
 
                 val currentPage = pages.getOrNull(pagerState.currentPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0)))
                 val hoveredDropCell = when {
@@ -1193,40 +1339,52 @@ fun LauncherScreen(
                 }
 
                 // Discrete edge-dwell paging for dragging grid items across WIDGET_HUB pages (Compact/Medium)
-                val compactEdgeZone = activeGridDrag?.let { drag ->
-                    when {
-                        pagerBoundsInRoot.width > 0f && drag.currentRootPosition.x <= pagerBoundsInRoot.left + edgeDwellPx -> -1
-                        pagerBoundsInRoot.width > 0f && drag.currentRootPosition.x >= pagerBoundsInRoot.right - edgeDwellPx -> 1
-                        else -> 0
-                    }
-                } ?: 0
-                LaunchedEffect(activeGridDrag != null, compactEdgeZone, pagerState.currentPage, pages) {
-                    if (activeGridDrag == null || compactEdgeZone == 0) {
+                val compactEdgeZone = if (pages.size > 1) {
+                    activeGridDrag?.let { drag ->
+                        when {
+                            pagerBoundsInRoot.width > 0f && drag.currentRootPosition.x <= pagerBoundsInRoot.left + edgeDwellPx -> -1
+                            pagerBoundsInRoot.width > 0f && drag.currentRootPosition.x >= pagerBoundsInRoot.right - edgeDwellPx -> 1
+                            else -> 0
+                        }
+                    } ?: 0
+                } else {
+                    0
+                }
+                LaunchedEffect(
+                    activeGridDrag != null,
+                    compactEdgeZone,
+                    pagerAutoScrollController.isAutoScrollingPage,
+                ) {
+                    if (activeGridDrag == null || compactEdgeZone == 0 || pagerAutoScrollController.isAutoScrollingPage) {
                         activeEdgeGlowZone = 0
                         return@LaunchedEffect
                     }
-                    val targetHubIdx = if (compactEdgeZone < 0) {
-                        (pagerState.currentPage - 1 downTo 0).firstOrNull { idx ->
-                            pages[idx].pageType == LauncherPageType.WIDGET_HUB
-                        }
-                    } else {
-                        (pagerState.currentPage + 1..pages.lastIndex).firstOrNull { idx ->
-                            pages[idx].pageType == LauncherPageType.WIDGET_HUB
-                        }
-                    }
+                    val targetHubIdx = findAdjacentHubIndex(
+                        pages = currentCompactPages,
+                        currentPageIndex = pagerState.currentPage,
+                        direction = compactEdgeZone,
+                    )
                     if (targetHubIdx == null) {
                         activeEdgeGlowZone = 0
                         return@LaunchedEffect
                     }
                     activeEdgeGlowZone = compactEdgeZone
-                    delay(500L)
+                    val dwellMs = maxOf(500L, pagerAutoScrollController.remainingCooldownMs())
+                    delay(dwellMs)
                     if (activeGridDrag != null) {
-                        pagerState.animateScrollToPage(targetHubIdx)
+                        val refreshedTargetIdx = findAdjacentHubIndex(
+                            pages = currentCompactPages,
+                            currentPageIndex = pagerState.currentPage,
+                            direction = compactEdgeZone,
+                        ) ?: return@LaunchedEffect
+                        pagerAutoScrollController.requestAutoScrollToPage(refreshedTargetIdx) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
                     }
                 }
 
                 // Discrete edge-dwell paging for dragging an app from App List onto Home pages / Home folders
-                val externalEdgeZone = if (isExternalDragActive) {
+                val externalEdgeZone = if (isExternalDragActive && pages.size > 1) {
                     val x = dragRootPosition.x
                     when {
                         x <= edgeHoverPx -> -1
@@ -1236,34 +1394,44 @@ fun LauncherScreen(
                 } else {
                     0
                 }
-                LaunchedEffect(isExternalDragActive, externalEdgeZone, pagerState.currentPage, pages) {
-                    if (!isExternalDragActive || externalEdgeZone == 0) {
+                LaunchedEffect(
+                    isExternalDragActive,
+                    externalEdgeZone,
+                    pagerAutoScrollController.isAutoScrollingPage,
+                ) {
+                    if (!isExternalDragActive || externalEdgeZone == 0 || pagerAutoScrollController.isAutoScrollingPage) {
                         activeExternalEdgeZone = 0
                         return@LaunchedEffect
                     }
-                    val targetIdx = if (externalEdgeZone < 0) {
-                        (pagerState.currentPage - 1 downTo 0).firstOrNull { idx ->
-                            pages[idx].pageType == LauncherPageType.WIDGET_HUB
-                        } ?: (pagerState.currentPage - 1).takeIf { it >= 0 }
-                    } else {
-                        (pagerState.currentPage + 1..pages.lastIndex).firstOrNull { idx ->
-                            pages[idx].pageType == LauncherPageType.WIDGET_HUB
-                        } ?: (pagerState.currentPage + 1).takeIf { it <= pages.lastIndex }
-                    }
+                    val initialPages = currentCompactPages
+                    val targetIdx = findAdjacentHubIndex(
+                        pages = initialPages,
+                        currentPageIndex = pagerState.currentPage,
+                        direction = externalEdgeZone,
+                        allowNonHubFallback = true,
+                    )
                     if (targetIdx == null) {
                         activeExternalEdgeZone = 0
                         return@LaunchedEffect
                     }
                     activeExternalEdgeZone = externalEdgeZone
-                    val delayMs = if (pages.getOrNull(pagerState.currentPage)?.pageType == LauncherPageType.APP_LIST) {
+                    val baseDelayMs = if (initialPages.getOrNull(pagerState.currentPage)?.pageType == LauncherPageType.APP_LIST) {
                         320L
                     } else {
                         480L
                     }
-                    delay(delayMs)
+                    val dwellMs = maxOf(baseDelayMs, pagerAutoScrollController.remainingCooldownMs())
+                    delay(dwellMs)
                     if (draggedApp != null) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        pagerState.animateScrollToPage(targetIdx)
+                        val refreshedTargetIdx = findAdjacentHubIndex(
+                            pages = currentCompactPages,
+                            currentPageIndex = pagerState.currentPage,
+                            direction = externalEdgeZone,
+                            allowNonHubFallback = true,
+                        ) ?: return@LaunchedEffect
+                        pagerAutoScrollController.requestAutoScrollToPage(refreshedTargetIdx) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
                     }
                 }
 
@@ -1277,14 +1445,18 @@ fun LauncherScreen(
                     if (uiState.isThemeLoaded && !hasAppliedInitialHomePage) {
                         hasAppliedInitialHomePage = true
                         if (totalPages > 0 && pagerState.currentPage != homePageIndex) {
-                            pagerState.animateScrollToPage(homePageIndex)
+                            pagerAutoScrollController.safeAnimateScrollToPage(homePageIndex)
                         }
                     }
                 }
 
-                LaunchedEffect(uiState.homeResetNonce, homePageIndex, totalPages) {
-                    if (uiState.homeResetNonce > 0 && totalPages > 0 && pagerState.currentPage != homePageIndex) {
-                        pagerState.animateScrollToPage(homePageIndex)
+                LaunchedEffect(uiState.homeResetNonce) {
+                    if (uiState.homeResetNonce > lastHandledCompactResetNonce) {
+                        lastHandledCompactResetNonce = uiState.homeResetNonce
+                        val targetIdx = currentCompactHomePageIndex
+                        if (currentCompactPages.isNotEmpty() && pagerState.currentPage != targetIdx) {
+                            pagerAutoScrollController.safeAnimateScrollToPage(targetIdx)
+                        }
                     }
                 }
 
@@ -1299,15 +1471,19 @@ fun LauncherScreen(
                     focusManager.clearFocus()
                     keyboardController?.hide()
                     when {
-                        activeFolderExtractDrag != null -> activeFolderExtractDrag = null
+                        activeFolderExtractDrag != null -> {
+                            activeFolderExtractDrag = null
+                            pagerAutoScrollController.settleAfterDragRelease()
+                        }
                         openHomeFolderItem != null -> openHomeFolderGridItemId = null
                         activeGridDrag != null -> handleDirectDragCancel()
                         armedGridItemId != null -> armedGridItemId = null
                         uiState.movingGridItemId != null -> onFinishMoveGridItem()
                         uiState.resizingGridItemId != null -> onFinishResizeGridItem()
                         uiState.isSearching -> onClearSearch()
-                        pagerState.currentPage != homePageIndex || pagerState.targetPage != homePageIndex -> {
-                            coroutineScope.launch { pagerState.animateScrollToPage(homePageIndex) }
+                        totalPages > 0 &&
+                            (pagerState.currentPage != homePageIndex || pagerState.targetPage != homePageIndex) -> {
+                            coroutineScope.launch { pagerAutoScrollController.safeAnimateScrollToPage(homePageIndex) }
                         }
                     }
                 }
@@ -1315,7 +1491,7 @@ fun LauncherScreen(
                 Column(modifier = Modifier.fillMaxSize()) {
                     HorizontalPager(
                         state = pagerState,
-                        key = { pageIndex -> pages[pageIndex].pageId },
+                        key = { pageIndex -> pages.getOrNull(pageIndex)?.pageId ?: "page_$pageIndex" },
                         userScrollEnabled = !isGlobalGestureBlocked,
                         beyondViewportPageCount = if (isGridDragOrMoveActive || isExternalDragActive) {
                             maxOf(1, pages.size)
@@ -1329,7 +1505,7 @@ fun LauncherScreen(
                                 pagerBoundsInRoot = coords.boundsInRoot()
                             },
                     ) { pageIndex ->
-                        val page = pages[pageIndex]
+                        val page = pages.getOrNull(pageIndex) ?: return@HorizontalPager
                         Box(
                             modifier = (if (isMedium) {
                                 Modifier
@@ -1398,6 +1574,9 @@ fun LauncherScreen(
                                             onGridMetricsChanged = { metrics ->
                                                 gridMetricsByPage[metrics.pageId] = metrics
                                             },
+                                            onGridMetricsRemoved = { removedPageId ->
+                                                gridMetricsByPage.remove(removedPageId)
+                                            },
                                             onItemLongPressArmedChanged = { armedGridItemId = it },
                                             onLaunchApp = onLaunchApp,
                                             onOpenHomeFolder = ::openHomeFolderFromBounds,
@@ -1408,7 +1587,16 @@ fun LauncherScreen(
                                             onOpenFolderContextMenu = { item -> onOpenFolderContextMenu(item.id) },
                                             onDirectDragStart = ::handleDirectDragStart,
                                             onDirectDragMove = ::handleDirectDragMove,
-                                            onDirectDragEnd = { commitGridDragEnd(currentHubPage?.pageId) },
+                                            onDirectDragEnd = {
+                                                val livePages = currentCompactPages
+                                                val resolvedIdx = (pagerAutoScrollController.activeTargetPageIndex ?: pagerState.currentPage)
+                                                    .coerceIn(0, (livePages.size - 1).coerceAtLeast(0))
+                                                val targetId = livePages.getOrNull(resolvedIdx)
+                                                    ?.takeIf { it.pageType == LauncherPageType.WIDGET_HUB }
+                                                    ?.pageId
+                                                    ?: currentHubPage?.pageId
+                                                commitGridDragEnd(targetId)
+                                            },
                                             onDirectDragCancel = ::handleDirectDragCancel,
                                             onMoveModeTapCell = { cx, cy -> handleMoveModeTapCell(page.pageId, cx, cy) },
                                             onResizeItem = onResizeHomeGridItem,
@@ -1451,6 +1639,9 @@ fun LauncherScreen(
                                             onGridMetricsChanged = { metrics ->
                                                 gridMetricsByPage[metrics.pageId] = metrics
                                             },
+                                            onGridMetricsRemoved = { removedPageId ->
+                                                gridMetricsByPage.remove(removedPageId)
+                                            },
                                             onItemLongPressArmedChanged = { armedGridItemId = it },
                                             onLaunchApp = onLaunchApp,
                                             onOpenHomeFolder = ::openHomeFolderFromBounds,
@@ -1461,7 +1652,16 @@ fun LauncherScreen(
                                             onOpenFolderContextMenu = { item -> onOpenFolderContextMenu(item.id) },
                                             onDirectDragStart = ::handleDirectDragStart,
                                             onDirectDragMove = ::handleDirectDragMove,
-                                            onDirectDragEnd = { commitGridDragEnd(currentHubPage?.pageId) },
+                                            onDirectDragEnd = {
+                                                val livePages = currentCompactPages
+                                                val resolvedIdx = (pagerAutoScrollController.activeTargetPageIndex ?: pagerState.currentPage)
+                                                    .coerceIn(0, (livePages.size - 1).coerceAtLeast(0))
+                                                val targetId = livePages.getOrNull(resolvedIdx)
+                                                    ?.takeIf { it.pageType == LauncherPageType.WIDGET_HUB }
+                                                    ?.pageId
+                                                    ?: currentHubPage?.pageId
+                                                commitGridDragEnd(targetId)
+                                            },
                                             onDirectDragCancel = ::handleDirectDragCancel,
                                             onMoveModeTapCell = { cx, cy -> handleMoveModeTapCell(page.pageId, cx, cy) },
                                             onResizeItem = onResizeHomeGridItem,
@@ -1505,36 +1705,57 @@ fun LauncherScreen(
                                             dragRootPosition = rootPos
                                         },
                                         onAppDragEnd = {
-                                            val app = draggedApp
-                                            when {
-                                                app == null -> Unit
-                                                isOnAppListPage -> {
-                                                    when {
-                                                        isHoveringQuickFolderDrop -> appForQuickFolderSheet = app
-                                                        hoveredDrawerFolderId != null -> onMoveAppToFolder(app, hoveredDrawerFolderId)
-                                                    }
-                                                }
-                                                currentHubPage != null -> {
-                                                    val dropCell = computeDropCell(currentHubPage.pageId, dragRootPosition)
-                                                    when {
-                                                        hoveredHomeFolderItem?.homeFolder != null -> {
-                                                            onAddAppToHomeFolder(app, hoveredHomeFolderItem.homeFolder.folderId)
-                                                        }
-                                                        dropCell != null -> {
-                                                            onAddAppToHomePage(app, currentHubPage.pageId, dropCell.first, dropCell.second)
-                                                        }
-                                                        else -> {
-                                                            onAddAppToHomePage(app, currentHubPage.pageId, null, null)
+                                            try {
+                                                val app = draggedApp
+                                                val livePages = currentCompactPages
+                                                val resolvedIdx = (pagerAutoScrollController.activeTargetPageIndex ?: pagerState.currentPage)
+                                                    .coerceIn(0, (livePages.size - 1).coerceAtLeast(0))
+                                                val releasePage = livePages.getOrNull(resolvedIdx)
+                                                val dropHubPage = releasePage?.takeIf { it.pageType == LauncherPageType.WIDGET_HUB }
+                                                    ?: currentHubPage
+                                                val isOnAppListAtRelease = releasePage?.pageType == LauncherPageType.APP_LIST
+                                                when {
+                                                    app == null -> Unit
+                                                    isOnAppListAtRelease -> {
+                                                        when {
+                                                            isHoveringQuickFolderDrop -> appForQuickFolderSheet = app
+                                                            hoveredDrawerFolderId != null -> onMoveAppToFolder(app, hoveredDrawerFolderId)
                                                         }
                                                     }
+                                                    dropHubPage != null -> {
+                                                        val dropCell = computeDropCell(dropHubPage.pageId, dragRootPosition)
+                                                        val releaseFolder = if (dropHubPage.pageId == currentHubPage?.pageId) {
+                                                            hoveredHomeFolderItem
+                                                        } else {
+                                                            findHoveredHomeFolder(dropHubPage.pageId, dropCell)
+                                                        }
+                                                        when {
+                                                            releaseFolder?.homeFolder != null -> {
+                                                                onAddAppToHomeFolder(app, releaseFolder.homeFolder.folderId)
+                                                            }
+                                                            dropCell != null -> {
+                                                                onAddAppToHomePage(app, dropHubPage.pageId, dropCell.first, dropCell.second)
+                                                            }
+                                                            else -> {
+                                                                onAddAppToHomePage(app, dropHubPage.pageId, null, null)
+                                                            }
+                                                        }
+                                                    }
                                                 }
+                                            } finally {
+                                                draggedApp = null
+                                                activeExternalEdgeZone = 0
+                                                pagerAutoScrollController.settleAfterDragRelease()
                                             }
-                                            draggedApp = null
-                                            activeExternalEdgeZone = 0
                                         },
                                         onAppDragCancel = {
-                                            draggedApp = null
-                                            activeExternalEdgeZone = 0
+                                            try {
+                                                // Ensure external drag cancel always restores pager state.
+                                            } finally {
+                                                draggedApp = null
+                                                activeExternalEdgeZone = 0
+                                                pagerAutoScrollController.settleAfterDragRelease()
+                                            }
                                         },
                                         draggedApp = draggedApp,
                                         hoveredDrawerFolderId = hoveredDrawerFolderId,
@@ -1567,7 +1788,7 @@ fun LauncherScreen(
                         applyNavigationBarsPadding = !showDock,
                         swipeDownEnabled = !isGlobalGestureBlocked,
                         onSelectPage = { target ->
-                            coroutineScope.launch { pagerState.animateScrollToPage(target) }
+                            coroutineScope.launch { pagerAutoScrollController.safeAnimateScrollToPage(target) }
                         },
                         onSwipeDown = onExpandNotificationShade,
                     )
@@ -1595,7 +1816,7 @@ fun LauncherScreen(
                                 },
                                 onOpenAppList = {
                                     coroutineScope.launch {
-                                        pagerState.animateScrollToPage(appListPageIndex)
+                                        pagerAutoScrollController.safeAnimateScrollToPage(appListPageIndex)
                                     }
                                 },
                                 isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
@@ -1646,10 +1867,12 @@ fun LauncherScreen(
 
         // Cross-page floating drag preview when dragging a HomeGridItem onto a different page
         activeGridDrag?.let { drag ->
-            val currentPageId = gridMetricsByPage.keys.firstOrNull { key ->
+            val currentPageId = activeVisibleHubPageId?.takeIf { id ->
+                widgetHubPages.any { it.pageId == id }
+            } ?: gridMetricsByPage.keys.firstOrNull { key ->
                 val bounds = gridMetricsByPage[key]?.boundsInRoot ?: return@firstOrNull false
                 bounds.contains(drag.currentRootPosition)
-            } ?: activeVisibleHubPageId
+            }
             if (currentPageId != null && currentPageId != drag.item.pageId) {
                 FloatingGridDragOverlay(
                     drag = drag,
@@ -1690,30 +1913,42 @@ fun LauncherScreen(
                 )
             },
             onExtractDragEnd = {
-                val drag = activeFolderExtractDrag
-                activeFolderExtractDrag = null
-                if (drag != null && drag.hasLeftFolderCard) {
-                    val targetPageId = gridMetricsByPage.keys.firstOrNull { key ->
-                        gridMetricsByPage[key]?.boundsInRoot?.contains(drag.currentRootPosition) == true
-                    } ?: openHomeFolderItem?.pageId ?: lastOpenHomeFolderItem?.pageId
-                    if (targetPageId != null) {
-                        val dropCell = computeDropCell(targetPageId, drag.currentRootPosition)
-                        dismissedFolderByExtractDrag = true
-                        openHomeFolderGridItemId = null
-                        onExtractItemFromHomeFolder(
-                            drag.folderId,
-                            drag.app,
-                            drag.isShortcut,
-                            targetPageId,
-                            dropCell?.first,
-                            dropCell?.second,
-                        )
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                try {
+                    val drag = activeFolderExtractDrag
+                    activeFolderExtractDrag = null
+                    if (drag != null && drag.hasLeftFolderCard) {
+                        val targetPageId = activeVisibleHubPageId?.takeIf { id ->
+                            widgetHubPages.any { it.pageId == id }
+                        } ?: gridMetricsByPage.keys.firstOrNull { key ->
+                            gridMetricsByPage[key]?.boundsInRoot?.contains(drag.currentRootPosition) == true
+                        } ?: openHomeFolderItem?.pageId ?: lastOpenHomeFolderItem?.pageId
+                        if (targetPageId != null) {
+                            val dropCell = computeDropCell(targetPageId, drag.currentRootPosition)
+                            dismissedFolderByExtractDrag = true
+                            openHomeFolderGridItemId = null
+                            onExtractItemFromHomeFolder(
+                                drag.folderId,
+                                drag.app,
+                                drag.isShortcut,
+                                targetPageId,
+                                dropCell?.first,
+                                dropCell?.second,
+                            )
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
                     }
+                } finally {
+                    activeFolderExtractDrag = null
+                    activePagerSettleCallback?.invoke()
                 }
             },
             onExtractDragCancel = {
-                activeFolderExtractDrag = null
+                try {
+                    // Ensure folder extract cancellation settles pager cleanly.
+                } finally {
+                    activeFolderExtractDrag = null
+                    activePagerSettleCallback?.invoke()
+                }
             },
             onDismiss = {
                 dismissedFolderByExtractDrag = false
@@ -1951,7 +2186,7 @@ fun LauncherScreen(
             activePolicy = uiState.appPolicies[app.policyKey],
             widgetHubPageCount = widgetHubPages.size,
             currentPageLabel = menuState.homeGridPageId?.let { id ->
-                widgetHubPages.firstOrNull { it.pageId == id }?.title
+                activeTheme.displayTitleForPageId(id)
             },
             currentFolderName = menuState.currentFolderName,
             isInDock = isInDock,
@@ -2025,7 +2260,9 @@ fun LauncherScreen(
                 {
                     onDismissAppContextMenu()
                     if (widgetHubPages.size <= 1) {
-                        onAddAppToHomePage(app, widgetHubPages.first().pageId, null, null)
+                        widgetHubPages.firstOrNull()?.pageId?.let { targetId ->
+                            onAddAppToHomePage(app, targetId, null, null)
+                        }
                     } else {
                         appForAddToPage = app
                     }
@@ -2277,53 +2514,103 @@ fun LauncherScreen(
         )
     }
 
-    homeActionMenuPageId?.let { targetPageId ->
-        val pageTitle = activeTheme.displayTitleForPageId(targetPageId)
-        HomeSpaceActionSheet(
-            pageTitle = pageTitle,
-            activeTheme = activeTheme,
-            activeHeaderFontFamily = uiState.activeHeaderFontFamily,
-            isExpandedLayout = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact,
-            resolveCustomColorArgb = resolveCustomColorArgb,
-            onAddApp = {
+    homeActionMenuPageId?.let { requestedPageId ->
+        val resolvedTargetPageId = widgetHubPages.firstOrNull { it.pageId == requestedPageId }?.pageId
+            ?: activeTheme.primaryHubPageId
+            ?: widgetHubPages.firstOrNull()?.pageId
+        if (resolvedTargetPageId == null) {
+            LaunchedEffect(requestedPageId) {
                 homeActionMenuPageId = null
-                appPickerTargetPageId = targetPageId
-            },
-            onAddWidget = {
-                homeActionMenuPageId = null
-                onAddWidget(null, targetPageId, null)
-            },
-            onOpenPageManager = {
-                homeActionMenuPageId = null
-                onOpenPageManager()
-            },
-            onOpenSettings = {
-                homeActionMenuPageId = null
-                onOpenSettings()
-            },
-            onUpdateHeaderWidget = onUpdateHeaderWidget,
-            onImportHeaderCustomFont = onImportHeaderCustomFont,
-            onUpdateCustomIconPack = onUpdateCustomIconPack,
-            onPullIconColorsFromWallpaper = onPullIconColorsFromWallpaper,
-            onSelectGridDensity = onSelectGridDensity,
-            onToggleDockEnabled = onToggleDockEnabled,
-            onDismiss = { homeActionMenuPageId = null },
-        )
+                onSetPendingAddPageId(null)
+            }
+        } else {
+            val pageTitle = activeTheme.displayTitleForPageId(resolvedTargetPageId)
+            HomeSpaceActionSheet(
+                pageTitle = pageTitle,
+                activeTheme = activeTheme,
+                activeHeaderFontFamily = uiState.activeHeaderFontFamily,
+                isExpandedLayout = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact,
+                resolveCustomColorArgb = resolveCustomColorArgb,
+                onAddApp = {
+                    val livePageId = widgetHubPages.firstOrNull { it.pageId == resolvedTargetPageId }?.pageId
+                        ?: activeTheme.primaryHubPageId
+                        ?: widgetHubPages.firstOrNull()?.pageId
+                    homeActionMenuPageId = null
+                    if (livePageId != null) {
+                        onSetPendingAddPageId(livePageId)
+                        appPickerTargetPageId = livePageId
+                    } else {
+                        onSetPendingAddPageId(null)
+                    }
+                },
+                onAddWidget = {
+                    val livePageId = widgetHubPages.firstOrNull { it.pageId == resolvedTargetPageId }?.pageId
+                        ?: activeTheme.primaryHubPageId
+                        ?: widgetHubPages.firstOrNull()?.pageId
+                    homeActionMenuPageId = null
+                    if (livePageId != null) {
+                        onSetPendingAddPageId(livePageId)
+                        onAddWidget(null, livePageId, null)
+                    } else {
+                        onSetPendingAddPageId(null)
+                    }
+                },
+                onOpenPageManager = {
+                    homeActionMenuPageId = null
+                    onSetPendingAddPageId(null)
+                    onOpenPageManager()
+                },
+                onOpenSettings = {
+                    homeActionMenuPageId = null
+                    onSetPendingAddPageId(null)
+                    onOpenSettings()
+                },
+                onUpdateHeaderWidget = onUpdateHeaderWidget,
+                onImportHeaderCustomFont = onImportHeaderCustomFont,
+                onUpdateCustomIconPack = onUpdateCustomIconPack,
+                onPullIconColorsFromWallpaper = onPullIconColorsFromWallpaper,
+                onSelectGridDensity = onSelectGridDensity,
+                onToggleDockEnabled = onToggleDockEnabled,
+                onDismiss = {
+                    homeActionMenuPageId = null
+                    onSetPendingAddPageId(null)
+                },
+            )
+        }
     }
 
-    appPickerTargetPageId?.let { targetPageId ->
-        val pageTitle = activeTheme.displayTitleForPageId(targetPageId)
-        HomeAddAppPickerSheet(
-            pageTitle = pageTitle,
-            apps = uiState.allApps,
-            isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
-            isExpandedLayout = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact,
-            onSelectApp = { app ->
-                onAddAppToHomePage(app, targetPageId, null, null)
+    appPickerTargetPageId?.let { requestedPageId ->
+        val resolvedTargetPageId = widgetHubPages.firstOrNull { it.pageId == requestedPageId }?.pageId
+            ?: activeTheme.primaryHubPageId
+            ?: widgetHubPages.firstOrNull()?.pageId
+        if (resolvedTargetPageId == null) {
+            LaunchedEffect(requestedPageId) {
                 appPickerTargetPageId = null
-            },
-            onDismiss = { appPickerTargetPageId = null },
-        )
+                onSetPendingAddPageId(null)
+            }
+        } else {
+            val pageTitle = activeTheme.displayTitleForPageId(resolvedTargetPageId)
+            HomeAddAppPickerSheet(
+                pageTitle = pageTitle,
+                apps = uiState.allApps,
+                isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
+                isExpandedLayout = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact,
+                onSelectApp = { app ->
+                    val livePageId = widgetHubPages.firstOrNull { it.pageId == resolvedTargetPageId }?.pageId
+                        ?: activeTheme.primaryHubPageId
+                        ?: widgetHubPages.firstOrNull()?.pageId
+                    if (livePageId != null) {
+                        onAddAppToHomePage(app, livePageId, null, null)
+                    }
+                    appPickerTargetPageId = null
+                    onSetPendingAddPageId(null)
+                },
+                onDismiss = {
+                    appPickerTargetPageId = null
+                    onSetPendingAddPageId(null)
+                },
+            )
+        }
     }
 
     uiState.editingWidgetStack?.let { stack ->
@@ -2499,6 +2786,153 @@ private fun PagerIndicatorBar(
                     .background(color)
                     .clickable { onSelectPage(index) },
             )
+        }
+    }
+}
+
+private const val EDGE_AUTO_SCROLL_COOLDOWN_MS = 600L
+
+private fun findAdjacentHubIndex(
+    pages: List<LauncherPage>,
+    currentPageIndex: Int,
+    direction: Int,
+    allowNonHubFallback: Boolean = false,
+): Int? {
+    if (pages.size <= 1 || direction == 0) return null
+    val safeCurrent = currentPageIndex.coerceIn(0, pages.lastIndex)
+    return if (direction < 0) {
+        (safeCurrent - 1 downTo 0).firstOrNull { idx ->
+            pages.getOrNull(idx)?.pageType == LauncherPageType.WIDGET_HUB
+        } ?: if (allowNonHubFallback) {
+            (safeCurrent - 1).takeIf { it >= 0 }
+        } else {
+            null
+        }
+    } else {
+        (safeCurrent + 1..pages.lastIndex).firstOrNull { idx ->
+            pages.getOrNull(idx)?.pageType == LauncherPageType.WIDGET_HUB
+        } ?: if (allowNonHubFallback) {
+            (safeCurrent + 1).takeIf { it <= pages.lastIndex }
+        } else {
+            null
+        }
+    }
+}
+
+private class PagerDragAutoScrollController(
+    private val pagerState: PagerState,
+    private val coroutineScope: CoroutineScope,
+    private val pageCountProvider: () -> Int,
+) {
+    var isAutoScrollingPage by mutableStateOf(false)
+        private set
+
+    var activeTargetPageIndex by mutableStateOf<Int?>(null)
+        private set
+
+    private var lastAutoScrollFinishedAtMs: Long = 0L
+    private var autoScrollJob: Job? = null
+    private var settleJob: Job? = null
+
+    fun remainingCooldownMs(): Long {
+        if (lastAutoScrollFinishedAtMs == 0L) return 0L
+        val elapsed = SystemClock.uptimeMillis() - lastAutoScrollFinishedAtMs
+        return (EDGE_AUTO_SCROLL_COOLDOWN_MS - elapsed).coerceAtLeast(0L)
+    }
+
+    fun requestAutoScrollToPage(
+        targetPage: Int,
+        onBeforeScroll: () -> Unit = {},
+    ): Boolean {
+        val count = pageCountProvider()
+        if (count <= 0) return false
+        if (isAutoScrollingPage || autoScrollJob?.isActive == true) return false
+        if (remainingCooldownMs() > 0L) return false
+
+        val safeTarget = targetPage.coerceIn(0, count - 1)
+        if (safeTarget == pagerState.currentPage && pagerState.currentPageOffsetFraction == 0f) {
+            return false
+        }
+
+        settleJob?.cancel()
+        isAutoScrollingPage = true
+        activeTargetPageIndex = safeTarget
+        onBeforeScroll()
+
+        autoScrollJob = coroutineScope.launch {
+            try {
+                pagerState.animateScrollToPage(safeTarget)
+            } finally {
+                val latestCount = pageCountProvider()
+                if (latestCount > 0 && pagerState.currentPageOffsetFraction != 0f) {
+                    val snapPage = safeTarget.coerceIn(0, latestCount - 1)
+                    runCatching {
+                        withContext(NonCancellable) {
+                            pagerState.scrollToPage(snapPage)
+                        }
+                    }
+                }
+                lastAutoScrollFinishedAtMs = SystemClock.uptimeMillis()
+                activeTargetPageIndex = null
+                isAutoScrollingPage = false
+                autoScrollJob = null
+            }
+        }
+        return true
+    }
+
+    fun settleAfterDragRelease() {
+        settleJob?.cancel()
+        settleJob = coroutineScope.launch {
+            val runningAutoScroll = autoScrollJob
+            if (runningAutoScroll != null && runningAutoScroll.isActive) {
+                runningAutoScroll.join()
+            }
+            try {
+                if (!isAutoScrollingPage && autoScrollJob?.isActive != true) {
+                    val count = pageCountProvider()
+                    if (count > 0 && pagerState.currentPageOffsetFraction != 0f) {
+                        val safePage = pagerState.currentPage.coerceIn(0, count - 1)
+                        pagerState.animateScrollToPage(safePage)
+                    }
+                }
+            } finally {
+                if (!isAutoScrollingPage && autoScrollJob?.isActive != true) {
+                    val count = pageCountProvider()
+                    if (count > 0 && pagerState.currentPageOffsetFraction != 0f) {
+                        val safePage = pagerState.currentPage.coerceIn(0, count - 1)
+                        runCatching {
+                            withContext(NonCancellable) {
+                                pagerState.scrollToPage(safePage)
+                            }
+                        }
+                    }
+                }
+                settleJob = null
+            }
+        }
+    }
+
+    suspend fun safeAnimateScrollToPage(targetPage: Int) {
+        val count = pageCountProvider()
+        if (count <= 0) return
+        val safeTarget = targetPage.coerceIn(0, count - 1)
+        val runningAutoScroll = autoScrollJob
+        if (runningAutoScroll != null && runningAutoScroll.isActive) {
+            runningAutoScroll.join()
+        }
+        try {
+            pagerState.animateScrollToPage(safeTarget)
+        } finally {
+            val latestCount = pageCountProvider()
+            if (latestCount > 0 && pagerState.currentPageOffsetFraction != 0f) {
+                val snapPage = pagerState.currentPage.coerceIn(0, latestCount - 1)
+                runCatching {
+                    withContext(NonCancellable) {
+                        pagerState.scrollToPage(snapPage)
+                    }
+                }
+            }
         }
     }
 }

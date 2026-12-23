@@ -131,7 +131,7 @@ fun WidgetStackCard(
     val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(items.size) {
-        if (pagerState.currentPage >= items.size) {
+        if (items.isNotEmpty() && pagerState.currentPage >= items.size) {
             pagerState.scrollToPage((items.size - 1).coerceAtLeast(0))
         }
     }
@@ -157,12 +157,12 @@ fun WidgetStackCard(
                     state = pagerState,
                     userScrollEnabled = !isInteractionBlocked && !isBeingDragged && !isArmedForDrag,
                     beyondViewportPageCount = 1,
-                    key = { index -> items[index].appWidgetId },
+                    key = { index -> items.getOrNull(index)?.appWidgetId ?: "stack_item_$index" },
                     modifier = Modifier
                         .fillMaxSize()
                         .nestedWidgetPagerConnection(),
                 ) { pageIndex ->
-                    val item = items[pageIndex]
+                    val item = items.getOrNull(pageIndex) ?: return@HorizontalPager
                     HostedAppWidgetView(
                         appWidgetId = item.appWidgetId,
                         label = item.label,
@@ -215,8 +215,11 @@ fun WidgetStackCard(
                                 .clip(if (isSelected) RoundedCornerShape(3.dp) else CircleShape)
                                 .background(color)
                                 .clickable(enabled = !isInteractionBlocked) {
-                                    coroutineScope.launch {
-                                        pagerState.animateScrollToPage(index)
+                                    if (items.isNotEmpty()) {
+                                        val safeIndex = index.coerceIn(0, items.lastIndex)
+                                        coroutineScope.launch {
+                                            pagerState.animateScrollToPage(safeIndex)
+                                        }
                                     }
                                 },
                         )

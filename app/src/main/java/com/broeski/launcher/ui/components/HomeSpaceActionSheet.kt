@@ -1700,7 +1700,7 @@ fun HomeAddAppPickerSheet(
                 ) {
                     items(
                         items = filteredApps,
-                        key = { "homeadd_${it.appKey}" },
+                        key = { "homeadd_${it.appKey}:${it.userHandle.hashCode()}" },
                     ) { app ->
                         Row(
                             modifier = Modifier

@@ -90,6 +90,7 @@ fun GroupedWidgetPickerSheet(
     gridRows: Int,
     onSelectWidget: (AppWidgetProviderInfo) -> Unit,
     onDismiss: () -> Unit,
+    pageTitle: String? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var searchQuery by remember { mutableStateOf("") }
@@ -202,10 +203,12 @@ fun GroupedWidgetPickerSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Add Widget",
+                        text = if (!pageTitle.isNullOrBlank()) "Add Widget to $pageTitle" else "Add Widget",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     if (!isLoading) {
                         val subtitle = if (filteredGroups.size == 1) {
@@ -573,9 +576,10 @@ private fun WidgetPreviewTile(
                     .padding(6.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                if (previewBitmap != null) {
+                val bmp = previewBitmap
+                if (bmp != null) {
                     Image(
-                        bitmap = previewBitmap!!,
+                        bitmap = bmp,
                         contentDescription = item.label,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),

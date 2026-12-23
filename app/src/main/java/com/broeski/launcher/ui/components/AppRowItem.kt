@@ -111,48 +111,59 @@ fun AppRowItem(
                             var startRootPos = Offset.Zero
                             var accumulated = Offset.Zero
                             var hasDragged = false
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { localOffset ->
-                                    val coords = itemCoords
-                                    startRootPos = if (coords != null && coords.isAttached) {
-                                        coords.localToRoot(localOffset)
-                                    } else {
-                                        localOffset
-                                    }
-                                    accumulated = Offset.Zero
+                            var endedOrCancelled = false
+                            try {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { localOffset ->
+                                        val coords = itemCoords
+                                        startRootPos = if (coords != null && coords.isAttached) {
+                                            coords.localToRoot(localOffset)
+                                        } else {
+                                            localOffset
+                                        }
+                                        accumulated = Offset.Zero
+                                        hasDragged = false
+                                        endedOrCancelled = false
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        accumulated += dragAmount
+                                        val coords = itemCoords
+                                        val currentRootPos = if (coords != null && coords.isAttached) {
+                                            coords.localToRoot(change.position)
+                                        } else {
+                                            startRootPos + accumulated
+                                        }
+                                        if (!hasDragged && hypot(currentRootPos.x - startRootPos.x, currentRootPos.y - startRootPos.y) > touchSlop * 1.25f) {
+                                            hasDragged = true
+                                            currentOnDragStart?.invoke(app, currentRootPos)
+                                        }
+                                        if (hasDragged) {
+                                            currentOnDragMove?.invoke(currentRootPos)
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        endedOrCancelled = true
+                                        if (!hasDragged) {
+                                            currentOnLongClick?.invoke()
+                                        } else {
+                                            currentOnDragEnd?.invoke()
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        endedOrCancelled = true
+                                        if (hasDragged) {
+                                            currentOnDragCancel?.invoke()
+                                        }
+                                    },
+                                )
+                            } finally {
+                                if (hasDragged && !endedOrCancelled) {
                                     hasDragged = false
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    accumulated += dragAmount
-                                    val coords = itemCoords
-                                    val currentRootPos = if (coords != null && coords.isAttached) {
-                                        coords.localToRoot(change.position)
-                                    } else {
-                                        startRootPos + accumulated
-                                    }
-                                    if (!hasDragged && hypot(currentRootPos.x - startRootPos.x, currentRootPos.y - startRootPos.y) > touchSlop * 1.25f) {
-                                        hasDragged = true
-                                        currentOnDragStart?.invoke(app, currentRootPos)
-                                    }
-                                    if (hasDragged) {
-                                        currentOnDragMove?.invoke(currentRootPos)
-                                    }
-                                },
-                                onDragEnd = {
-                                    if (!hasDragged) {
-                                        currentOnLongClick?.invoke()
-                                    } else {
-                                        currentOnDragEnd?.invoke()
-                                    }
-                                },
-                                onDragCancel = {
-                                    if (hasDragged) {
-                                        currentOnDragCancel?.invoke()
-                                    }
-                                },
-                            )
+                                    currentOnDragCancel?.invoke()
+                                }
+                            }
                         }
                 } else {
                     Modifier.combinedClickable(

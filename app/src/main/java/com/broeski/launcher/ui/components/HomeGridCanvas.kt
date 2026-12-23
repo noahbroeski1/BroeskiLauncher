@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -213,6 +214,7 @@ fun HomeGridCanvas(
     onBackgroundLongPress: () -> Unit,
     modifier: Modifier = Modifier,
     externalHoveredFolderId: String? = null,
+    onGridMetricsRemoved: (String) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -236,6 +238,12 @@ fun HomeGridCanvas(
 
     val showGuides = isResizingThisPage || isDraggingExternalApp || isGridMoveActive
     val currentOnGridMetricsChanged by rememberUpdatedState(onGridMetricsChanged)
+    val currentOnGridMetricsRemoved by rememberUpdatedState(onGridMetricsRemoved)
+    DisposableEffect(pageId) {
+        onDispose {
+            currentOnGridMetricsRemoved(pageId)
+        }
+    }
     val currentOnItemLongPressArmedChanged by rememberUpdatedState(onItemLongPressArmedChanged)
     val currentOnBackgroundLongPress by rememberUpdatedState(onBackgroundLongPress)
     val currentOnOpenWidgetContextMenu by rememberUpdatedState(onOpenWidgetContextMenu)
@@ -387,9 +395,10 @@ fun HomeGridCanvas(
                 // Render grid items
                 items.forEach { item ->
                     key(item.id) {
-                        val effSpanX = item.spanX.coerceIn(1, gridSpec.columns)
+                        val safeCols = gridSpec.columns.coerceAtLeast(1)
+                        val effSpanX = item.spanX.coerceIn(1, safeCols)
                         val effSpanY = item.spanY.coerceAtLeast(1)
-                        val effCellX = item.cellX.coerceIn(0, (gridSpec.columns - effSpanX).coerceAtLeast(0))
+                        val effCellX = item.cellX.coerceIn(0, (safeCols - effSpanX).coerceAtLeast(0))
                         val effCellY = item.cellY.coerceAtLeast(0)
                         val itemWidthDp = (cellWidthDp * effSpanX - cellGapDp).coerceAtLeast(1.dp)
                         val itemHeightDp = (cellHeightDp * effSpanY - cellGapDp).coerceAtLeast(1.dp)
@@ -895,54 +904,56 @@ private fun GridMoveModeOverlay(
                 var startedDrag = false
                 var completed = false
 
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    val activeCoords = canvasCoordsProvider()
-                    val currentRoot = if (activeCoords != null && activeCoords.isAttached) {
-                        activeCoords.localToRoot(change.position)
-                    } else {
-                        change.position
-                    }
-
-                    if (!change.pressed) {
-                        change.consume()
-                        completed = true
-                        if (startedDrag) {
-                            currentOnDragEnd()
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        val activeCoords = canvasCoordsProvider()
+                        val currentRoot = if (activeCoords != null && activeCoords.isAttached) {
+                            activeCoords.localToRoot(change.position)
                         } else {
-                            val cellX = floor(down.position.x / cellWidthPx).toInt().coerceIn(0, (columns - 1).coerceAtLeast(0))
-                            val cellY = floor(down.position.y / cellHeightPx).toInt().coerceIn(0, (rows - 1).coerceAtLeast(0))
-                            currentOnTapCell(cellX, cellY)
+                            change.position
                         }
-                        break
-                    }
 
-                    change.consume()
-                    if (!startedDrag) {
-                        if (hypot(currentRoot.x - downRoot.x, currentRoot.y - downRoot.y) > touchSlop) {
-                            startedDrag = true
-                            val item = currentMovingItem
-                            val effSpanX = item.spanX.coerceIn(1, columns.coerceAtLeast(1))
-                            val effSpanY = item.spanY.coerceAtLeast(1)
-                            val effCellX = item.cellX.coerceIn(0, (columns - effSpanX).coerceAtLeast(0))
-                            val effCellY = item.cellY.coerceAtLeast(0)
-                            val canvasBounds = activeCoords?.boundsInRoot() ?: Rect.Zero
-                            val itemBounds = Rect(
-                                left = canvasBounds.left + effCellX * cellWidthPx,
-                                top = canvasBounds.top + effCellY * cellHeightPx,
-                                right = canvasBounds.left + (effCellX + effSpanX) * cellWidthPx,
-                                bottom = canvasBounds.top + (effCellY + effSpanY) * cellHeightPx,
-                            )
-                            currentOnDragStart(downRoot, currentRoot, itemBounds)
+                        if (!change.pressed) {
+                            change.consume()
+                            completed = true
+                            if (startedDrag) {
+                                currentOnDragEnd()
+                            } else if (cellWidthPx > 0f && cellHeightPx > 0f) {
+                                val cellX = floor(down.position.x / cellWidthPx).toInt().coerceIn(0, (columns - 1).coerceAtLeast(0))
+                                val cellY = floor(down.position.y / cellHeightPx).toInt().coerceIn(0, (rows - 1).coerceAtLeast(0))
+                                currentOnTapCell(cellX, cellY)
+                            }
+                            break
                         }
-                    } else {
-                        currentOnDragMove(currentRoot)
-                    }
-                }
 
-                if (!completed && startedDrag) {
-                    currentOnDragCancel()
+                        change.consume()
+                        if (!startedDrag) {
+                            if (hypot(currentRoot.x - downRoot.x, currentRoot.y - downRoot.y) > touchSlop) {
+                                startedDrag = true
+                                val item = currentMovingItem
+                                val effSpanX = item.spanX.coerceIn(1, columns.coerceAtLeast(1))
+                                val effSpanY = item.spanY.coerceAtLeast(1)
+                                val effCellX = item.cellX.coerceIn(0, (columns - effSpanX).coerceAtLeast(0))
+                                val effCellY = item.cellY.coerceAtLeast(0)
+                                val canvasBounds = activeCoords?.boundsInRoot() ?: Rect.Zero
+                                val itemBounds = Rect(
+                                    left = canvasBounds.left + effCellX * cellWidthPx,
+                                    top = canvasBounds.top + effCellY * cellHeightPx,
+                                    right = canvasBounds.left + (effCellX + effSpanX) * cellWidthPx,
+                                    bottom = canvasBounds.top + (effCellY + effSpanY) * cellHeightPx,
+                                )
+                                currentOnDragStart(downRoot, currentRoot, itemBounds)
+                            }
+                        } else {
+                            currentOnDragMove(currentRoot)
+                        }
+                    }
+                } finally {
+                    if (!completed && startedDrag) {
+                        currentOnDragCancel()
+                    }
                 }
             }
         },
