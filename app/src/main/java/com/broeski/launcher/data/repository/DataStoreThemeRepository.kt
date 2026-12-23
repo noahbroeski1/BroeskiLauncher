@@ -1,7 +1,11 @@
 package com.broeski.launcher.data.repository
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.provider.Telephony
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -9,12 +13,15 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.broeski.launcher.data.model.AlphabetSliderPosition
 import com.broeski.launcher.data.model.CustomIconPackConfig
 import com.broeski.launcher.data.model.CustomIconPackPreset
+import com.broeski.launcher.data.model.DockConfig
 import com.broeski.launcher.data.model.LauncherPage
 import com.broeski.launcher.data.model.LauncherPageType
 import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.LauncherThemeConfig
+import com.broeski.launcher.data.model.ScrollbarSide
 import com.broeski.launcher.data.model.ThemeLayoutTarget
 import com.broeski.launcher.di.IoDispatcher
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -97,12 +104,154 @@ class DataStoreThemeRepository @Inject constructor(
     }
 
     override suspend fun resetTheme(target: ThemeLayoutTarget) {
-        context.themeDataStore.edit { prefs ->
-            val useExpanded = target == ThemeLayoutTarget.EXPANDED &&
-                (prefs[KEY_INDEPENDENT_LAYOUTS] == true)
-            val key = if (useExpanded) KEY_EXPANDED_THEME else KEY_COMPACT_THEME
-            prefs[key] = json.encodeToString(LauncherTheme())
+        withContext(ioDispatcher) {
+            val defaultPackages = resolveDefaultDockPackages()
+            val seedTheme = LauncherTheme(
+                dockConfig = DockConfig(
+                    pinnedEntries = defaultPackages,
+                    useCustomPinnedEntries = defaultPackages.isNotEmpty(),
+                ),
+            ).sanitized()
+            context.themeDataStore.edit { prefs ->
+                val useExpanded = target == ThemeLayoutTarget.EXPANDED &&
+                    (prefs[KEY_INDEPENDENT_LAYOUTS] == true)
+                val key = if (useExpanded) KEY_EXPANDED_THEME else KEY_COMPACT_THEME
+                prefs[key] = json.encodeToString(seedTheme)
+            }
         }
+    }
+
+    override suspend fun seedDefaultDockIfNeeded() {
+        withContext(ioDispatcher) {
+            context.themeDataStore.edit { prefs ->
+                fun shouldSeed(raw: String?): Boolean {
+                    if (raw.isNullOrBlank()) return true
+                    val dock = decodeTheme(raw).dockConfig
+                    return !dock.useCustomPinnedEntries && dock.pinnedEntries.isEmpty()
+                }
+
+                val seedCompact = shouldSeed(prefs[KEY_COMPACT_THEME])
+                val seedExpanded = prefs[KEY_INDEPENDENT_LAYOUTS] == true &&
+                    shouldSeed(prefs[KEY_EXPANDED_THEME])
+                if (!seedCompact && !seedExpanded) return@edit
+
+                val defaultPackages = resolveDefaultDockPackages()
+                if (defaultPackages.isEmpty()) return@edit
+
+                if (seedCompact) {
+                    val current = decodeTheme(prefs[KEY_COMPACT_THEME])
+                    val updatedDock = current.dockConfig.copy(
+                        pinnedEntries = defaultPackages,
+                        useCustomPinnedEntries = true,
+                    ).sanitized()
+                    val updated = current.copy(
+                        dockConfig = updatedDock,
+                        showHomeDock = updatedDock.isEnabled,
+                    ).sanitized()
+                    prefs[KEY_COMPACT_THEME] = json.encodeToString(updated)
+                }
+
+                if (seedExpanded) {
+                    val current = decodeTheme(prefs[KEY_EXPANDED_THEME])
+                    val updatedDock = current.dockConfig.copy(
+                        pinnedEntries = defaultPackages,
+                        useCustomPinnedEntries = true,
+                    ).sanitized()
+                    val updated = current.copy(
+                        dockConfig = updatedDock,
+                        showHomeDock = updatedDock.isEnabled,
+                    ).sanitized()
+                    prefs[KEY_EXPANDED_THEME] = json.encodeToString(updated)
+                }
+            }
+        }
+    }
+
+    override suspend fun resetDockToDefaults(target: ThemeLayoutTarget): List<String> =
+        withContext(ioDispatcher) {
+            val defaultPackages = resolveDefaultDockPackages()
+            context.themeDataStore.edit { prefs ->
+                val useExpanded = target == ThemeLayoutTarget.EXPANDED &&
+                    (prefs[KEY_INDEPENDENT_LAYOUTS] == true)
+                val key = if (useExpanded) KEY_EXPANDED_THEME else KEY_COMPACT_THEME
+                val current = decodeTheme(prefs[key])
+                val updatedDock = current.dockConfig.copy(
+                    pinnedEntries = defaultPackages,
+                    useCustomPinnedEntries = defaultPackages.isNotEmpty(),
+                ).sanitized()
+                val updated = current.copy(
+                    dockConfig = updatedDock,
+                    showHomeDock = updatedDock.isEnabled,
+                ).sanitized()
+                prefs[key] = json.encodeToString(updated)
+            }
+            defaultPackages
+        }
+
+    private fun resolveDefaultDockPackages(): List<String> {
+        val dialIntent = Intent(Intent.ACTION_DIAL)
+        val phonePkg = resolveDefaultPackage(dialIntent)
+            ?: firstLaunchablePackageFor(dialIntent)
+
+        val smsPkg = runCatching { Telephony.Sms.getDefaultSmsPackage(context) }
+            .getOrNull()
+            ?.takeIf { isValidLaunchablePackage(it) }
+
+        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))
+        val browserCategoryIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER)
+        val browserPkg = resolveDefaultPackage(browserIntent)
+            ?: resolveDefaultPackage(browserCategoryIntent)
+            ?: firstLaunchablePackageFor(browserIntent)
+            ?: firstLaunchablePackageFor(browserCategoryIntent)
+
+        return listOfNotNull(phonePkg, smsPkg, browserPkg)
+            .distinct()
+    }
+
+    private fun resolveDefaultPackage(intent: Intent): String? {
+        val resolveInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.resolveActivity(
+                    intent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+        }.getOrNull() ?: return null
+
+        val packageName = resolveInfo.activityInfo?.packageName ?: return null
+        return packageName.takeIf { isValidLaunchablePackage(it) }
+    }
+
+    private fun firstLaunchablePackageFor(intent: Intent): String? {
+        val resolveInfos = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.queryIntentActivities(
+                    intent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+        }.getOrNull().orEmpty()
+
+        return resolveInfos
+            .asSequence()
+            .mapNotNull { it.activityInfo?.packageName }
+            .firstOrNull { isValidLaunchablePackage(it) }
+    }
+
+    private fun isValidLaunchablePackage(packageName: String): Boolean {
+        val trimmed = packageName.trim()
+        if (trimmed.isEmpty()) return false
+        if (trimmed == ANDROID_CHOOSER_PACKAGE) return false
+        if (trimmed == context.packageName) return false
+        return runCatching {
+            context.packageManager.getLaunchIntentForPackage(trimmed) != null
+        }.getOrDefault(false)
     }
 
     override suspend fun saveCustomIconPackPreset(
@@ -179,6 +328,7 @@ class DataStoreThemeRepository @Inject constructor(
                     "rowSpacingDp",
                     "textAlignment",
                     "scrollbarSide",
+                    "alphabetSliderPosition",
                     "iconStyle",
                     "iconPackPackageName",
                     "appOverrides",
@@ -364,6 +514,16 @@ class DataStoreThemeRepository @Inject constructor(
             )
         }
 
+        if (rootObject != null &&
+            !rootObject.containsKey("alphabetSliderPosition") &&
+            rootObject.containsKey("scrollbarSide") &&
+            normalized.scrollbarSide == ScrollbarSide.LEFT
+        ) {
+            normalized = normalized.copy(
+                alphabetSliderPosition = AlphabetSliderPosition.BOTTOM_LEFT,
+            )
+        }
+
         return normalized.sanitized()
     }
 
@@ -378,6 +538,7 @@ class DataStoreThemeRepository @Inject constructor(
     }
 
     private companion object {
+        const val ANDROID_CHOOSER_PACKAGE = "android"
         val KEY_INDEPENDENT_LAYOUTS = booleanPreferencesKey("independent_cover_inner_layouts")
         val KEY_COMPACT_THEME = stringPreferencesKey("compact_theme_json")
         val KEY_EXPANDED_THEME = stringPreferencesKey("expanded_theme_json")

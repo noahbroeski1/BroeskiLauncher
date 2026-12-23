@@ -7,6 +7,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,10 +44,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.broeski.launcher.data.model.AlphabetSliderPosition
 import com.broeski.launcher.data.model.ScrollbarSide
 import kotlin.math.PI
 import kotlin.math.abs
@@ -59,22 +66,38 @@ fun AlphabetWaveScrollbar(
     onScrubEnd: () -> Unit,
     modifier: Modifier = Modifier,
     side: ScrollbarSide = ScrollbarSide.RIGHT,
+    position: AlphabetSliderPosition = AlphabetSliderPosition.BOTTOM_RIGHT,
+    compactHeightFraction: Float = 0.56f,
 ) {
     if (letters.isEmpty()) return
 
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val direction = if (side == ScrollbarSide.RIGHT) -1f else 1f
-    val containerAlignment = if (side == ScrollbarSide.RIGHT) {
+    val isCompact = position != AlphabetSliderPosition.FULL_HEIGHT
+    val effectiveSide = when (position) {
+        AlphabetSliderPosition.BOTTOM_LEFT,
+        AlphabetSliderPosition.CENTER_LEFT,
+        -> ScrollbarSide.LEFT
+
+        AlphabetSliderPosition.BOTTOM_RIGHT,
+        AlphabetSliderPosition.CENTER_RIGHT,
+        -> ScrollbarSide.RIGHT
+
+        AlphabetSliderPosition.FULL_HEIGHT -> side
+    }
+    val direction = if (effectiveSide == ScrollbarSide.RIGHT) -1f else 1f
+    val containerAlignment = if (effectiveSide == ScrollbarSide.RIGHT) {
         Alignment.CenterEnd
     } else {
         Alignment.CenterStart
     }
-    val bubbleAlignment = if (side == ScrollbarSide.RIGHT) {
+    val bubbleAlignment = if (effectiveSide == ScrollbarSide.RIGHT) {
         Alignment.TopEnd
     } else {
         Alignment.TopStart
     }
+    val innerVerticalPadDp = if (isCompact) 6.dp else 8.dp
+    val innerVerticalPadPx = with(density) { innerVerticalPadDp.toPx() }
     var containerHeightPx by remember { mutableIntStateOf(1) }
     var touchY by remember { mutableFloatStateOf(0f) }
 
@@ -88,8 +111,10 @@ fun AlphabetWaveScrollbar(
     }
 
     fun selectLetterAtY(y: Float) {
-        touchY = y.coerceIn(0f, containerHeightPx.toFloat())
-        val fraction = (touchY / containerHeightPx.coerceAtLeast(1)).coerceIn(0f, 0.9999f)
+        val usableHeight = (containerHeightPx - innerVerticalPadPx * 2f).coerceAtLeast(1f)
+        val clampedTouch = y.coerceIn(innerVerticalPadPx, containerHeightPx - innerVerticalPadPx)
+        touchY = clampedTouch
+        val fraction = ((clampedTouch - innerVerticalPadPx) / usableHeight).coerceIn(0f, 0.9999f)
         val index = (fraction * letters.size).toInt().coerceIn(0, letters.lastIndex)
         val letter = letters[index]
         if (letter != currentActiveLetter || !currentIsScrubbing) {
@@ -98,12 +123,17 @@ fun AlphabetWaveScrollbar(
         }
     }
 
+    val safeHeightFraction = compactHeightFraction.coerceIn(0.42f, 0.72f)
+    val letterFontSize = if (isCompact) 10.sp else 11.sp
+    val letterLineHeight = if (isCompact) 10.sp else 12.sp
+    val maxWaveShiftDp = if (isCompact) 24f else 28f
+
     Box(
         modifier = modifier
-            .fillMaxHeight()
-            .width(36.dp)
+            .then(if (isCompact) Modifier else Modifier.fillMaxHeight())
+            .width(38.dp)
             .onSizeChanged { containerHeightPx = it.height.coerceAtLeast(1) }
-            .pointerInput(letters) {
+            .pointerInput(letters, innerVerticalPadPx) {
                 detectTapGestures(
                     onPress = { offset ->
                         selectLetterAtY(offset.y)
@@ -112,7 +142,7 @@ fun AlphabetWaveScrollbar(
                     },
                 )
             }
-            .pointerInput(letters) {
+            .pointerInput(letters, innerVerticalPadPx) {
                 detectVerticalDragGestures(
                     onDragStart = { offset -> selectLetterAtY(offset.y) },
                     onVerticalDrag = { change, _ ->
@@ -125,103 +155,126 @@ fun AlphabetWaveScrollbar(
             },
         contentAlignment = containerAlignment,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxHeight()
-                .padding(vertical = 8.dp, horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceEvenly,
-        ) {
-            letters.forEachIndexed { index, letter ->
-                val distance = if (isScrubbing && activeIndex >= 0) {
-                    abs(index - activeIndex)
-                } else {
-                    Int.MAX_VALUE
-                }
-
-                val waveFactor = if (distance <= 3) {
-                    (cos(distance * PI / 6.0)).toFloat().coerceAtLeast(0f)
-                } else {
-                    0f
-                }
-
-                val targetOffsetX = (direction * 28f * waveFactor).dp
-                val targetScale = 1f + (0.45f * waveFactor)
-
-                val offsetX by animateDpAsState(
-                    targetValue = targetOffsetX,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMediumLow,
-                    ),
-                    label = "alphabetOffsetX",
-                )
-                val scale by animateFloatAsState(
-                    targetValue = targetScale,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMediumLow,
-                    ),
-                    label = "alphabetScale",
-                )
-
-                val isSelected = isScrubbing && index == activeIndex
-
-                Text(
-                    text = letter.toString(),
-                    fontSize = 11.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    style = androidx.compose.ui.text.TextStyle(
-                        shadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.55f),
-                            offset = Offset(0f, 1f),
-                            blurRadius = 4f,
-                        ),
-                    ),
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.primary
+        val columnContent: @Composable () -> Unit = {
+            Column(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .padding(vertical = innerVerticalPadDp, horizontal = if (isCompact) 3.dp else 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                letters.forEachIndexed { index, letter ->
+                    val distance = if (isScrubbing && activeIndex >= 0) {
+                        abs(index - activeIndex)
                     } else {
-                        Color.White.copy(alpha = 0.88f)
-                    },
-                    modifier = Modifier
-                        .offset(x = offsetX)
-                        .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
+                        Int.MAX_VALUE
+                    }
+
+                    val waveFactor = if (distance <= 3) {
+                        (cos(distance * PI / 6.0)).toFloat().coerceAtLeast(0f)
+                    } else {
+                        0f
+                    }
+
+                    val targetOffsetX = (direction * maxWaveShiftDp * waveFactor).dp
+                    val targetScale = 1f + (0.45f * waveFactor)
+
+                    val offsetX by animateDpAsState(
+                        targetValue = targetOffsetX,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                        label = "alphabetOffsetX",
+                    )
+                    val scale by animateFloatAsState(
+                        targetValue = targetScale,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                        label = "alphabetScale",
+                    )
+
+                    val isSelected = isScrubbing && index == activeIndex
+
+                    Text(
+                        text = letter.toString(),
+                        fontSize = letterFontSize,
+                        lineHeight = letterLineHeight,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        style = TextStyle(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.55f),
+                                offset = Offset(0f, 1f),
+                                blurRadius = 4f,
+                            ),
+                        ),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            Color.White.copy(alpha = if (isCompact) 0.86f else 0.88f)
                         },
-                )
+                        modifier = Modifier
+                            .offset(x = offsetX)
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                            },
+                    )
+                }
             }
+        }
+
+        if (isCompact && safeHeightFraction > 0f) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color.Black.copy(alpha = if (isScrubbing) 0.34f else 0.20f),
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.12f)),
+                modifier = Modifier
+                    .width(24.dp)
+                    .fillMaxHeight()
+                    .align(containerAlignment)
+                    .padding(end = if (effectiveSide == ScrollbarSide.RIGHT) 2.dp else 0.dp, start = if (effectiveSide == ScrollbarSide.LEFT) 2.dp else 0.dp),
+            ) {
+                columnContent()
+            }
+        } else {
+            columnContent()
         }
 
         AnimatedVisibility(
             visible = isScrubbing && activeLetter != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = scaleIn(initialScale = 0.7f) + fadeIn(),
+            exit = scaleOut(targetScale = 0.7f) + fadeOut(),
             modifier = Modifier
                 .align(bubbleAlignment)
                 .offset {
-                    val bubbleSizePx = with(density) { 56.dp.toPx() }
+                    val bubbleSizePx = with(density) { 60.dp.toPx() }
                     val maxY = (containerHeightPx - bubbleSizePx).coerceAtLeast(0f)
-                    val clampedY = (touchY - bubbleSizePx / 2f).coerceIn(0f, maxY)
+                    val minY = -bubbleSizePx * 0.25f
+                    val clampedY = (touchY - bubbleSizePx * 0.72f).coerceIn(minY, maxY)
                     IntOffset(
-                        x = with(density) { (direction * 72f).dp.roundToPx() },
+                        x = with(density) { (direction * 92f).dp.roundToPx() },
                         y = clampedY.roundToInt(),
                     )
                 },
         ) {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
-                tonalElevation = 6.dp,
-                shadowElevation = 8.dp,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                tonalElevation = 8.dp,
+                shadowElevation = 10.dp,
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(60.dp)
                     .background(Color.Transparent, CircleShape),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
                         text = activeLetter?.toString().orEmpty(),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                     )

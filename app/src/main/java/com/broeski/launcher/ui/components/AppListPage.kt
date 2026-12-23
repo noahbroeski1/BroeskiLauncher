@@ -1,17 +1,25 @@
 package com.broeski.launcher.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -24,6 +32,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,17 +42,24 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import com.broeski.launcher.data.model.AlphabetSliderPosition
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.DrawerFolderUi
@@ -85,17 +101,27 @@ fun AppListPage(
     onAppDragMove: ((Offset) -> Unit)? = null,
     onAppDragEnd: (() -> Unit)? = null,
     onAppDragCancel: (() -> Unit)? = null,
+    draggedApp: AppInfo? = null,
+    hoveredDrawerFolderId: String? = null,
+    hasAnyFolders: Boolean = false,
+    isHoveringQuickFolderDrop: Boolean = false,
+    showDragToHomeEdgeHint: Boolean = false,
+    onDrawerFolderBoundsChanged: (folderId: String, bounds: Rect) -> Unit = { _, _ -> },
+    onDrawerFolderBoundsRemoved: (folderId: String) -> Unit = {},
+    onQuickFolderDropBoundsChanged: (Rect) -> Unit = {},
 ) {
     val sortMode = activeTheme.drawerSortMode
     val showAlphaScrollbar = sortMode == DrawerSortMode.ALPHABETICAL &&
         uiState.availableLetters.isNotEmpty()
-    val scrollbarOnLeft = activeTheme.scrollbarSide == ScrollbarSide.LEFT
+    val sliderPosition = activeTheme.alphabetSliderPosition
+    val effectiveScrollbarSide = activeTheme.effectiveScrollbarSide
+    val scrollbarOnLeft = effectiveScrollbarSide == ScrollbarSide.LEFT
     val listScrollbarPadding = if (!showAlphaScrollbar) {
         Modifier
     } else if (scrollbarOnLeft) {
-        Modifier.padding(start = 36.dp)
+        Modifier.padding(start = 38.dp)
     } else {
-        Modifier.padding(end = 36.dp)
+        Modifier.padding(end = 38.dp)
     }
     val needsUsageHint = (sortMode == DrawerSortMode.RECENTLY_USED || sortMode == DrawerSortMode.MOST_USED) &&
         !uiState.isUsageAccessGranted
@@ -197,7 +223,7 @@ fun AppListPage(
             }
         }
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -205,6 +231,7 @@ fun AppListPage(
                     detectTapGestures(onLongPress = { onOpenSettings() })
                 },
         ) {
+            val viewportHeight = maxHeight
             when {
                 uiState.isLoading -> {
                     CircularProgressIndicator(
@@ -255,6 +282,7 @@ fun AppListPage(
                         DrawerAppList(
                             folders = uiState.drawerFolders,
                             apps = uiState.ungroupedDrawerApps,
+                            appFolderIdByKey = uiState.appFolderIdByKey,
                             sortMode = sortMode,
                             appPolicies = uiState.appPolicies,
                             resolveUsageBadge = uiState::restrictedUsageBadgeFor,
@@ -270,6 +298,10 @@ fun AppListPage(
                             onAppDragMove = onAppDragMove,
                             onAppDragEnd = onAppDragEnd,
                             onAppDragCancel = onAppDragCancel,
+                            draggedApp = draggedApp,
+                            hoveredDrawerFolderId = hoveredDrawerFolderId,
+                            onDrawerFolderBoundsChanged = onDrawerFolderBoundsChanged,
+                            onDrawerFolderBoundsRemoved = onDrawerFolderBoundsRemoved,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
@@ -279,19 +311,133 @@ fun AppListPage(
                 }
             }
 
+            // Floating "Move to Folder" drop target pill while dragging an app inside the App List
+            androidx.compose.animation.AnimatedVisibility(
+                visible = draggedApp != null && hasAnyFolders,
+                enter = fadeIn() + scaleIn(initialScale = 0.9f),
+                exit = fadeOut() + scaleOut(targetScale = 0.9f),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 8.dp)
+                    .zIndex(20f),
+            ) {
+                val pillContainerColor by animateColorAsState(
+                    targetValue = if (isHoveringQuickFolderDrop) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
+                    } else {
+                        Color(0xE61A1C24)
+                    },
+                    label = "quickFolderDropBg",
+                )
+                val pillBorderColor by animateColorAsState(
+                    targetValue = if (isHoveringQuickFolderDrop) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.58f)
+                    },
+                    label = "quickFolderDropBorder",
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = pillContainerColor,
+                    border = BorderStroke(if (isHoveringQuickFolderDrop) 2.dp else 1.25.dp, pillBorderColor),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.onGloballyPositioned { coords ->
+                        onQuickFolderDropBoundsChanged(coords.boundsInRoot())
+                    },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = if (isHoveringQuickFolderDrop) "Release to pick folder" else "Move to Folder",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+
+            if (showDragToHomeEdgeHint && draggedApp != null) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xCC161822),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 10.dp)
+                        .zIndex(15f),
+                ) {
+                    Text(
+                        text = "Drag to edge to drop on Home or a Home folder",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.80f),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                }
+            }
+
             if (!uiState.isLoading && !uiState.isSearching && showAlphaScrollbar) {
+                val compactHeight = (viewportHeight * 0.56f).coerceIn(
+                    minimumValue = minOf((viewportHeight - 24.dp).coerceAtLeast(120.dp), 280.dp),
+                    maximumValue = (viewportHeight - 36.dp).coerceAtLeast(160.dp),
+                )
+                val sliderAlignment = when (sliderPosition) {
+                    AlphabetSliderPosition.BOTTOM_RIGHT -> Alignment.BottomEnd
+                    AlphabetSliderPosition.CENTER_RIGHT -> Alignment.CenterEnd
+                    AlphabetSliderPosition.BOTTOM_LEFT -> Alignment.BottomStart
+                    AlphabetSliderPosition.CENTER_LEFT -> Alignment.CenterStart
+                    AlphabetSliderPosition.FULL_HEIGHT -> if (scrollbarOnLeft) {
+                        Alignment.CenterStart
+                    } else {
+                        Alignment.CenterEnd
+                    }
+                }
+                val sliderModifier = when (sliderPosition) {
+                    AlphabetSliderPosition.BOTTOM_RIGHT -> Modifier
+                        .align(sliderAlignment)
+                        .height(compactHeight)
+                        .padding(bottom = 24.dp, end = 2.dp)
+
+                    AlphabetSliderPosition.BOTTOM_LEFT -> Modifier
+                        .align(sliderAlignment)
+                        .height(compactHeight)
+                        .padding(bottom = 24.dp, start = 2.dp)
+
+                    AlphabetSliderPosition.CENTER_RIGHT -> Modifier
+                        .align(sliderAlignment)
+                        .height(compactHeight)
+                        .padding(end = 2.dp)
+
+                    AlphabetSliderPosition.CENTER_LEFT -> Modifier
+                        .align(sliderAlignment)
+                        .height(compactHeight)
+                        .padding(start = 2.dp)
+
+                    AlphabetSliderPosition.FULL_HEIGHT -> Modifier
+                        .align(sliderAlignment)
+                        .fillMaxHeight()
+                        .padding(vertical = 8.dp, horizontal = 2.dp)
+                }
+
                 AlphabetWaveScrollbar(
                     letters = uiState.availableLetters,
                     activeLetter = uiState.activeAlphabetLetter,
                     isScrubbing = uiState.isScrubbingAlphabet,
                     onLetterSelected = onAlphabetScrub,
                     onScrubEnd = onAlphabetScrubEnd,
-                    side = activeTheme.scrollbarSide,
-                    modifier = Modifier
-                        .align(
-                            if (scrollbarOnLeft) Alignment.CenterStart else Alignment.CenterEnd,
-                        )
-                        .padding(vertical = 8.dp, horizontal = 2.dp),
+                    side = effectiveScrollbarSide,
+                    position = sliderPosition,
+                    modifier = sliderModifier,
                 )
             }
         }
@@ -320,6 +466,7 @@ fun AppListPage(
 private fun DrawerAppList(
     folders: List<DrawerFolderUi>,
     apps: List<AppInfo>,
+    appFolderIdByKey: Map<String, String>,
     sortMode: DrawerSortMode,
     appPolicies: Map<String, AppPolicy>,
     resolveUsageBadge: (AppInfo) -> String?,
@@ -336,6 +483,10 @@ private fun DrawerAppList(
     onAppDragMove: ((Offset) -> Unit)? = null,
     onAppDragEnd: (() -> Unit)? = null,
     onAppDragCancel: (() -> Unit)? = null,
+    draggedApp: AppInfo? = null,
+    hoveredDrawerFolderId: String? = null,
+    onDrawerFolderBoundsChanged: (folderId: String, bounds: Rect) -> Unit = { _, _ -> },
+    onDrawerFolderBoundsRemoved: (folderId: String) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val textAlign = activeTheme.textAlignment.toTextAlign()
@@ -398,13 +549,22 @@ private fun DrawerAppList(
         ) { item ->
             when (item) {
                 is DrawerItem.Folder -> {
+                    val folderId = item.folder.folderId
+                    DisposableEffect(folderId) {
+                        onDispose {
+                            onDrawerFolderBoundsRemoved(folderId)
+                        }
+                    }
+                    val isDropTargetActive = draggedApp != null &&
+                        appFolderIdByKey[draggedApp.appKey] != folderId
+                    val isDropHovered = isDropTargetActive && hoveredDrawerFolderId == folderId
                     DrawerFolderCard(
                         folder = item.folder,
                         activeTheme = activeTheme,
                         appPolicies = appPolicies,
                         resolveUsageBadge = resolveUsageBadge,
                         onToggleExpanded = {
-                            onToggleFolderExpanded(item.folder.folderId, !item.folder.isExpanded)
+                            onToggleFolderExpanded(folderId, !item.folder.isExpanded)
                         },
                         onOpenSheet = { onOpenFolderSheet(item.folder) },
                         onLaunchApp = onLaunchApp,
@@ -413,6 +573,11 @@ private fun DrawerAppList(
                         onAppDragMove = onAppDragMove,
                         onAppDragEnd = onAppDragEnd,
                         onAppDragCancel = onAppDragCancel,
+                        isDropTargetActive = isDropTargetActive,
+                        isDropHovered = isDropHovered,
+                        onBoundsInRootChanged = { bounds ->
+                            onDrawerFolderBoundsChanged(folderId, bounds)
+                        },
                         modifier = Modifier.padding(bottom = 4.dp),
                     )
                 }

@@ -38,8 +38,8 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
@@ -73,7 +73,7 @@ fun AppRowItem(
     }
     val haptic = LocalHapticFeedback.current
     val touchSlop = LocalViewConfiguration.current.touchSlop
-    var itemRootPosition by remember { mutableStateOf(Offset.Zero) }
+    var itemCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnLongClick by rememberUpdatedState(onLongClick)
     val currentOnDragStart by rememberUpdatedState(onDragStart)
@@ -100,7 +100,7 @@ fun AppRowItem(
         modifier = modifier
             .fillMaxWidth()
             .onGloballyPositioned { coords ->
-                itemRootPosition = coords.positionInRoot()
+                itemCoords = coords
             }
             .clip(RoundedCornerShape(16.dp))
             .then(
@@ -113,7 +113,12 @@ fun AppRowItem(
                             var hasDragged = false
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { localOffset ->
-                                    startRootPos = itemRootPosition + localOffset
+                                    val coords = itemCoords
+                                    startRootPos = if (coords != null && coords.isAttached) {
+                                        coords.localToRoot(localOffset)
+                                    } else {
+                                        localOffset
+                                    }
                                     accumulated = Offset.Zero
                                     hasDragged = false
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -121,8 +126,13 @@ fun AppRowItem(
                                 onDrag = { change, dragAmount ->
                                     change.consume()
                                     accumulated += dragAmount
-                                    val currentRootPos = startRootPos + accumulated
-                                    if (!hasDragged && hypot(accumulated.x, accumulated.y) > touchSlop * 1.25f) {
+                                    val coords = itemCoords
+                                    val currentRootPos = if (coords != null && coords.isAttached) {
+                                        coords.localToRoot(change.position)
+                                    } else {
+                                        startRootPos + accumulated
+                                    }
+                                    if (!hasDragged && hypot(currentRootPos.x - startRootPos.x, currentRootPos.y - startRootPos.y) > touchSlop * 1.25f) {
                                         hasDragged = true
                                         currentOnDragStart?.invoke(app, currentRootPos)
                                     }

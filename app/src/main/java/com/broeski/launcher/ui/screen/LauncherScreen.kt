@@ -51,6 +51,7 @@ import androidx.compose.material3.windowsizeclass.WindowSizeClass
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -122,6 +123,7 @@ import com.broeski.launcher.ui.components.HomeSpaceActionSheet
 import com.broeski.launcher.ui.components.HomeWidgetContextMenuDialog
 import com.broeski.launcher.ui.components.MoveGridIcon
 import com.broeski.launcher.ui.components.MoveToFolderDialog
+import com.broeski.launcher.ui.components.QuickMoveToFolderSheet
 import com.broeski.launcher.ui.components.RenameAppDialog
 import com.broeski.launcher.ui.components.RenameHomeFolderDialog
 import com.broeski.launcher.ui.components.SelectHomePageDialog
@@ -183,6 +185,7 @@ fun LauncherScreen(
     onFinishMoveGridItem: () -> Unit,
     onDismissMenusForDrag: () -> Unit,
     onAddAppToHomePage: (app: AppInfo, pageId: String, preferredCellX: Int?, preferredCellY: Int?) -> Unit,
+    onAddAppToHomeFolder: (app: AppInfo, folderId: String) -> Unit,
     onRemoveHomeGridItem: (gridItemId: String) -> Unit,
     onResizeHomeGridItem: (gridItemId: String, cellX: Int, cellY: Int, spanX: Int, spanY: Int) -> Unit,
     onMoveHomeGridItem: (gridItemId: String, targetPageId: String, cellX: Int, cellY: Int) -> Unit,
@@ -248,6 +251,7 @@ fun LauncherScreen(
     var appForPolicyConfig by remember { mutableStateOf<AppInfo?>(null) }
     var appForAddToPage by remember { mutableStateOf<AppInfo?>(null) }
     var appForMoveFolder by remember { mutableStateOf<AppInfo?>(null) }
+    var appForQuickFolderSheet by remember { mutableStateOf<AppInfo?>(null) }
     var newFolderForApp by remember { mutableStateOf<AppInfo?>(null) }
     var openFolderSheetId by remember { mutableStateOf<String?>(null) }
     var editingFolder by remember { mutableStateOf<DrawerFolderUi?>(null) }
@@ -260,12 +264,21 @@ fun LauncherScreen(
     var draggedApp by remember { mutableStateOf<AppInfo?>(null) }
     var dragRootPosition by remember { mutableStateOf(Offset.Zero) }
     val gridMetricsByPage = remember { mutableStateMapOf<String, HomeGridDropMetrics>() }
+    val drawerFolderBoundsById = remember { mutableStateMapOf<String, Rect>() }
+    var quickFolderDropBounds by remember { mutableStateOf(Rect.Zero) }
+    var activeExternalEdgeZone by remember { mutableIntStateOf(0) }
+    var lastExternalHoverTargetKey by remember { mutableStateOf<String?>(null) }
+    var externalHoverLabel by remember { mutableStateOf<String?>(null) }
 
     var activeGridDrag by remember { mutableStateOf<ActiveGridDragState?>(null) }
     var armedGridItemId by remember { mutableStateOf<String?>(null) }
     var activeVisibleHubPageId by remember { mutableStateOf<String?>(null) }
     var activeFolderExtractDrag by remember { mutableStateOf<ActiveFolderExtractDragState?>(null) }
     var openHomeFolderGridItemId by remember { mutableStateOf<String?>(null) }
+    var openHomeFolderOriginInRoot by remember { mutableStateOf<Offset?>(null) }
+    var lastOpenHomeFolderItem by remember { mutableStateOf<HomeGridItemUi?>(null) }
+    var dismissedFolderByExtractDrag by remember { mutableStateOf(false) }
+    var rootBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
     var renamingHomeFolder by remember { mutableStateOf<HomeFolderUi?>(null) }
     var confirmedMergeTargetKey by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pagerBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
@@ -280,12 +293,29 @@ fun LauncherScreen(
             it.id == id && it.itemType == HomeGridItemType.HOME_FOLDER && it.homeFolder != null
         }
     }
+    SideEffect {
+        if (openHomeFolderItem != null) {
+            lastOpenHomeFolderItem = openHomeFolderItem
+        }
+    }
     LaunchedEffect(openHomeFolderGridItemId, openHomeFolderItem) {
         if (openHomeFolderGridItemId != null && openHomeFolderItem == null) {
             openHomeFolderGridItemId = null
             activeFolderExtractDrag = null
         }
     }
+
+    val allHomeFolders = remember(uiState.activeHomeGridItems) {
+        uiState.activeHomeGridItems.mapNotNull { item ->
+            val folder = item.homeFolder
+            if (item.itemType == HomeGridItemType.HOME_FOLDER && folder != null) {
+                item to folder
+            } else {
+                null
+            }
+        }
+    }
+    val hasAnyFolders = uiState.drawerFolders.isNotEmpty() || allHomeFolders.isNotEmpty()
 
     val isExternalDragActive = draggedApp != null
     val isFolderExtractOutside = activeFolderExtractDrag?.hasLeftFolderCard == true
@@ -335,10 +365,28 @@ fun LauncherScreen(
         }
     }
 
+    LaunchedEffect(isExternalDragActive) {
+        if (!isExternalDragActive) {
+            activeExternalEdgeZone = 0
+            lastExternalHoverTargetKey = null
+            externalHoverLabel = null
+        }
+    }
+
     fun openHomeSpaceMenu(pageId: String) {
         if (isGlobalGestureBlocked) return
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         homeActionMenuPageId = pageId
+    }
+
+    fun openHomeFolderFromBounds(item: HomeGridItemUi, bounds: Rect) {
+        dismissedFolderByExtractDrag = false
+        openHomeFolderOriginInRoot = if (bounds.width > 0f && bounds.height > 0f) {
+            Offset(bounds.center.x, bounds.top + bounds.height * 0.42f)
+        } else {
+            null
+        }
+        openHomeFolderGridItemId = item.id
     }
 
     fun computeDropCell(pageId: String, rootPos: Offset): Pair<Int, Int>? {
@@ -350,6 +398,31 @@ fun LauncherScreen(
         val cellY = floor(relY / metrics.cellHeightPx).toInt().coerceIn(0, (metrics.rows - 1).coerceAtLeast(0))
         return cellX to cellY
     }
+
+    fun findHoveredHomeFolder(pageId: String, cell: Pair<Int, Int>?): HomeGridItemUi? {
+        val targetCell = cell ?: return null
+        return uiState.activeHomeGridItems.firstOrNull { item ->
+            item.pageId == pageId &&
+                item.itemType == HomeGridItemType.HOME_FOLDER &&
+                item.homeFolder != null &&
+                targetCell.first in item.cellX until (item.cellX + item.spanX) &&
+                targetCell.second in item.cellY until (item.cellY + item.spanY)
+        }
+    }
+
+    fun findHoveredDrawerFolderId(app: AppInfo?, rootPos: Offset): String? {
+        if (app == null) return null
+        val currentFolderId = uiState.appFolderIdByKey[app.appKey]
+        return drawerFolderBoundsById.entries.firstOrNull { (folderId, bounds) ->
+            folderId != currentFolderId && bounds.width > 0f && bounds.height > 0f && bounds.contains(rootPos)
+        }?.key
+    }
+
+    fun isPointInQuickFolderDrop(rootPos: Offset): Boolean =
+        hasAnyFolders &&
+            quickFolderDropBounds.width > 0f &&
+            quickFolderDropBounds.height > 0f &&
+            quickFolderDropBounds.contains(rootPos)
 
     fun computeGridDropPreview(
         drag: ActiveGridDragState,
@@ -551,6 +624,9 @@ fun LauncherScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                rootBoundsInRoot = coords.boundsInRoot()
+            }
             .background(scrimBrush)
             .swipeDownNotificationGesture(enabled = !isGlobalGestureBlocked, onTrigger = onExpandNotificationShade)
             .pointerInput(Unit) {
@@ -595,6 +671,38 @@ fun LauncherScreen(
                     }
                     else -> null
                 }
+                val hoveredHomeFolderItem = if (isExternalDragActive && activeHubPage != null) {
+                    findHoveredHomeFolder(activeHubPage.pageId, hoveredDropCell)
+                } else {
+                    null
+                }
+                val isHoveringQuickFolderDrop = isExternalDragActive && isPointInQuickFolderDrop(dragRootPosition)
+                val hoveredDrawerFolderId = if (isExternalDragActive && !isHoveringQuickFolderDrop) {
+                    findHoveredDrawerFolderId(draggedApp, dragRootPosition)
+                } else {
+                    null
+                }
+                val expandedHoverTargetKey = when {
+                    !isExternalDragActive -> null
+                    isHoveringQuickFolderDrop -> "quick"
+                    hoveredDrawerFolderId != null -> "drawer:$hoveredDrawerFolderId"
+                    hoveredHomeFolderItem != null -> "home:${hoveredHomeFolderItem.id}"
+                    else -> null
+                }
+                val expandedHoverLabel = when {
+                    !isExternalDragActive -> null
+                    isHoveringQuickFolderDrop -> "Move to Folder"
+                    hoveredDrawerFolderId != null -> uiState.drawerFolders.firstOrNull { it.folderId == hoveredDrawerFolderId }?.name
+                    hoveredHomeFolderItem != null -> hoveredHomeFolderItem.homeFolder?.name
+                    else -> null
+                }
+                LaunchedEffect(expandedHoverTargetKey, expandedHoverLabel) {
+                    if (expandedHoverTargetKey != null && expandedHoverTargetKey != lastExternalHoverTargetKey) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    lastExternalHoverTargetKey = expandedHoverTargetKey
+                    externalHoverLabel = expandedHoverLabel
+                }
                 val currentDropPreview = activeGridDrag?.let { drag ->
                     activeHubPage?.let { computeGridDropPreview(drag, it.pageId) }
                 } ?: transientCollisionPreview
@@ -627,17 +735,34 @@ fun LauncherScreen(
                     }
                 }
 
-                // Discrete edge-dwell paging for dragging grid items across WIDGET_HUB pages (Expanded)
-                val expandedEdgeZone = activeGridDrag?.let { drag ->
-                    when {
-                        pagerBoundsInRoot.width > 0f && drag.currentRootPosition.x <= pagerBoundsInRoot.left + edgeDwellPx -> -1
-                        pagerBoundsInRoot.width > 0f && drag.currentRootPosition.x >= pagerBoundsInRoot.right - edgeDwellPx -> 1
-                        else -> 0
+                // Discrete edge-dwell paging for dragging grid items or App List apps across WIDGET_HUB pages (Expanded)
+                val expandedEdgeZone = when {
+                    activeGridDrag != null -> {
+                        val drag = activeGridDrag!!
+                        when {
+                            pagerBoundsInRoot.width > 0f && drag.currentRootPosition.x <= pagerBoundsInRoot.left + edgeDwellPx -> -1
+                            pagerBoundsInRoot.width > 0f && drag.currentRootPosition.x >= pagerBoundsInRoot.right - edgeDwellPx -> 1
+                            else -> 0
+                        }
                     }
-                } ?: 0
-                LaunchedEffect(activeGridDrag != null, expandedEdgeZone, pagerState.currentPage, widgetHubPages) {
-                    if (activeGridDrag == null || expandedEdgeZone == 0) {
+
+                    isExternalDragActive && widgetHubPages.size > 1 -> {
+                        val pos = dragRootPosition
+                        when {
+                            pagerBoundsInRoot.width > 0f && pos.x <= pagerBoundsInRoot.left + edgeDwellPx -> -1
+                            pagerBoundsInRoot.width > 0f &&
+                                pos.x in (pagerBoundsInRoot.right - edgeDwellPx)..pagerBoundsInRoot.right -> 1
+                            else -> 0
+                        }
+                    }
+
+                    else -> 0
+                }
+                LaunchedEffect(activeGridDrag != null, isExternalDragActive, expandedEdgeZone, pagerState.currentPage, widgetHubPages) {
+                    val isDraggingAny = activeGridDrag != null || isExternalDragActive
+                    if (!isDraggingAny || expandedEdgeZone == 0) {
                         activeEdgeGlowZone = 0
+                        activeExternalEdgeZone = 0
                         return@LaunchedEffect
                     }
                     val targetIdx = if (expandedEdgeZone < 0) {
@@ -647,11 +772,17 @@ fun LauncherScreen(
                     }
                     if (targetIdx == null) {
                         activeEdgeGlowZone = 0
+                        activeExternalEdgeZone = 0
                         return@LaunchedEffect
                     }
-                    activeEdgeGlowZone = expandedEdgeZone
-                    delay(500L)
                     if (activeGridDrag != null) {
+                        activeEdgeGlowZone = expandedEdgeZone
+                    } else {
+                        activeExternalEdgeZone = expandedEdgeZone
+                    }
+                    delay(500L)
+                    if (activeGridDrag != null || draggedApp != null) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         pagerState.animateScrollToPage(targetIdx)
                     }
                 }
@@ -752,12 +883,13 @@ fun LauncherScreen(
                                         isActiveHubPage = isActiveHub,
                                         hoveredDropCell = if (isActiveHub) hoveredDropCell else null,
                                         isDraggingExternalApp = isExternalDragActive || isFolderExtractOutside,
+                                        externalHoveredFolderId = if (isActiveHub) hoveredHomeFolderItem?.id else null,
                                         onGridMetricsChanged = { metrics ->
                                             gridMetricsByPage[metrics.pageId] = metrics
                                         },
                                         onItemLongPressArmedChanged = { armedGridItemId = it },
                                         onLaunchApp = onLaunchApp,
-                                        onOpenHomeFolder = { item -> openHomeFolderGridItemId = item.id },
+                                        onOpenHomeFolder = ::openHomeFolderFromBounds,
                                         onOpenAppGridContextMenu = { item, app ->
                                             onOpenAppContextMenu(app, item.id, item.pageId, false, null)
                                         },
@@ -803,12 +935,13 @@ fun LauncherScreen(
                                         isActiveHubPage = isActiveHub,
                                         hoveredDropCell = if (isActiveHub) hoveredDropCell else null,
                                         isDraggingExternalApp = isExternalDragActive || isFolderExtractOutside,
+                                        externalHoveredFolderId = if (isActiveHub) hoveredHomeFolderItem?.id else null,
                                         onGridMetricsChanged = { metrics ->
                                             gridMetricsByPage[metrics.pageId] = metrics
                                         },
                                         onItemLongPressArmedChanged = { armedGridItemId = it },
                                         onLaunchApp = onLaunchApp,
-                                        onOpenHomeFolder = { item -> openHomeFolderGridItemId = item.id },
+                                        onOpenHomeFolder = ::openHomeFolderFromBounds,
                                         onOpenAppGridContextMenu = { item, app ->
                                             onOpenAppContextMenu(app, item.id, item.pageId, false, null)
                                         },
@@ -925,13 +1058,36 @@ fun LauncherScreen(
                             } else {
                                 null
                             }
-                            if (app != null && targetPageId != null && dropCell != null) {
-                                onAddAppToHomePage(app, targetPageId, dropCell.first, dropCell.second)
+                            when {
+                                app == null -> Unit
+                                isHoveringQuickFolderDrop -> appForQuickFolderSheet = app
+                                hoveredDrawerFolderId != null -> onMoveAppToFolder(app, hoveredDrawerFolderId)
+                                hoveredHomeFolderItem?.homeFolder != null -> {
+                                    onAddAppToHomeFolder(app, hoveredHomeFolderItem.homeFolder.folderId)
+                                }
+                                targetPageId != null && dropCell != null -> {
+                                    onAddAppToHomePage(app, targetPageId, dropCell.first, dropCell.second)
+                                }
                             }
                             draggedApp = null
+                            activeExternalEdgeZone = 0
                         },
                         onAppDragCancel = {
                             draggedApp = null
+                            activeExternalEdgeZone = 0
+                        },
+                        draggedApp = draggedApp,
+                        hoveredDrawerFolderId = hoveredDrawerFolderId,
+                        hasAnyFolders = hasAnyFolders,
+                        isHoveringQuickFolderDrop = isHoveringQuickFolderDrop,
+                        onDrawerFolderBoundsChanged = { folderId, bounds ->
+                            drawerFolderBoundsById[folderId] = bounds
+                        },
+                        onDrawerFolderBoundsRemoved = { folderId ->
+                            drawerFolderBoundsById.remove(folderId)
+                        },
+                        onQuickFolderDropBoundsChanged = { bounds ->
+                            quickFolderDropBounds = bounds
                         },
                         modifier = Modifier
                             .weight(if (widgetHubPages.isNotEmpty()) 0.44f else 1f)
@@ -968,8 +1124,41 @@ fun LauncherScreen(
                     else -> null
                 }
                 val currentHubPage = currentPage?.takeIf { it.pageType == LauncherPageType.WIDGET_HUB }
+                val isOnAppListPage = currentPage?.pageType == LauncherPageType.APP_LIST
                 LaunchedEffect(currentHubPage?.pageId) {
                     activeVisibleHubPageId = currentHubPage?.pageId
+                }
+                val hoveredHomeFolderItem = if (isExternalDragActive && currentHubPage != null) {
+                    findHoveredHomeFolder(currentHubPage.pageId, hoveredDropCell)
+                } else {
+                    null
+                }
+                val isHoveringQuickFolderDrop = isExternalDragActive && isOnAppListPage && isPointInQuickFolderDrop(dragRootPosition)
+                val hoveredDrawerFolderId = if (isExternalDragActive && isOnAppListPage && !isHoveringQuickFolderDrop) {
+                    findHoveredDrawerFolderId(draggedApp, dragRootPosition)
+                } else {
+                    null
+                }
+                val compactHoverTargetKey = when {
+                    !isExternalDragActive -> null
+                    isHoveringQuickFolderDrop -> "quick"
+                    hoveredDrawerFolderId != null -> "drawer:$hoveredDrawerFolderId"
+                    hoveredHomeFolderItem != null -> "home:${hoveredHomeFolderItem.id}"
+                    else -> null
+                }
+                val compactHoverLabel = when {
+                    !isExternalDragActive -> null
+                    isHoveringQuickFolderDrop -> "Move to Folder"
+                    hoveredDrawerFolderId != null -> uiState.drawerFolders.firstOrNull { it.folderId == hoveredDrawerFolderId }?.name
+                    hoveredHomeFolderItem != null -> hoveredHomeFolderItem.homeFolder?.name
+                    else -> null
+                }
+                LaunchedEffect(compactHoverTargetKey, compactHoverLabel) {
+                    if (compactHoverTargetKey != null && compactHoverTargetKey != lastExternalHoverTargetKey) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    lastExternalHoverTargetKey = compactHoverTargetKey
+                    externalHoverLabel = compactHoverLabel
                 }
                 val currentDropPreview = activeGridDrag?.let { drag ->
                     currentHubPage?.let { computeGridDropPreview(drag, it.pageId) }
@@ -1036,50 +1225,45 @@ fun LauncherScreen(
                     }
                 }
 
-                // Helper to find nearest widget hub page when dragging an app from App List
-                fun nearestWidgetHubIndex(fromIndex: Int): Int? {
-                    var bestIndex: Int? = null
-                    var bestDistance = Int.MAX_VALUE
-                    pages.forEachIndexed { idx, p ->
-                        if (p.pageType == LauncherPageType.WIDGET_HUB) {
-                            val dist = kotlin.math.abs(idx - fromIndex)
-                            if (dist < bestDistance) {
-                                bestDistance = dist
-                                bestIndex = idx
-                            }
-                        }
-                    }
-                    return bestIndex
-                }
-
-                // Auto-page left/right to adjacent widget hub pages when dragging near screen edges
-                LaunchedEffect(isExternalDragActive, dragRootPosition.x, pages) {
-                    if (!isExternalDragActive) return@LaunchedEffect
+                // Discrete edge-dwell paging for dragging an app from App List onto Home pages / Home folders
+                val externalEdgeZone = if (isExternalDragActive) {
                     val x = dragRootPosition.x
                     when {
-                        x < edgeHoverPx && pagerState.currentPage > 0 -> {
-                            val prevHub = (pagerState.currentPage - 1 downTo 0).firstOrNull { idx ->
-                                pages[idx].pageType == LauncherPageType.WIDGET_HUB
-                            }
-                            if (prevHub != null) {
-                                delay(550L)
-                                if (draggedApp != null) {
-                                    pagerState.animateScrollToPage(prevHub)
-                                }
-                            }
-                        }
-
-                        x > screenWidthPx - edgeHoverPx && pagerState.currentPage < pages.lastIndex -> {
-                            val nextHub = (pagerState.currentPage + 1..pages.lastIndex).firstOrNull { idx ->
-                                pages[idx].pageType == LauncherPageType.WIDGET_HUB
-                            }
-                            if (nextHub != null) {
-                                delay(550L)
-                                if (draggedApp != null) {
-                                    pagerState.animateScrollToPage(nextHub)
-                                }
-                            }
-                        }
+                        x <= edgeHoverPx -> -1
+                        x >= screenWidthPx - edgeHoverPx -> 1
+                        else -> 0
+                    }
+                } else {
+                    0
+                }
+                LaunchedEffect(isExternalDragActive, externalEdgeZone, pagerState.currentPage, pages) {
+                    if (!isExternalDragActive || externalEdgeZone == 0) {
+                        activeExternalEdgeZone = 0
+                        return@LaunchedEffect
+                    }
+                    val targetIdx = if (externalEdgeZone < 0) {
+                        (pagerState.currentPage - 1 downTo 0).firstOrNull { idx ->
+                            pages[idx].pageType == LauncherPageType.WIDGET_HUB
+                        } ?: (pagerState.currentPage - 1).takeIf { it >= 0 }
+                    } else {
+                        (pagerState.currentPage + 1..pages.lastIndex).firstOrNull { idx ->
+                            pages[idx].pageType == LauncherPageType.WIDGET_HUB
+                        } ?: (pagerState.currentPage + 1).takeIf { it <= pages.lastIndex }
+                    }
+                    if (targetIdx == null) {
+                        activeExternalEdgeZone = 0
+                        return@LaunchedEffect
+                    }
+                    activeExternalEdgeZone = externalEdgeZone
+                    val delayMs = if (pages.getOrNull(pagerState.currentPage)?.pageType == LauncherPageType.APP_LIST) {
+                        320L
+                    } else {
+                        480L
+                    }
+                    delay(delayMs)
+                    if (draggedApp != null) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        pagerState.animateScrollToPage(targetIdx)
                     }
                 }
 
@@ -1133,7 +1317,7 @@ fun LauncherScreen(
                         state = pagerState,
                         key = { pageIndex -> pages[pageIndex].pageId },
                         userScrollEnabled = !isGlobalGestureBlocked,
-                        beyondViewportPageCount = if (isGridDragOrMoveActive) {
+                        beyondViewportPageCount = if (isGridDragOrMoveActive || isExternalDragActive) {
                             maxOf(1, pages.size)
                         } else {
                             1
@@ -1210,12 +1394,13 @@ fun LauncherScreen(
                                             isActiveHubPage = isCurrentHub,
                                             hoveredDropCell = if (isCurrentHub) hoveredDropCell else null,
                                             isDraggingExternalApp = isExternalDragActive || isFolderExtractOutside,
+                                            externalHoveredFolderId = if (isCurrentHub) hoveredHomeFolderItem?.id else null,
                                             onGridMetricsChanged = { metrics ->
                                                 gridMetricsByPage[metrics.pageId] = metrics
                                             },
                                             onItemLongPressArmedChanged = { armedGridItemId = it },
                                             onLaunchApp = onLaunchApp,
-                                            onOpenHomeFolder = { item -> openHomeFolderGridItemId = item.id },
+                                            onOpenHomeFolder = ::openHomeFolderFromBounds,
                                             onOpenAppGridContextMenu = { item, app ->
                                                 onOpenAppContextMenu(app, item.id, item.pageId, false, null)
                                             },
@@ -1262,12 +1447,13 @@ fun LauncherScreen(
                                             isActiveHubPage = isCurrentHub,
                                             hoveredDropCell = if (isCurrentHub) hoveredDropCell else null,
                                             isDraggingExternalApp = isExternalDragActive || isFolderExtractOutside,
+                                            externalHoveredFolderId = if (isCurrentHub) hoveredHomeFolderItem?.id else null,
                                             onGridMetricsChanged = { metrics ->
                                                 gridMetricsByPage[metrics.pageId] = metrics
                                             },
                                             onItemLongPressArmedChanged = { armedGridItemId = it },
                                             onLaunchApp = onLaunchApp,
-                                            onOpenHomeFolder = { item -> openHomeFolderGridItemId = item.id },
+                                            onOpenHomeFolder = ::openHomeFolderFromBounds,
                                             onOpenAppGridContextMenu = { item, app ->
                                                 onOpenAppContextMenu(app, item.id, item.pageId, false, null)
                                             },
@@ -1310,15 +1496,9 @@ fun LauncherScreen(
                                         onOpenCustomOrder = { isCustomOrderDialogOpen = true },
                                         onOpenUsageAccessSettings = onOpenUsageAccessSettings,
                                         onAppDragStart = { app, rootPos ->
-                                            val nearestHub = nearestWidgetHubIndex(appListPageIndex)
-                                            if (nearestHub != null) {
+                                            if (widgetHubPages.isNotEmpty() || uiState.drawerFolders.isNotEmpty()) {
                                                 draggedApp = app
                                                 dragRootPosition = rootPos
-                                                if (pagerState.currentPage == appListPageIndex) {
-                                                    coroutineScope.launch {
-                                                        pagerState.animateScrollToPage(nearestHub)
-                                                    }
-                                                }
                                             }
                                         },
                                         onAppDragMove = { rootPos ->
@@ -1326,21 +1506,49 @@ fun LauncherScreen(
                                         },
                                         onAppDragEnd = {
                                             val app = draggedApp
-                                            val targetHubPage = currentPage
-                                                ?.takeIf { it.pageType == LauncherPageType.WIDGET_HUB }
-                                                ?: widgetHubPages.firstOrNull()
-                                            if (app != null && targetHubPage != null) {
-                                                val dropCell = computeDropCell(targetHubPage.pageId, dragRootPosition)
-                                                if (dropCell != null) {
-                                                    onAddAppToHomePage(app, targetHubPage.pageId, dropCell.first, dropCell.second)
-                                                } else {
-                                                    onAddAppToHomePage(app, targetHubPage.pageId, null, null)
+                                            when {
+                                                app == null -> Unit
+                                                isOnAppListPage -> {
+                                                    when {
+                                                        isHoveringQuickFolderDrop -> appForQuickFolderSheet = app
+                                                        hoveredDrawerFolderId != null -> onMoveAppToFolder(app, hoveredDrawerFolderId)
+                                                    }
+                                                }
+                                                currentHubPage != null -> {
+                                                    val dropCell = computeDropCell(currentHubPage.pageId, dragRootPosition)
+                                                    when {
+                                                        hoveredHomeFolderItem?.homeFolder != null -> {
+                                                            onAddAppToHomeFolder(app, hoveredHomeFolderItem.homeFolder.folderId)
+                                                        }
+                                                        dropCell != null -> {
+                                                            onAddAppToHomePage(app, currentHubPage.pageId, dropCell.first, dropCell.second)
+                                                        }
+                                                        else -> {
+                                                            onAddAppToHomePage(app, currentHubPage.pageId, null, null)
+                                                        }
+                                                    }
                                                 }
                                             }
                                             draggedApp = null
+                                            activeExternalEdgeZone = 0
                                         },
                                         onAppDragCancel = {
                                             draggedApp = null
+                                            activeExternalEdgeZone = 0
+                                        },
+                                        draggedApp = draggedApp,
+                                        hoveredDrawerFolderId = hoveredDrawerFolderId,
+                                        hasAnyFolders = hasAnyFolders,
+                                        isHoveringQuickFolderDrop = isHoveringQuickFolderDrop,
+                                        showDragToHomeEdgeHint = isOnAppListPage && widgetHubPages.isNotEmpty(),
+                                        onDrawerFolderBoundsChanged = { folderId, bounds ->
+                                            drawerFolderBoundsById[folderId] = bounds
+                                        },
+                                        onDrawerFolderBoundsRemoved = { folderId ->
+                                            drawerFolderBoundsById.remove(folderId)
+                                        },
+                                        onQuickFolderDropBoundsChanged = { bounds ->
+                                            quickFolderDropBounds = bounds
                                         },
                                         modifier = pageModifier,
                                     )
@@ -1405,8 +1613,13 @@ fun LauncherScreen(
         }
 
         // Subtle edge glow while dwelling on left/right edge for cross-page dragging
-        if (activeGridDrag != null && activeEdgeGlowZone != 0) {
-            val isLeft = activeEdgeGlowZone < 0
+        val effectiveEdgeGlowZone = when {
+            activeGridDrag != null && activeEdgeGlowZone != 0 -> activeEdgeGlowZone
+            isExternalDragActive && activeExternalEdgeZone != 0 -> activeExternalEdgeZone
+            else -> 0
+        }
+        if (effectiveEdgeGlowZone != 0) {
+            val isLeft = effectiveEdgeGlowZone < 0
             Box(
                 modifier = Modifier
                     .align(if (isLeft) Alignment.CenterStart else Alignment.CenterEnd)
@@ -1450,38 +1663,42 @@ fun LauncherScreen(
             }
         }
 
-        // Translucent expanded Home Folder overlay (in-root so drag-out stays in same pointer stream)
-        openHomeFolderItem?.homeFolder?.let { folder ->
-            HomeFolderOverlay(
-                folderGridItemId = openHomeFolderItem.id,
-                folder = folder,
-                activeTheme = activeTheme,
-                appPolicies = uiState.appPolicies,
-                resolveUsageBadge = uiState::restrictedUsageBadgeFor,
-                isWideLayout = windowSizeClass.widthSizeClass == WindowWidthSizeClass.Expanded,
-                activeExtractDrag = activeFolderExtractDrag,
-                onLaunchApp = onLaunchApp,
-                onRenameFolder = onRenameHomeFolder,
-                onAppLongPressInFolder = { folderId, folderName, app ->
-                    onOpenHomeFolderAppContextMenu(folderId, folderName, app)
-                },
-                onExtractDragStart = { dragState ->
-                    activeFolderExtractDrag = dragState
-                },
-                onExtractDragMove = { currentRoot, hasLeft ->
-                    activeFolderExtractDrag = activeFolderExtractDrag?.copy(
-                        currentRootPosition = currentRoot,
-                        hasLeftFolderCard = hasLeft,
-                    )
-                },
-                onExtractDragEnd = {
-                    val drag = activeFolderExtractDrag
-                    activeFolderExtractDrag = null
-                    if (drag != null && drag.hasLeftFolderCard) {
-                        val targetPageId = gridMetricsByPage.keys.firstOrNull { key ->
-                            gridMetricsByPage[key]?.boundsInRoot?.contains(drag.currentRootPosition) == true
-                        } ?: openHomeFolderItem.pageId
+        // Translucent expanded Home Folder overlay (always mounted so enter/exit animations run smoothly)
+        HomeFolderOverlay(
+            visible = openHomeFolderItem != null,
+            folderItem = openHomeFolderItem ?: lastOpenHomeFolderItem,
+            originInRoot = openHomeFolderOriginInRoot,
+            parentBoundsInRoot = rootBoundsInRoot,
+            suppressOverlayVisibility = dismissedFolderByExtractDrag,
+            activeTheme = activeTheme,
+            appPolicies = uiState.appPolicies,
+            resolveUsageBadge = uiState::restrictedUsageBadgeFor,
+            isWideLayout = windowSizeClass.widthSizeClass == WindowWidthSizeClass.Expanded,
+            activeExtractDrag = activeFolderExtractDrag,
+            onLaunchApp = onLaunchApp,
+            onRenameFolder = onRenameHomeFolder,
+            onAppLongPressInFolder = { folderId, folderName, app ->
+                onOpenHomeFolderAppContextMenu(folderId, folderName, app)
+            },
+            onExtractDragStart = { dragState ->
+                activeFolderExtractDrag = dragState
+            },
+            onExtractDragMove = { currentRoot, hasLeft ->
+                activeFolderExtractDrag = activeFolderExtractDrag?.copy(
+                    currentRootPosition = currentRoot,
+                    hasLeftFolderCard = hasLeft,
+                )
+            },
+            onExtractDragEnd = {
+                val drag = activeFolderExtractDrag
+                activeFolderExtractDrag = null
+                if (drag != null && drag.hasLeftFolderCard) {
+                    val targetPageId = gridMetricsByPage.keys.firstOrNull { key ->
+                        gridMetricsByPage[key]?.boundsInRoot?.contains(drag.currentRootPosition) == true
+                    } ?: openHomeFolderItem?.pageId ?: lastOpenHomeFolderItem?.pageId
+                    if (targetPageId != null) {
                         val dropCell = computeDropCell(targetPageId, drag.currentRootPosition)
+                        dismissedFolderByExtractDrag = true
                         openHomeFolderGridItemId = null
                         onExtractItemFromHomeFolder(
                             drag.folderId,
@@ -1493,17 +1710,18 @@ fun LauncherScreen(
                         )
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
-                },
-                onExtractDragCancel = {
-                    activeFolderExtractDrag = null
-                },
-                onDismiss = {
-                    openHomeFolderGridItemId = null
-                    activeFolderExtractDrag = null
-                },
-                modifier = Modifier.zIndex(40f),
-            )
-        }
+                }
+            },
+            onExtractDragCancel = {
+                activeFolderExtractDrag = null
+            },
+            onDismiss = {
+                dismissedFolderByExtractDrag = false
+                openHomeFolderGridItemId = null
+                activeFolderExtractDrag = null
+            },
+            modifier = Modifier.zIndex(40f),
+        )
 
         // Floating ghost pill while dragging an app out of an expanded Home Folder
         activeFolderExtractDrag?.let { drag ->
@@ -1548,6 +1766,16 @@ fun LauncherScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    externalHoverLabel?.let { targetLabel ->
+                        Text(
+                            text = " → $targetLabel",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -1691,6 +1919,16 @@ fun LauncherScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    externalHoverLabel?.let { targetLabel ->
+                        Text(
+                            text = " → $targetLabel",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -1828,6 +2066,28 @@ fun LauncherScreen(
                 newFolderForApp = app
             },
             onDismiss = { appForMoveFolder = null },
+        )
+    }
+
+    appForQuickFolderSheet?.let { app ->
+        QuickMoveToFolderSheet(
+            app = app,
+            homeFolders = allHomeFolders,
+            drawerFolders = uiState.drawerFolders,
+            currentDrawerFolderId = uiState.appFolderIdByKey[app.appKey],
+            activeTheme = activeTheme,
+            customIconBackgroundArgb = uiState.customIconBackgroundArgb,
+            customIconForegroundArgb = uiState.customIconForegroundArgb,
+            onSelectHomeFolder = { folderId ->
+                onAddAppToHomeFolder(app, folderId)
+            },
+            onSelectDrawerFolder = { folderId ->
+                onMoveAppToFolder(app, folderId)
+            },
+            onCreateNewDrawerFolder = {
+                newFolderForApp = app
+            },
+            onDismiss = { appForQuickFolderSheet = null },
         )
     }
 

@@ -433,6 +433,7 @@ fun BottomBarSubScreen(
     onUpdateDockConfig: ((DockConfig) -> DockConfig) -> Unit,
     onMoveDockItem: (appKey: String, moveLeft: Boolean) -> Unit,
     onRemoveAppFromDock: (AppInfo) -> Unit,
+    onResetDockToDefaults: () -> Unit,
     onOpenDockAppPicker: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -620,19 +621,8 @@ fun BottomBarSubScreen(
                             style = MaterialTheme.typography.titleSmall,
                             color = Color.White,
                         )
-                        if (dockConfig.useCustomPinnedEntries || dockConfig.pinnedEntries.isNotEmpty()) {
-                            TextButton(
-                                onClick = {
-                                    onUpdateDockConfig {
-                                        it.copy(
-                                            pinnedEntries = emptyList(),
-                                            useCustomPinnedEntries = false,
-                                        )
-                                    }
-                                },
-                            ) {
-                                Text("Use favorites")
-                            }
+                        TextButton(onClick = onResetDockToDefaults) {
+                            Text("Reset defaults")
                         }
                     }
 

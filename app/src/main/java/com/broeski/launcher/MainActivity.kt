@@ -128,6 +128,7 @@ class MainActivity : ComponentActivity() {
                                 onUpdateRowSpacing = viewModel::onUpdateRowSpacing,
                                 onSelectTextAlignment = viewModel::onSelectTextAlignment,
                                 onSelectScrollbarSide = viewModel::onSelectScrollbarSide,
+                                onSelectAlphabetSliderPosition = viewModel::onSelectAlphabetSliderPosition,
                                 onSelectHomeGridDensity = { density ->
                                     viewModel.onSelectHomeGridDensity(density, useActiveLayout = false)
                                 },
@@ -188,6 +189,9 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onRemoveAppFromDock = { app ->
                                     viewModel.onRemoveAppFromDock(app, useActiveLayout = false)
+                                },
+                                onResetDockToDefaults = {
+                                    viewModel.onResetDockToDefaults(useActiveLayout = false)
                                 },
                                 onMoveDockItem = { appKey, moveLeft ->
                                     viewModel.onMoveDockItem(
@@ -319,6 +323,7 @@ class MainActivity : ComponentActivity() {
                             onFinishMoveGridItem = viewModel::onFinishMoveGridItem,
                             onDismissMenusForDrag = viewModel::onDismissMenusForDrag,
                             onAddAppToHomePage = viewModel::onAddAppToHomePage,
+                            onAddAppToHomeFolder = viewModel::onAddAppToHomeFolder,
                             onRemoveHomeGridItem = viewModel::onRemoveHomeGridItem,
                             onResizeHomeGridItem = viewModel::onResizeHomeGridItem,
                             onMoveHomeGridItem = viewModel::onMoveHomeGridItem,

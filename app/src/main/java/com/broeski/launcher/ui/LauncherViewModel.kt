@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.broeski.launcher.data.font.FontLoader
 import com.broeski.launcher.data.iconpack.IconComposer
 import com.broeski.launcher.data.iconpack.IconPackManager
+import com.broeski.launcher.data.model.AlphabetSliderPosition
 import com.broeski.launcher.data.model.AppIconOverrideMode
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppOverride
@@ -129,6 +130,9 @@ class LauncherViewModel @Inject constructor(
     private var pendingWidgetAdd: PendingWidgetAddRequest? = null
 
     init {
+        viewModelScope.launch {
+            themeRepository.seedDefaultDockIfNeeded()
+        }
         viewModelScope.launch {
             themeRepository.themeConfig.collect { config ->
                 applyThemeConfig(config)
@@ -1249,7 +1253,48 @@ class LauncherViewModel @Inject constructor(
 
     fun onSelectScrollbarSide(side: ScrollbarSide) {
         updateEditingTheme { theme ->
-            theme.copy(scrollbarSide = side)
+            val updatedPosition = when (theme.alphabetSliderPosition) {
+                AlphabetSliderPosition.FULL_HEIGHT -> AlphabetSliderPosition.FULL_HEIGHT
+                AlphabetSliderPosition.BOTTOM_LEFT,
+                AlphabetSliderPosition.BOTTOM_RIGHT,
+                -> if (side == ScrollbarSide.LEFT) {
+                    AlphabetSliderPosition.BOTTOM_LEFT
+                } else {
+                    AlphabetSliderPosition.BOTTOM_RIGHT
+                }
+
+                AlphabetSliderPosition.CENTER_LEFT,
+                AlphabetSliderPosition.CENTER_RIGHT,
+                -> if (side == ScrollbarSide.LEFT) {
+                    AlphabetSliderPosition.CENTER_LEFT
+                } else {
+                    AlphabetSliderPosition.CENTER_RIGHT
+                }
+            }
+            theme.copy(
+                scrollbarSide = side,
+                alphabetSliderPosition = updatedPosition,
+            )
+        }
+    }
+
+    fun onSelectAlphabetSliderPosition(position: AlphabetSliderPosition) {
+        updateEditingTheme { theme ->
+            val updatedSide = when (position) {
+                AlphabetSliderPosition.BOTTOM_LEFT,
+                AlphabetSliderPosition.CENTER_LEFT,
+                -> ScrollbarSide.LEFT
+
+                AlphabetSliderPosition.BOTTOM_RIGHT,
+                AlphabetSliderPosition.CENTER_RIGHT,
+                -> ScrollbarSide.RIGHT
+
+                AlphabetSliderPosition.FULL_HEIGHT -> theme.scrollbarSide
+            }
+            theme.copy(
+                alphabetSliderPosition = position,
+                scrollbarSide = updatedSide,
+            )
         }
     }
 
@@ -1614,7 +1659,11 @@ class LauncherViewModel @Inject constructor(
         } else {
             state.dockApps.map { it.appKey }
         }).toMutableList()
-        val index = entries.indexOfFirst { it == appKey }
+        val matchingApp = state.dockApps.firstOrNull { it.appKey == appKey }
+            ?: state.rawApps.firstOrNull { it.appKey == appKey }
+        val index = entries.indexOfFirst { entry ->
+            entry == appKey || (matchingApp != null && !matchingApp.isPinnedShortcut && entry == matchingApp.packageName)
+        }
         if (index < 0) return
         val targetIndex = if (moveLeft) index - 1 else index + 1
         if (targetIndex !in entries.indices) return
@@ -1635,6 +1684,18 @@ class LauncherViewModel @Inject constructor(
                 pinnedEntries = orderedKeys,
                 useCustomPinnedEntries = true,
             )
+        }
+    }
+
+    fun onResetDockToDefaults(useActiveLayout: Boolean = false) {
+        val target = if (useActiveLayout) currentActiveTarget() else currentEditingTarget()
+        viewModelScope.launch {
+            val defaults = themeRepository.resetDockToDefaults(target)
+            if (defaults.isNotEmpty()) {
+                postStatus("Dock reset to default apps")
+            } else {
+                postStatus("No default Phone, SMS, or Browser apps found")
+            }
         }
     }
 
@@ -2095,6 +2156,26 @@ class LauncherViewModel @Inject constructor(
                 columns = spec.columns,
                 baseRows = spec.rows,
             )
+        }
+    }
+
+    fun onAddAppToHomeFolder(
+        app: AppInfo,
+        folderId: String,
+    ) {
+        val folderName = cachedHomeFolders.firstOrNull { it.folder.folderId == folderId }?.folder?.name
+            ?: "Folder"
+        viewModelScope.launch {
+            val added = homeGridRepository.addAppOrShortcutToHomeFolder(
+                folderId = folderId,
+                packageOrKey = app.appKey,
+                isShortcut = app.isPinnedShortcut,
+            )
+            if (added) {
+                postStatus("Added \"${app.label}\" to $folderName")
+            } else {
+                postStatus("\"${app.label}\" is already in $folderName")
+            }
         }
     }
 

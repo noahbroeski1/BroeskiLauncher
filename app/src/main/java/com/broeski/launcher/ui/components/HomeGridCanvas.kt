@@ -192,7 +192,7 @@ fun HomeGridCanvas(
     onGridMetricsChanged: (HomeGridDropMetrics) -> Unit,
     onItemLongPressArmedChanged: (String?) -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
-    onOpenHomeFolder: (HomeGridItemUi) -> Unit,
+    onOpenHomeFolder: (HomeGridItemUi, Rect) -> Unit,
     onOpenAppGridContextMenu: (HomeGridItemUi, AppInfo) -> Unit,
     onOpenWidgetContextMenu: (HomeGridItemUi) -> Unit,
     onOpenFolderContextMenu: (HomeGridItemUi) -> Unit,
@@ -212,6 +212,7 @@ fun HomeGridCanvas(
     onSwipeDown: () -> Unit,
     onBackgroundLongPress: () -> Unit,
     modifier: Modifier = Modifier,
+    externalHoveredFolderId: String? = null,
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -322,7 +323,7 @@ fun HomeGridCanvas(
                 }
 
                 // External drag drop indicator
-                if (hoveredDropCell != null && isDraggingExternalApp) {
+                if (hoveredDropCell != null && isDraggingExternalApp && externalHoveredFolderId == null) {
                     val (hx, hy) = hoveredDropCell
                     if (hx in 0 until gridSpec.columns && hy in 0 until effectiveRows) {
                         Box(
@@ -427,7 +428,8 @@ fun HomeGridCanvas(
                             isDraggedToOtherPage -> 0.25f
                             else -> 1f
                         }
-                        val isMergeTarget = confirmedMergeTargetId == item.id && !isBeingDragged
+                        val isMergeTarget = (confirmedMergeTargetId == item.id || externalHoveredFolderId == item.id) &&
+                            !isBeingDragged
                         val itemShape = if (
                             item.itemType == HomeGridItemType.APP ||
                             item.itemType == HomeGridItemType.SHORTCUT ||
@@ -510,7 +512,7 @@ fun HomeGridCanvas(
                                                 HomeGridItemType.APP,
                                                 HomeGridItemType.SHORTCUT,
                                                 -> latest.app?.let { currentOnLaunchApp(it) }
-                                                HomeGridItemType.HOME_FOLDER -> currentOnOpenHomeFolder(latest)
+                                                HomeGridItemType.HOME_FOLDER -> currentOnOpenHomeFolder(latest, itemBoundsInRoot)
                                                 HomeGridItemType.WIDGET,
                                                 HomeGridItemType.WIDGET_STACK,
                                                 -> currentOnOpenWidgetContextMenu(latest)
@@ -649,6 +651,7 @@ fun HomeGridCanvas(
                                                 isHighlighted = isDraggedOnThisPage || isBeingArmed || isSelectedForMove,
                                                 isMergeTarget = isMergeTarget,
                                                 interactionSource = interactionSource,
+                                                isDropTargetActive = isDraggingExternalApp,
                                             )
                                         }
                                     }

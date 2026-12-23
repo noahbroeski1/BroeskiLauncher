@@ -42,6 +42,15 @@ enum class ScrollbarSide(val displayName: String) {
 }
 
 @Serializable
+enum class AlphabetSliderPosition(val displayName: String) {
+    BOTTOM_RIGHT("Bottom Right"),
+    CENTER_RIGHT("Center Right"),
+    BOTTOM_LEFT("Bottom Left"),
+    CENTER_LEFT("Center Left"),
+    FULL_HEIGHT("Full Height"),
+}
+
+@Serializable
 enum class IconStyle(val displayName: String) {
     FULL_COLOR("Full Color"),
     MONOCHROME("Monochrome"),
@@ -220,6 +229,7 @@ data class LauncherTheme(
     val rowSpacingDp: Float = 4f,
     val textAlignment: LauncherTextAlignment = LauncherTextAlignment.LEFT,
     val scrollbarSide: ScrollbarSide = ScrollbarSide.RIGHT,
+    val alphabetSliderPosition: AlphabetSliderPosition = AlphabetSliderPosition.BOTTOM_RIGHT,
     val iconStyle: IconStyle = IconStyle.FULL_COLOR,
     val iconPackPackageName: String? = null,
     val appOverrides: Map<String, AppOverride> = emptyMap(),
@@ -235,6 +245,19 @@ data class LauncherTheme(
 ) {
     val widgetHubPages: List<LauncherPage>
         get() = pages.filter { it.pageType == LauncherPageType.WIDGET_HUB }
+
+    val effectiveScrollbarSide: ScrollbarSide
+        get() = when (alphabetSliderPosition) {
+            AlphabetSliderPosition.BOTTOM_LEFT,
+            AlphabetSliderPosition.CENTER_LEFT,
+            -> ScrollbarSide.LEFT
+
+            AlphabetSliderPosition.BOTTOM_RIGHT,
+            AlphabetSliderPosition.CENTER_RIGHT,
+            -> ScrollbarSide.RIGHT
+
+            AlphabetSliderPosition.FULL_HEIGHT -> scrollbarSide
+        }
 
     val appListPageIndex: Int
         get() = pages.indexOfFirst { it.pageType == LauncherPageType.APP_LIST }.coerceAtLeast(0)

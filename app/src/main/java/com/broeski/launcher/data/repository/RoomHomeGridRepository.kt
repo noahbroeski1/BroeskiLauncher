@@ -569,6 +569,30 @@ class RoomHomeGridRepository @Inject constructor(
         }
     }
 
+    override suspend fun addAppOrShortcutToHomeFolder(
+        folderId: String,
+        packageOrKey: String,
+        isShortcut: Boolean,
+    ): Boolean = withContext(ioDispatcher) {
+        launcherDatabase.withTransaction {
+            val folderWithItems = homeFolderDao.getFolderWithItems(folderId)
+                ?: return@withTransaction false
+            if (folderWithItems.items.any { it.packageOrKey == packageOrKey }) {
+                return@withTransaction false
+            }
+            val nextOrder = (homeFolderDao.getMaxSortOrder(folderId) ?: -1) + 1
+            homeFolderDao.upsertFolderItem(
+                HomeFolderItemEntity(
+                    folderId = folderId,
+                    packageOrKey = packageOrKey,
+                    isShortcut = isShortcut,
+                    sortOrder = nextOrder,
+                ),
+            )
+            true
+        }
+    }
+
     override suspend fun pruneMissingFolderItems(validKeys: Set<String>) {
         withContext(ioDispatcher) {
             launcherDatabase.withTransaction {

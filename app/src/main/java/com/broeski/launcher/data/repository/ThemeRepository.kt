@@ -20,6 +20,10 @@ interface ThemeRepository {
 
     suspend fun resetTheme(target: ThemeLayoutTarget)
 
+    suspend fun seedDefaultDockIfNeeded()
+
+    suspend fun resetDockToDefaults(target: ThemeLayoutTarget): List<String>
+
     suspend fun saveCustomIconPackPreset(
         name: String,
         config: CustomIconPackConfig,

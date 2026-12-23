@@ -57,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.broeski.launcher.data.model.AlphabetSliderPosition
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.DrawerFolderUi
 import com.broeski.launcher.data.model.DrawerSortMode
@@ -368,6 +369,7 @@ fun DrawerSortFoldersSubScreen(
     uiState: LauncherUiState,
     onSelectEditingLayoutTarget: (ThemeLayoutTarget) -> Unit,
     onSelectDrawerSortMode: (DrawerSortMode) -> Unit,
+    onSelectAlphabetSliderPosition: (AlphabetSliderPosition) -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
     onOpenCustomOrderDialog: () -> Unit,
     onReorderDrawerFolders: (orderedFolderIds: List<String>) -> Unit,
@@ -451,6 +453,35 @@ fun DrawerSortFoldersSubScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Reorder Apps")
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = "Slider Position",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Compact thumb-zone slider for one-handed reach, or full height.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.65f),
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AlphabetSliderPosition.entries.forEach { position ->
+                        FilterChip(
+                            selected = editingTheme.alphabetSliderPosition == position,
+                            onClick = { onSelectAlphabetSliderPosition(position) },
+                            label = { Text(position.displayName) },
+                        )
                     }
                 }
 

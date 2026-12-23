@@ -1,6 +1,11 @@
 package com.broeski.launcher.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -62,12 +67,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -77,6 +86,8 @@ import androidx.compose.ui.window.Dialog
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.DrawerFolderUi
+import com.broeski.launcher.data.model.HomeFolderUi
+import com.broeski.launcher.data.model.HomeGridItemUi
 import com.broeski.launcher.data.model.IconStyle
 import com.broeski.launcher.data.model.LauncherTheme
 
@@ -96,6 +107,9 @@ fun DrawerFolderCard(
     onAppDragMove: ((Offset) -> Unit)? = null,
     onAppDragEnd: (() -> Unit)? = null,
     onAppDragCancel: (() -> Unit)? = null,
+    isDropTargetActive: Boolean = false,
+    isDropHovered: Boolean = false,
+    onBoundsInRootChanged: ((Rect) -> Unit)? = null,
 ) {
     val monochromeFilter = remember {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
@@ -103,13 +117,52 @@ fun DrawerFolderCard(
     val isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled
     val filter = if (activeTheme.iconStyle == IconStyle.MONOCHROME && !isCustomIconPackEnabled) monochromeFilter else null
 
+    val cardScale by animateFloatAsState(
+        targetValue = if (isDropHovered) 1.02f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "drawerFolderDropScale",
+    )
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            isDropHovered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+            isDropTargetActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+            else -> Color.Black.copy(alpha = 0.28f)
+        },
+        animationSpec = tween(durationMillis = 150),
+        label = "drawerFolderDropColor",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isDropHovered -> MaterialTheme.colorScheme.primary
+            isDropTargetActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.58f)
+            else -> Color.White.copy(alpha = 0.14f)
+        },
+        animationSpec = tween(durationMillis = 150),
+        label = "drawerFolderDropBorder",
+    )
+    val borderWidth = when {
+        isDropHovered -> 2.5.dp
+        isDropTargetActive -> 1.5.dp
+        else -> 1.dp
+    }
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 8.dp)
+            .graphicsLayer {
+                scaleX = cardScale
+                scaleY = cardScale
+            }
+            .onGloballyPositioned { coords ->
+                onBoundsInRootChanged?.invoke(coords.boundsInRoot())
+            },
         shape = RoundedCornerShape(18.dp),
-        color = Color.Black.copy(alpha = 0.28f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        color = containerColor,
+        border = BorderStroke(borderWidth, borderColor),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -145,6 +198,23 @@ fun DrawerFolderCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.65f),
                     )
+                }
+
+                if (isDropHovered) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.padding(end = 6.dp),
+                    ) {
+                        Text(
+                            text = "Drop",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
                 }
 
                 IconButton(
@@ -416,6 +486,255 @@ fun DrawerFolderSheet(
                                 onDismiss()
                                 onAppLongClick(app)
                             },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuickMoveToFolderSheet(
+    app: AppInfo,
+    homeFolders: List<Pair<HomeGridItemUi, HomeFolderUi>>,
+    drawerFolders: List<DrawerFolderUi>,
+    currentDrawerFolderId: String?,
+    activeTheme: LauncherTheme,
+    customIconBackgroundArgb: Int?,
+    customIconForegroundArgb: Int?,
+    onSelectHomeFolder: (folderId: String) -> Unit,
+    onSelectDrawerFolder: (folderId: String) -> Unit,
+    onCreateNewDrawerFolder: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xF51A1C24),
+        contentColor = Color.White,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 24.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (app.icon != null) {
+                    Image(
+                        bitmap = app.icon,
+                        contentDescription = app.label,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .then(
+                                if (activeTheme.customIconPack.isEnabled) {
+                                    Modifier
+                                } else {
+                                    Modifier.clip(RoundedCornerShape(10.dp))
+                                },
+                            ),
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Move \"${app.label}\" to Folder",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Choose a Home folder or an App List folder",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.62f),
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.12f),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+            )
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (homeFolders.isNotEmpty()) {
+                    item(key = "hdr_home_folders") {
+                        Text(
+                            text = "Home Folders",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                        )
+                    }
+                    items(
+                        items = homeFolders,
+                        key = { (gridItem, folder) -> "qhome_${gridItem.id}_${folder.folderId}" },
+                    ) { (gridItem, folder) ->
+                        val isAlreadyInFolder = folder.items.any { it.packageOrKey == app.appKey }
+                        val pageLabel = activeTheme.displayTitleForPageId(gridItem.pageId)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.05f))
+                                .clickable {
+                                    onSelectHomeFolder(folder.folderId)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            HomeFolderPreviewIcon(
+                                folder = folder,
+                                iconStyle = activeTheme.iconStyle,
+                                iconShape = activeTheme.customIconPack.iconShape,
+                                isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
+                                customIconBackgroundArgb = customIconBackgroundArgb,
+                                customIconForegroundArgb = customIconForegroundArgb,
+                                size = 34.dp,
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = folder.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isAlreadyInFolder) MaterialTheme.colorScheme.primary else Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${folder.items.size} ${if (folder.items.size == 1) "app" else "apps"} • $pageLabel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.58f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (isAlreadyInFolder) {
+                                Text(
+                                    text = "In folder",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(end = 6.dp),
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Already in folder",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (drawerFolders.isNotEmpty()) {
+                    item(key = "hdr_drawer_folders") {
+                        Text(
+                            text = "App List Folders",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(
+                                start = 4.dp,
+                                end = 4.dp,
+                                top = if (homeFolders.isNotEmpty()) 12.dp else 6.dp,
+                                bottom = 6.dp,
+                            ),
+                        )
+                    }
+                    items(
+                        items = drawerFolders,
+                        key = { "qdrawer_${it.folderId}" },
+                    ) { folder ->
+                        val isCurrent = folder.folderId == currentDrawerFolderId
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.05f))
+                                .clickable {
+                                    onSelectDrawerFolder(folder.folderId)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FolderIconBadge(
+                                folder = folder,
+                                iconFilter = null,
+                                isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
+                                modifier = Modifier.size(34.dp),
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = folder.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isCurrent) MaterialTheme.colorScheme.primary else Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${folder.apps.size} ${if (folder.apps.size == 1) "app" else "apps"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.58f),
+                                )
+                            }
+                            if (isCurrent) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Current folder",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item(key = "qnew_drawer_folder") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                onDismiss()
+                                onCreateNewDrawerFolder()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = "New App List Folder",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }

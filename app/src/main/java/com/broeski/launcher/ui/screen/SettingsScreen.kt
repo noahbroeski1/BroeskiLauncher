@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.broeski.launcher.data.model.AlphabetSliderPosition
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
 import com.broeski.launcher.data.model.CustomIconPackConfig
@@ -132,6 +133,7 @@ fun SettingsScreen(
     onUpdateRowSpacing: (Float) -> Unit,
     onSelectTextAlignment: (LauncherTextAlignment) -> Unit,
     onSelectScrollbarSide: (ScrollbarSide) -> Unit,
+    onSelectAlphabetSliderPosition: (AlphabetSliderPosition) -> Unit,
     onSelectHomeGridDensity: (HomeGridDensity) -> Unit,
     onSelectIconStyle: (IconStyle) -> Unit,
     onSelectIconPack: (String?) -> Unit,
@@ -156,6 +158,7 @@ fun SettingsScreen(
     onUpdateDockConfig: ((DockConfig) -> DockConfig) -> Unit,
     onAddAppToDock: (AppInfo) -> Unit,
     onRemoveAppFromDock: (AppInfo) -> Unit,
+    onResetDockToDefaults: () -> Unit,
     onMoveDockItem: (appKey: String, moveLeft: Boolean) -> Unit,
     onSetHomePage: (String) -> Unit,
     onAddPage: () -> Unit,
@@ -408,7 +411,7 @@ fun SettingsScreen(
             icon = Icons.Rounded.List,
             title = "App List & Folders",
             subtitle = "Sorted: ${editingTheme.drawerSortMode.displayName} • ${uiState.drawerFolders.size} ${if (uiState.drawerFolders.size == 1) "folder" else "folders"}",
-            keywords = "drawer sorting alphabetical recently used most used custom order folders overrides",
+            keywords = "drawer sorting alphabetical recently used most used custom order folders overrides slider position thumb one-handed alphabet scrollbar",
             onClick = { currentDestination = SettingsDestination.DRAWER_SORT_FOLDERS },
         ),
         // Focus & Anti-Doomscrolling
@@ -697,6 +700,7 @@ fun SettingsScreen(
                         onUpdateDockConfig = onUpdateDockConfig,
                         onMoveDockItem = onMoveDockItem,
                         onRemoveAppFromDock = onRemoveAppFromDock,
+                        onResetDockToDefaults = onResetDockToDefaults,
                         onOpenDockAppPicker = { isDockAppPickerOpen = true },
                     )
                 }
@@ -726,6 +730,7 @@ fun SettingsScreen(
                         uiState = uiState,
                         onSelectEditingLayoutTarget = onSelectEditingLayoutTarget,
                         onSelectDrawerSortMode = onSelectDrawerSortMode,
+                        onSelectAlphabetSliderPosition = onSelectAlphabetSliderPosition,
                         onOpenUsageAccessSettings = onOpenUsageAccessSettings,
                         onOpenCustomOrderDialog = { isCustomOrderDialogOpen = true },
                         onReorderDrawerFolders = onReorderDrawerFolders,

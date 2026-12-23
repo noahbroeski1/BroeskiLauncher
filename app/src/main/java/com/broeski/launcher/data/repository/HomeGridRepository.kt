@@ -123,5 +123,11 @@ interface HomeGridRepository {
         baseRows: Int = 5,
     ): HomeGridItem?
 
+    suspend fun addAppOrShortcutToHomeFolder(
+        folderId: String,
+        packageOrKey: String,
+        isShortcut: Boolean,
+    ): Boolean
+
     suspend fun pruneMissingFolderItems(validKeys: Set<String>)
 }

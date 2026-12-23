@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.broeski.launcher.data.model.AlphabetSliderPosition
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.IconPackInfo
 import com.broeski.launcher.data.model.LauncherTheme
@@ -271,7 +272,14 @@ fun LiveThemePreviewCard(
             ),
         )
     }
-    val scrollbarOnLeft = theme.scrollbarSide == ScrollbarSide.LEFT
+    val scrollbarOnLeft = theme.effectiveScrollbarSide == ScrollbarSide.LEFT
+    val previewScrollbarAlignment = when (theme.alphabetSliderPosition) {
+        AlphabetSliderPosition.BOTTOM_LEFT -> Alignment.BottomStart
+        AlphabetSliderPosition.BOTTOM_RIGHT -> Alignment.BottomEnd
+        AlphabetSliderPosition.CENTER_LEFT -> Alignment.CenterStart
+        AlphabetSliderPosition.CENTER_RIGHT -> Alignment.CenterEnd
+        AlphabetSliderPosition.FULL_HEIGHT -> if (scrollbarOnLeft) Alignment.CenterStart else Alignment.CenterEnd
+    }
 
     Box(
         modifier = Modifier
@@ -302,11 +310,19 @@ fun LiveThemePreviewCard(
 
         Column(
             modifier = Modifier
-                .align(if (scrollbarOnLeft) Alignment.CenterStart else Alignment.CenterEnd)
-                .fillMaxHeight()
+                .align(previewScrollbarAlignment)
+                .then(
+                    if (theme.alphabetSliderPosition == AlphabetSliderPosition.FULL_HEIGHT) {
+                        Modifier.fillMaxHeight()
+                    } else {
+                        Modifier
+                    },
+                )
                 .padding(horizontal = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(
+                if (theme.alphabetSliderPosition == AlphabetSliderPosition.FULL_HEIGHT) 6.dp else 4.dp,
+            ),
         ) {
             listOf('A', 'F', 'M', 'S', 'Z').forEachIndexed { index, letter ->
                 val isSelected = index == 2

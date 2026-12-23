@@ -1,9 +1,15 @@
 package com.broeski.launcher.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
@@ -76,6 +82,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -354,7 +361,23 @@ fun HomeGridFolderTile(
     isHighlighted: Boolean,
     isMergeTarget: Boolean,
     interactionSource: MutableInteractionSource,
+    isDropTargetActive: Boolean = false,
 ) {
+    val activeRingScale by animateFloatAsState(
+        targetValue = if (isDropTargetActive && !isMergeTarget) 1.12f else 0.90f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "folderDropTargetRingScale",
+    )
+    val activeRingAlpha by animateFloatAsState(
+        targetValue = if (isDropTargetActive && !isMergeTarget) 1f else 0f,
+        animationSpec = tween(durationMillis = 160),
+        label = "folderDropTargetRingAlpha",
+    )
+    val shape = remember(iconShape) { iconShape.toComposeShape() }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -369,6 +392,26 @@ fun HomeGridFolderTile(
         verticalArrangement = Arrangement.Center,
     ) {
         Box(contentAlignment = Alignment.Center) {
+            if (activeRingAlpha > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .graphicsLayer {
+                            scaleX = activeRingScale
+                            scaleY = activeRingScale
+                            alpha = activeRingAlpha
+                        }
+                        .background(
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                            shape = shape,
+                        )
+                        .border(
+                            width = 1.5.dp,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                            shape = shape,
+                        ),
+                )
+            }
             MergePreviewRingOverlay(
                 iconShape = iconShape,
                 visible = isMergeTarget,
@@ -407,8 +450,10 @@ fun HomeGridFolderTile(
 
 @Composable
 fun HomeFolderOverlay(
-    folderGridItemId: String,
-    folder: HomeFolderUi,
+    visible: Boolean,
+    folderItem: HomeGridItemUi?,
+    originInRoot: Offset?,
+    parentBoundsInRoot: Rect,
     activeTheme: LauncherTheme,
     appPolicies: Map<String, AppPolicy>,
     resolveUsageBadge: (AppInfo) -> String?,
@@ -423,364 +468,420 @@ fun HomeFolderOverlay(
     onExtractDragCancel: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    suppressOverlayVisibility: Boolean = false,
 ) {
-    val haptic = LocalHapticFeedback.current
-    val viewConfig = LocalViewConfiguration.current
-    val touchSlop = viewConfig.touchSlop
-    val longPressTimeoutMs = viewConfig.longPressTimeoutMillis
-    val isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled
-    val monochromeFilter = remember {
-        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
-    }
-    val iconFilter = if (activeTheme.iconStyle == IconStyle.MONOCHROME && !isCustomIconPackEnabled) {
-        monochromeFilter
-    } else {
-        null
-    }
+    val resolvedFolder = folderItem?.homeFolder
+    val resolvedGridItemId = folderItem?.id
 
-    var isEditingTitle by remember(folder.folderId) { mutableStateOf(false) }
-    var titleField by remember(folder.folderId) {
-        mutableStateOf(TextFieldValue(folder.name, TextRange(folder.name.length)))
-    }
-    val titleFocusRequester = remember { FocusRequester() }
-    var folderCardBoundsInRoot by remember(folder.folderId) { mutableStateOf(Rect.Zero) }
-
-    LaunchedEffect(folder.name, isEditingTitle) {
-        if (!isEditingTitle) {
-            titleField = TextFieldValue(folder.name, TextRange(folder.name.length))
+    val transformOrigin = remember(originInRoot, parentBoundsInRoot) {
+        if (originInRoot != null && parentBoundsInRoot.width > 0f && parentBoundsInRoot.height > 0f) {
+            TransformOrigin(
+                pivotFractionX = ((originInRoot.x - parentBoundsInRoot.left) / parentBoundsInRoot.width).coerceIn(0f, 1f),
+                pivotFractionY = ((originInRoot.y - parentBoundsInRoot.top) / parentBoundsInRoot.height).coerceIn(0f, 1f),
+            )
+        } else {
+            TransformOrigin.Center
         }
     }
 
-    LaunchedEffect(isEditingTitle) {
-        if (isEditingTitle) {
-            titleFocusRequester.requestFocus()
-        }
-    }
+    val currentVisible by rememberUpdatedState(visible)
 
-    fun commitTitleEdit() {
-        if (!isEditingTitle) return
-        val cleaned = titleField.text.trim().ifEmpty { "Folder" }
-        isEditingTitle = false
-        if (cleaned != folder.name) {
-            onRenameFolder(folder.folderId, cleaned)
-        }
-    }
-
-    val isDraggedOut = activeExtractDrag?.hasLeftFolderCard == true
-    val overlayAlpha by animateFloatAsState(
-        targetValue = if (isDraggedOut) 0f else 1f,
-        animationSpec = tween(durationMillis = 140),
-        label = "folderOverlayAlpha",
-    )
-
-    val columns = if (isWideLayout) 4 else 3
-    val rows = remember(folder.items, columns) { folder.items.chunked(columns) }
-    val currentOnExtractDragStart by rememberUpdatedState(onExtractDragStart)
-    val currentOnExtractDragMove by rememberUpdatedState(onExtractDragMove)
-    val currentOnExtractDragEnd by rememberUpdatedState(onExtractDragEnd)
-    val currentOnExtractDragCancel by rememberUpdatedState(onExtractDragCancel)
-    val currentOnAppLongPressInFolder by rememberUpdatedState(onAppLongPressInFolder)
-    val currentOnLaunchApp by rememberUpdatedState(onLaunchApp)
-    val currentFolder by rememberUpdatedState(folder)
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .graphicsLayer { alpha = overlayAlpha }
-            .background(Color.Black.copy(alpha = 0.50f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                enabled = activeExtractDrag == null,
-                onClick = {
-                    commitTitleEdit()
-                    onDismiss()
-                },
-            ),
-        contentAlignment = Alignment.Center,
+    AnimatedVisibility(
+        visible = visible && resolvedFolder != null && resolvedGridItemId != null,
+        enter = fadeIn(animationSpec = tween(durationMillis = 200)),
+        exit = fadeOut(animationSpec = tween(durationMillis = 175)),
+        modifier = modifier.fillMaxSize(),
     ) {
-        Surface(
+        val folder = resolvedFolder ?: return@AnimatedVisibility
+        val folderGridItemId = resolvedGridItemId ?: return@AnimatedVisibility
+
+        val haptic = LocalHapticFeedback.current
+        val viewConfig = LocalViewConfiguration.current
+        val touchSlop = viewConfig.touchSlop
+        val longPressTimeoutMs = viewConfig.longPressTimeoutMillis
+        val isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled
+        val monochromeFilter = remember {
+            ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+        }
+        val iconFilter = if (activeTheme.iconStyle == IconStyle.MONOCHROME && !isCustomIconPackEnabled) {
+            monochromeFilter
+        } else {
+            null
+        }
+
+        var isEditingTitle by remember(folder.folderId) { mutableStateOf(false) }
+        var titleField by remember(folder.folderId) {
+            mutableStateOf(TextFieldValue(folder.name, TextRange(folder.name.length)))
+        }
+        val titleFocusRequester = remember { FocusRequester() }
+        var folderCardBoundsInRoot by remember(folder.folderId) { mutableStateOf(Rect.Zero) }
+
+        LaunchedEffect(folder.name, isEditingTitle) {
+            if (!isEditingTitle) {
+                titleField = TextFieldValue(folder.name, TextRange(folder.name.length))
+            }
+        }
+
+        LaunchedEffect(isEditingTitle) {
+            if (isEditingTitle) {
+                titleFocusRequester.requestFocus()
+            }
+        }
+
+        fun commitTitleEdit() {
+            if (!isEditingTitle) return
+            val cleaned = titleField.text.trim().ifEmpty { "Folder" }
+            isEditingTitle = false
+            if (cleaned != folder.name) {
+                onRenameFolder(folder.folderId, cleaned)
+            }
+        }
+
+        val isDraggedOut = activeExtractDrag?.hasLeftFolderCard == true
+        val overlayAlpha by animateFloatAsState(
+            targetValue = if (isDraggedOut || suppressOverlayVisibility) 0f else 1f,
+            animationSpec = tween(durationMillis = 140),
+            label = "folderOverlayAlpha",
+        )
+
+        val columns = if (isWideLayout) 4 else 3
+        val rows = remember(folder.items, columns) { folder.items.chunked(columns) }
+        val currentOnExtractDragStart by rememberUpdatedState(onExtractDragStart)
+        val currentOnExtractDragMove by rememberUpdatedState(onExtractDragMove)
+        val currentOnExtractDragEnd by rememberUpdatedState(onExtractDragEnd)
+        val currentOnExtractDragCancel by rememberUpdatedState(onExtractDragCancel)
+        val currentOnAppLongPressInFolder by rememberUpdatedState(onAppLongPressInFolder)
+        val currentOnLaunchApp by rememberUpdatedState(onLaunchApp)
+        val currentFolder by rememberUpdatedState(folder)
+
+        Box(
             modifier = Modifier
-                .then(
-                    if (isWideLayout) {
-                        Modifier
-                            .fillMaxWidth(0.72f)
-                            .widthIn(max = 480.dp)
-                    } else {
-                        Modifier
-                            .fillMaxWidth(0.90f)
-                            .widthIn(max = 360.dp)
-                    },
-                )
-                .heightIn(max = if (isWideLayout) 520.dp else 420.dp)
-                .onGloballyPositioned { coords ->
-                    folderCardBoundsInRoot = coords.boundsInRoot()
-                }
+                .fillMaxSize()
+                .graphicsLayer { alpha = overlayAlpha }
+                .background(Color.Black.copy(alpha = 0.50f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    enabled = activeExtractDrag == null,
+                    enabled = visible && activeExtractDrag == null,
                     onClick = {
-                        if (isEditingTitle) {
-                            commitTitleEdit()
-                        }
+                        commitTitleEdit()
+                        onDismiss()
                     },
                 ),
-            shape = RoundedCornerShape(28.dp),
-            color = Color(0xDE161822),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-            shadowElevation = 16.dp,
         ) {
-            Column(
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .fillMaxSize()
+                    .animateEnterExit(
+                        enter = scaleIn(
+                            initialScale = 0.22f,
+                            transformOrigin = transformOrigin,
+                            animationSpec = spring(
+                                dampingRatio = 0.82f,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                        ) + fadeIn(animationSpec = tween(durationMillis = 150)),
+                        exit = scaleOut(
+                            targetScale = 0.22f,
+                            transformOrigin = transformOrigin,
+                            animationSpec = tween(
+                                durationMillis = 175,
+                                easing = FastOutSlowInEasing,
+                            ),
+                        ) + fadeOut(animationSpec = tween(durationMillis = 140)),
+                    ),
+                contentAlignment = Alignment.Center,
             ) {
-                // Inline editable folder title header
-                if (isEditingTitle) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color.White.copy(alpha = 0.10f))
-                            .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        BasicTextField(
-                            value = titleField,
-                            onValueChange = { value ->
-                                if (value.text.length <= 32) {
-                                    titleField = value
+                Surface(
+                    modifier = Modifier
+                        .then(
+                            if (isWideLayout) {
+                                Modifier
+                                    .fillMaxWidth(0.72f)
+                                    .widthIn(max = 480.dp)
+                            } else {
+                                Modifier
+                                    .fillMaxWidth(0.90f)
+                                    .widthIn(max = 360.dp)
+                            },
+                        )
+                        .heightIn(max = if (isWideLayout) 520.dp else 420.dp)
+                        .onGloballyPositioned { coords ->
+                            folderCardBoundsInRoot = coords.boundsInRoot()
+                        }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            enabled = visible && activeExtractDrag == null,
+                            onClick = {
+                                if (isEditingTitle) {
+                                    commitTitleEdit()
                                 }
                             },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.titleLarge.copy(
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = { commitTitleEdit() }),
-                            modifier = Modifier
-                                .weight(1f)
-                                .focusRequester(titleFocusRequester),
-                        )
-                        IconButton(onClick = { commitTitleEdit() }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = "Save folder name",
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(enabled = activeExtractDrag == null) {
-                                titleField = TextFieldValue(folder.name, TextRange(folder.name.length))
-                                isEditingTitle = true
-                            }
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = folder.name,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Rename folder",
-                            tint = Color.White.copy(alpha = 0.62f),
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Tap title to rename • Drag app out to remove",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.48f),
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Non-lazy scrollable grid so pointerInput drag-out streams survive smoothly
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(
-                            state = rememberScrollState(),
-                            enabled = activeExtractDrag == null,
                         ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    color = Color(0xDE161822),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    shadowElevation = 16.dp,
                 ) {
-                    rows.forEach { rowItems ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            rowItems.forEach { item ->
-                                val app = item.app
-                                var tileCoords by remember(item.packageOrKey) {
-                                    mutableStateOf<LayoutCoordinates?>(null)
-                                }
-                                val isBeingExtracted = activeExtractDrag?.app?.appKey == app.appKey &&
-                                    activeExtractDrag.folderId == folder.folderId
-                                val interactionSource = remember(folder.folderId, item.packageOrKey) {
-                                    MutableInteractionSource()
-                                }
-
-                                Box(
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        // Inline editable folder title header
+                        if (isEditingTitle) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.White.copy(alpha = 0.10f))
+                                    .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                BasicTextField(
+                                    value = titleField,
+                                    onValueChange = { value ->
+                                        if (value.text.length <= 32) {
+                                            titleField = value
+                                        }
+                                    },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.titleLarge.copy(
+                                        color = Color.White,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(onDone = { commitTitleEdit() }),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .graphicsLayer {
-                                            alpha = if (isBeingExtracted) 0.25f else 1f
-                                        }
-                                        .onGloballyPositioned { coords ->
-                                            tileCoords = coords
-                                        }
-                                        .pointerInput(folder.folderId, item.packageOrKey) {
-                                            awaitEachGesture {
-                                                val down = awaitFirstDown(requireUnconsumed = true)
-                                                down.consume()
-
-                                                val press = PressInteraction.Press(down.position)
-                                                interactionSource.tryEmit(press)
-
-                                                val downLocalPos = down.position
-                                                var lastLocalPos = downLocalPos
-                                                var liftedBeforeTimeout = false
-                                                var cancelledBeforeTimeout = false
-
-                                                val waitResult = withTimeoutOrNull(longPressTimeoutMs) {
-                                                    while (true) {
-                                                        val event = awaitPointerEvent(PointerEventPass.Main)
-                                                        val change = event.changes.firstOrNull { it.id == down.id }
-                                                        if (change == null ||
-                                                            change.isConsumed ||
-                                                            event.changes.count { it.pressed } > 1
-                                                        ) {
-                                                            cancelledBeforeTimeout = true
-                                                            break
-                                                        }
-                                                        if (!change.pressed) {
-                                                            change.consume()
-                                                            liftedBeforeTimeout = true
-                                                            break
-                                                        }
-                                                        lastLocalPos = change.position
-                                                        if (hypot(change.position.x - downLocalPos.x, change.position.y - downLocalPos.y) > touchSlop) {
-                                                            cancelledBeforeTimeout = true
-                                                            break
-                                                        }
-                                                    }
-                                                }
-
-                                                if (liftedBeforeTimeout) {
-                                                    interactionSource.tryEmit(PressInteraction.Release(press))
-                                                    commitTitleEdit()
-                                                    onDismiss()
-                                                    currentOnLaunchApp(app)
-                                                    return@awaitEachGesture
-                                                }
-
-                                                interactionSource.tryEmit(PressInteraction.Cancel(press))
-                                                if (cancelledBeforeTimeout || waitResult != null) return@awaitEachGesture
-
-                                                val startCoords = tileCoords
-                                                val startRoot = if (startCoords != null && startCoords.isAttached) {
-                                                    startCoords.localToRoot(lastLocalPos)
-                                                } else {
-                                                    lastLocalPos
-                                                }
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-
-                                                var startedDrag = false
-                                                var hasLeft = false
-                                                var completed = false
-                                                try {
-                                                    while (true) {
-                                                        val event = awaitPointerEvent(PointerEventPass.Main)
-                                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                        val activeCoords = tileCoords
-                                                        val currentRoot = if (activeCoords != null && activeCoords.isAttached) {
-                                                            activeCoords.localToRoot(change.position)
-                                                        } else {
-                                                            change.position
-                                                        }
-                                                        if (!change.pressed) {
-                                                            change.consume()
-                                                            completed = true
-                                                            if (startedDrag) {
-                                                                currentOnExtractDragEnd()
-                                                            } else {
-                                                                commitTitleEdit()
-                                                                currentOnAppLongPressInFolder(
-                                                                    currentFolder.folderId,
-                                                                    currentFolder.name,
-                                                                    app,
-                                                                )
-                                                            }
-                                                            break
-                                                        }
-                                                        change.consume()
-                                                        if (!startedDrag) {
-                                                            if (hypot(currentRoot.x - startRoot.x, currentRoot.y - startRoot.y) > touchSlop) {
-                                                                startedDrag = true
-                                                                hasLeft = folderCardBoundsInRoot.width > 0f &&
-                                                                    !folderCardBoundsInRoot.contains(currentRoot)
-                                                                currentOnExtractDragStart(
-                                                                    ActiveFolderExtractDragState(
-                                                                        folderId = currentFolder.folderId,
-                                                                        folderGridItemId = folderGridItemId,
-                                                                        app = app,
-                                                                        isShortcut = item.isShortcut,
-                                                                        currentRootPosition = currentRoot,
-                                                                        hasLeftFolderCard = hasLeft,
-                                                                    ),
-                                                                )
-                                                            }
-                                                        } else {
-                                                            if (!hasLeft &&
-                                                                folderCardBoundsInRoot.width > 0f &&
-                                                                !folderCardBoundsInRoot.contains(currentRoot)
-                                                            ) {
-                                                                hasLeft = true
-                                                            }
-                                                            currentOnExtractDragMove(currentRoot, hasLeft)
-                                                        }
-                                                    }
-                                                } finally {
-                                                    if (!completed && startedDrag) {
-                                                        currentOnExtractDragCancel()
-                                                    }
-                                                }
-                                            }
-                                        },
-                                ) {
-                                    FolderOverlayAppTile(
-                                        app = app,
-                                        iconStyle = activeTheme.iconStyle,
-                                        iconFilter = iconFilter,
-                                        isCustomIconPackEnabled = isCustomIconPackEnabled,
-                                        isPolicyActive = appPolicies[app.policyKey]?.isActivePolicy == true,
-                                        usageBadge = resolveUsageBadge(app),
-                                        interactionSource = interactionSource,
+                                        .focusRequester(titleFocusRequester),
+                                )
+                                IconButton(onClick = { commitTitleEdit() }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Save folder name",
+                                        tint = MaterialTheme.colorScheme.primary,
                                     )
                                 }
                             }
-                            repeat(columns - rowItems.size) {
-                                Spacer(modifier = Modifier.weight(1f))
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(enabled = visible && activeExtractDrag == null) {
+                                        titleField = TextFieldValue(folder.name, TextRange(folder.name.length))
+                                        isEditingTitle = true
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = folder.name,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "Rename folder",
+                                    tint = Color.White.copy(alpha = 0.62f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Tap title to rename • Drag app out to remove",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.48f),
+                        )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // Non-lazy scrollable grid so pointerInput drag-out streams survive smoothly
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(
+                                    state = rememberScrollState(),
+                                    enabled = visible && activeExtractDrag == null,
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            rows.forEach { rowItems ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    rowItems.forEach { item ->
+                                        val app = item.app
+                                        var tileCoords by remember(item.packageOrKey) {
+                                            mutableStateOf<LayoutCoordinates?>(null)
+                                        }
+                                        val isBeingExtracted = activeExtractDrag?.app?.appKey == app.appKey &&
+                                            activeExtractDrag.folderId == folder.folderId
+                                        val interactionSource = remember(folder.folderId, item.packageOrKey) {
+                                            MutableInteractionSource()
+                                        }
+
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .graphicsLayer {
+                                                    alpha = if (isBeingExtracted) 0.25f else 1f
+                                                }
+                                                .onGloballyPositioned { coords ->
+                                                    tileCoords = coords
+                                                }
+                                                .pointerInput(folder.folderId, item.packageOrKey) {
+                                                    awaitEachGesture {
+                                                        val down = awaitFirstDown(requireUnconsumed = true)
+                                                        if (!currentVisible) return@awaitEachGesture
+                                                        down.consume()
+
+                                                        val press = PressInteraction.Press(down.position)
+                                                        interactionSource.tryEmit(press)
+
+                                                        val downLocalPos = down.position
+                                                        var lastLocalPos = downLocalPos
+                                                        var liftedBeforeTimeout = false
+                                                        var cancelledBeforeTimeout = false
+
+                                                        val waitResult = withTimeoutOrNull(longPressTimeoutMs) {
+                                                            while (true) {
+                                                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                                                val change = event.changes.firstOrNull { it.id == down.id }
+                                                                if (change == null ||
+                                                                    change.isConsumed ||
+                                                                    !currentVisible ||
+                                                                    event.changes.count { it.pressed } > 1
+                                                                ) {
+                                                                    cancelledBeforeTimeout = true
+                                                                    break
+                                                                }
+                                                                if (!change.pressed) {
+                                                                    change.consume()
+                                                                    liftedBeforeTimeout = true
+                                                                    break
+                                                                }
+                                                                lastLocalPos = change.position
+                                                                if (hypot(change.position.x - downLocalPos.x, change.position.y - downLocalPos.y) > touchSlop) {
+                                                                    cancelledBeforeTimeout = true
+                                                                    break
+                                                                }
+                                                            }
+                                                        }
+
+                                                        if (liftedBeforeTimeout) {
+                                                            interactionSource.tryEmit(PressInteraction.Release(press))
+                                                            if (currentVisible) {
+                                                                commitTitleEdit()
+                                                                onDismiss()
+                                                                currentOnLaunchApp(app)
+                                                            }
+                                                            return@awaitEachGesture
+                                                        }
+
+                                                        interactionSource.tryEmit(PressInteraction.Cancel(press))
+                                                        if (cancelledBeforeTimeout || waitResult != null || !currentVisible) {
+                                                            return@awaitEachGesture
+                                                        }
+
+                                                        val startCoords = tileCoords
+                                                        val startRoot = if (startCoords != null && startCoords.isAttached) {
+                                                            startCoords.localToRoot(lastLocalPos)
+                                                        } else {
+                                                            lastLocalPos
+                                                        }
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+
+                                                        var startedDrag = false
+                                                        var hasLeft = false
+                                                        var completed = false
+                                                        try {
+                                                            while (true) {
+                                                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                val activeCoords = tileCoords
+                                                                val currentRoot = if (activeCoords != null && activeCoords.isAttached) {
+                                                                    activeCoords.localToRoot(change.position)
+                                                                } else {
+                                                                    change.position
+                                                                }
+                                                                if (!change.pressed) {
+                                                                    change.consume()
+                                                                    completed = true
+                                                                    if (startedDrag) {
+                                                                        currentOnExtractDragEnd()
+                                                                    } else if (currentVisible) {
+                                                                        commitTitleEdit()
+                                                                        currentOnAppLongPressInFolder(
+                                                                            currentFolder.folderId,
+                                                                            currentFolder.name,
+                                                                            app,
+                                                                        )
+                                                                    }
+                                                                    break
+                                                                }
+                                                                change.consume()
+                                                                if (!startedDrag) {
+                                                                    if (hypot(currentRoot.x - startRoot.x, currentRoot.y - startRoot.y) > touchSlop) {
+                                                                        startedDrag = true
+                                                                        hasLeft = folderCardBoundsInRoot.width > 0f &&
+                                                                            !folderCardBoundsInRoot.contains(currentRoot)
+                                                                        currentOnExtractDragStart(
+                                                                            ActiveFolderExtractDragState(
+                                                                                folderId = currentFolder.folderId,
+                                                                                folderGridItemId = folderGridItemId,
+                                                                                app = app,
+                                                                                isShortcut = item.isShortcut,
+                                                                                currentRootPosition = currentRoot,
+                                                                                hasLeftFolderCard = hasLeft,
+                                                                            ),
+                                                                        )
+                                                                    }
+                                                                } else {
+                                                                    if (!hasLeft &&
+                                                                        folderCardBoundsInRoot.width > 0f &&
+                                                                        !folderCardBoundsInRoot.contains(currentRoot)
+                                                                    ) {
+                                                                        hasLeft = true
+                                                                    }
+                                                                    currentOnExtractDragMove(currentRoot, hasLeft)
+                                                                }
+                                                            }
+                                                        } finally {
+                                                            if (!completed && startedDrag) {
+                                                                currentOnExtractDragCancel()
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                        ) {
+                                            FolderOverlayAppTile(
+                                                app = app,
+                                                iconStyle = activeTheme.iconStyle,
+                                                iconFilter = iconFilter,
+                                                isCustomIconPackEnabled = isCustomIconPackEnabled,
+                                                isPolicyActive = appPolicies[app.policyKey]?.isActivePolicy == true,
+                                                usageBadge = resolveUsageBadge(app),
+                                                interactionSource = interactionSource,
+                                            )
+                                        }
+                                    }
+                                    repeat(columns - rowItems.size) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
                             }
                         }
                     }

@@ -57,7 +57,7 @@ fun WidgetCanvasPage(
     onGridMetricsChanged: (HomeGridDropMetrics) -> Unit,
     onItemLongPressArmedChanged: (String?) -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
-    onOpenHomeFolder: (HomeGridItemUi) -> Unit,
+    onOpenHomeFolder: (HomeGridItemUi, Rect) -> Unit,
     onOpenAppGridContextMenu: (HomeGridItemUi, AppInfo) -> Unit,
     onOpenWidgetContextMenu: (HomeGridItemUi) -> Unit,
     onOpenFolderContextMenu: (HomeGridItemUi) -> Unit,
@@ -78,6 +78,7 @@ fun WidgetCanvasPage(
     onSwipeDown: () -> Unit,
     modifier: Modifier = Modifier,
     resolveUsageBadge: (AppInfo) -> String? = { null },
+    externalHoveredFolderId: String? = null,
 ) {
     val gridSpec = remember(isWideLayout, activeTheme.homeGridDensity) {
         HomeGridSpec.forPage(
@@ -179,6 +180,7 @@ fun WidgetCanvasPage(
             onFinishResize = onFinishResize,
             onSwipeDown = onSwipeDown,
             onBackgroundLongPress = onEmptySpaceLongPress,
+            externalHoveredFolderId = externalHoveredFolderId,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
