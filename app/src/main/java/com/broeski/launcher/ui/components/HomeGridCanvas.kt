@@ -215,6 +215,8 @@ fun HomeGridCanvas(
     modifier: Modifier = Modifier,
     externalHoveredFolderId: String? = null,
     onGridMetricsRemoved: (String) -> Unit = {},
+    onGridItemBoundsChanged: (pageId: String, itemId: String, boundsInRoot: Rect, coords: LayoutCoordinates) -> Unit = { _, _, _, _ -> },
+    onGridItemBoundsRemoved: (itemId: String) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -239,6 +241,11 @@ fun HomeGridCanvas(
     val showGuides = isResizingThisPage || isDraggingExternalApp || isGridMoveActive
     val currentOnGridMetricsChanged by rememberUpdatedState(onGridMetricsChanged)
     val currentOnGridMetricsRemoved by rememberUpdatedState(onGridMetricsRemoved)
+    val currentOnGridItemBoundsChanged by rememberUpdatedState(onGridItemBoundsChanged)
+    val currentOnGridItemBoundsRemoved by rememberUpdatedState(onGridItemBoundsRemoved)
+    val isDraggingMergeableGridApp = activeGridDrag != null &&
+        (activeGridDrag.item.itemType == HomeGridItemType.APP ||
+            activeGridDrag.item.itemType == HomeGridItemType.SHORTCUT)
     DisposableEffect(pageId) {
         onDispose {
             currentOnGridMetricsRemoved(pageId)
@@ -417,6 +424,16 @@ fun HomeGridCanvas(
 
                         var itemCoords by remember(item.id) { mutableStateOf<LayoutCoordinates?>(null) }
                         var itemBoundsInRoot by remember(item.id) { mutableStateOf(Rect.Zero) }
+                        val trackRealBounds = item.itemType == HomeGridItemType.HOME_FOLDER ||
+                            item.itemType == HomeGridItemType.APP ||
+                            item.itemType == HomeGridItemType.SHORTCUT
+                        if (trackRealBounds) {
+                            DisposableEffect(item.id) {
+                                onDispose {
+                                    currentOnGridItemBoundsRemoved(item.id)
+                                }
+                            }
+                        }
                         val currentItem by rememberUpdatedState(item)
                         val interactionSource = remember(item.id) { MutableInteractionSource() }
 
@@ -464,7 +481,11 @@ fun HomeGridCanvas(
                                 )
                                 .onGloballyPositioned { coords ->
                                     itemCoords = coords
-                                    itemBoundsInRoot = coords.boundsInRoot()
+                                    val bounds = coords.boundsInRoot()
+                                    itemBoundsInRoot = bounds
+                                    if (trackRealBounds) {
+                                        currentOnGridItemBoundsChanged(pageId, item.id, bounds, coords)
+                                    }
                                 }
                                 .pointerInput(item.id, usesAndroidWidgetTouch) {
                                     if (usesAndroidWidgetTouch) {
@@ -521,7 +542,10 @@ fun HomeGridCanvas(
                                                 HomeGridItemType.APP,
                                                 HomeGridItemType.SHORTCUT,
                                                 -> latest.app?.let { currentOnLaunchApp(it) }
-                                                HomeGridItemType.HOME_FOLDER -> currentOnOpenHomeFolder(latest, itemBoundsInRoot)
+                                                HomeGridItemType.HOME_FOLDER -> {
+                                                    val liveBounds = itemCoords?.takeIf { it.isAttached }?.boundsInRoot() ?: itemBoundsInRoot
+                                                    currentOnOpenHomeFolder(latest, liveBounds)
+                                                }
                                                 HomeGridItemType.WIDGET,
                                                 HomeGridItemType.WIDGET_STACK,
                                                 -> currentOnOpenWidgetContextMenu(latest)
@@ -578,11 +602,12 @@ fun HomeGridCanvas(
                                                 if (!startedDrag) {
                                                     if (hypot(currentRoot.x - startRoot.x, currentRoot.y - startRoot.y) > touchSlop) {
                                                         startedDrag = true
+                                                        val liveItemBounds = activeCoords?.takeIf { it.isAttached }?.boundsInRoot() ?: itemBoundsInRoot
                                                         currentOnDirectDragStart(
                                                             currentItem,
                                                             startRoot,
                                                             currentRoot,
-                                                            itemBoundsInRoot,
+                                                            liveItemBounds,
                                                             false,
                                                         )
                                                     }
@@ -660,7 +685,7 @@ fun HomeGridCanvas(
                                                 isHighlighted = isDraggedOnThisPage || isBeingArmed || isSelectedForMove,
                                                 isMergeTarget = isMergeTarget,
                                                 interactionSource = interactionSource,
-                                                isDropTargetActive = isDraggingExternalApp,
+                                                isDropTargetActive = (isDraggingExternalApp || isDraggingMergeableGridApp) && !isBeingDragged,
                                             )
                                         }
                                     }

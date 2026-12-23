@@ -53,6 +53,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
@@ -106,7 +107,7 @@ fun AppListPage(
     hasAnyFolders: Boolean = false,
     isHoveringQuickFolderDrop: Boolean = false,
     showDragToHomeEdgeHint: Boolean = false,
-    onDrawerFolderBoundsChanged: (folderId: String, bounds: Rect) -> Unit = { _, _ -> },
+    onDrawerFolderBoundsChanged: (folderId: String, bounds: Rect, coords: LayoutCoordinates) -> Unit = { _, _, _ -> },
     onDrawerFolderBoundsRemoved: (folderId: String) -> Unit = {},
     onQuickFolderDropBoundsChanged: (Rect) -> Unit = {},
 ) {
@@ -127,98 +128,162 @@ fun AppListPage(
         !uiState.isUsageAccessGranted
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Minimal top header kept outside LazyColumn so gear icon never overlaps wave scrollbar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .swipeDownNotificationGesture(onTrigger = onSwipeDown)
-                .pointerInput(onOpenSettings) {
-                    detectTapGestures(onLongPress = { onOpenSettings() })
-                }
-                .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Apps",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        shadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.5f),
-                            offset = Offset(0f, 1.5f),
-                            blurRadius = 6f,
-                        ),
-                    ),
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.94f),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color.Black.copy(alpha = 0.28f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                ) {
-                    Text(
-                        text = uiState.allApps.size.toString(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.78f),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                    )
-                }
-                if (sortMode != DrawerSortMode.ALPHABETICAL) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    val sortChipLabel = when (sortMode) {
-                        DrawerSortMode.RECENTLY_USED -> "Recent"
-                        DrawerSortMode.MOST_USED -> "Most Used"
-                        DrawerSortMode.CUSTOM_ORDER -> "Custom"
-                        DrawerSortMode.ALPHABETICAL -> ""
+        // Minimal top header kept outside LazyColumn so gear icon never overlaps wave scrollbar;
+        // quick-drop pill replaces the center of this header during drags so it never covers inline folders.
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .swipeDownNotificationGesture(onTrigger = onSwipeDown)
+                    .pointerInput(onOpenSettings) {
+                        detectTapGestures(onLongPress = { onOpenSettings() })
                     }
+                    .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Apps",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.5f),
+                                offset = Offset(0f, 1.5f),
+                                blurRadius = 6f,
+                            ),
+                        ),
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.94f),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                        modifier = Modifier.clickable {
-                            when (sortMode) {
-                                DrawerSortMode.CUSTOM_ORDER -> onOpenCustomOrder()
-                                DrawerSortMode.RECENTLY_USED,
-                                DrawerSortMode.MOST_USED,
-                                -> if (!uiState.isUsageAccessGranted) onOpenUsageAccessSettings() else onOpenSettings()
-                                DrawerSortMode.ALPHABETICAL -> Unit
-                            }
-                        },
+                        color = Color.Black.copy(alpha = 0.28f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                     ) {
                         Text(
-                            text = sortChipLabel,
+                            text = uiState.allApps.size.toString(),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = Color.White.copy(alpha = 0.78f),
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                    if (sortMode != DrawerSortMode.ALPHABETICAL) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        val sortChipLabel = when (sortMode) {
+                            DrawerSortMode.RECENTLY_USED -> "Recent"
+                            DrawerSortMode.MOST_USED -> "Most Used"
+                            DrawerSortMode.CUSTOM_ORDER -> "Custom"
+                            DrawerSortMode.ALPHABETICAL -> ""
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                            modifier = Modifier.clickable {
+                                when (sortMode) {
+                                    DrawerSortMode.CUSTOM_ORDER -> onOpenCustomOrder()
+                                    DrawerSortMode.RECENTLY_USED,
+                                    DrawerSortMode.MOST_USED,
+                                    -> if (!uiState.isUsageAccessGranted) onOpenUsageAccessSettings() else onOpenSettings()
+                                    DrawerSortMode.ALPHABETICAL -> Unit
+                                }
+                            },
+                        ) {
+                            Text(
+                                text = sortChipLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onRequestSearchFocus,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Search apps",
+                            tint = Color.White.copy(alpha = 0.86f),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Launcher settings",
+                            tint = Color.White.copy(alpha = 0.86f),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onRequestSearchFocus,
-                    modifier = Modifier.size(40.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = "Search apps",
-                        tint = Color.White.copy(alpha = 0.86f),
-                        modifier = Modifier.size(20.dp),
-                    )
+            // Floating "Move to Folder" drop target pill inside the header bar so inline folders remain unobstructed
+            androidx.compose.animation.AnimatedVisibility(
+                visible = draggedApp != null && hasAnyFolders,
+                enter = fadeIn() + scaleIn(initialScale = 0.9f),
+                exit = fadeOut() + scaleOut(targetScale = 0.9f),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(top = 8.dp)
+                    .zIndex(20f),
+            ) {
+                DisposableEffect(Unit) {
+                    onDispose {
+                        onQuickFolderDropBoundsChanged(Rect.Zero)
+                    }
                 }
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.size(40.dp),
+                val pillContainerColor by animateColorAsState(
+                    targetValue = if (isHoveringQuickFolderDrop) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
+                    } else {
+                        Color(0xE61A1C24)
+                    },
+                    label = "quickFolderDropBg",
+                )
+                val pillBorderColor by animateColorAsState(
+                    targetValue = if (isHoveringQuickFolderDrop) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.58f)
+                    },
+                    label = "quickFolderDropBorder",
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = pillContainerColor,
+                    border = BorderStroke(if (isHoveringQuickFolderDrop) 2.dp else 1.25.dp, pillBorderColor),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.onGloballyPositioned { coords ->
+                        onQuickFolderDropBoundsChanged(coords.boundsInRoot())
+                    },
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = "Launcher settings",
-                        tint = Color.White.copy(alpha = 0.86f),
-                        modifier = Modifier.size(20.dp),
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = if (isHoveringQuickFolderDrop) "Release to pick folder" else "Move to Folder",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                        )
+                    }
                 }
             }
         }
@@ -306,62 +371,6 @@ fun AppListPage(
                                 .weight(1f)
                                 .fillMaxWidth()
                                 .then(listScrollbarPadding),
-                        )
-                    }
-                }
-            }
-
-            // Floating "Move to Folder" drop target pill while dragging an app inside the App List
-            androidx.compose.animation.AnimatedVisibility(
-                visible = draggedApp != null && hasAnyFolders,
-                enter = fadeIn() + scaleIn(initialScale = 0.9f),
-                exit = fadeOut() + scaleOut(targetScale = 0.9f),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 8.dp)
-                    .zIndex(20f),
-            ) {
-                val pillContainerColor by animateColorAsState(
-                    targetValue = if (isHoveringQuickFolderDrop) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
-                    } else {
-                        Color(0xE61A1C24)
-                    },
-                    label = "quickFolderDropBg",
-                )
-                val pillBorderColor by animateColorAsState(
-                    targetValue = if (isHoveringQuickFolderDrop) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.58f)
-                    },
-                    label = "quickFolderDropBorder",
-                )
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = pillContainerColor,
-                    border = BorderStroke(if (isHoveringQuickFolderDrop) 2.dp else 1.25.dp, pillBorderColor),
-                    shadowElevation = 8.dp,
-                    modifier = Modifier.onGloballyPositioned { coords ->
-                        onQuickFolderDropBoundsChanged(coords.boundsInRoot())
-                    },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = if (isHoveringQuickFolderDrop) "Release to pick folder" else "Move to Folder",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
                         )
                     }
                 }
@@ -485,7 +494,7 @@ private fun DrawerAppList(
     onAppDragCancel: (() -> Unit)? = null,
     draggedApp: AppInfo? = null,
     hoveredDrawerFolderId: String? = null,
-    onDrawerFolderBoundsChanged: (folderId: String, bounds: Rect) -> Unit = { _, _ -> },
+    onDrawerFolderBoundsChanged: (folderId: String, bounds: Rect, coords: LayoutCoordinates) -> Unit = { _, _, _ -> },
     onDrawerFolderBoundsRemoved: (folderId: String) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
@@ -575,8 +584,8 @@ private fun DrawerAppList(
                         onAppDragCancel = onAppDragCancel,
                         isDropTargetActive = isDropTargetActive,
                         isDropHovered = isDropHovered,
-                        onBoundsInRootChanged = { bounds ->
-                            onDrawerFolderBoundsChanged(folderId, bounds)
+                        onBoundsInRootChanged = { bounds, coords ->
+                            onDrawerFolderBoundsChanged(folderId, bounds, coords)
                         },
                         modifier = Modifier.padding(bottom = 4.dp),
                     )

@@ -75,6 +75,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -109,7 +110,7 @@ fun DrawerFolderCard(
     onAppDragCancel: (() -> Unit)? = null,
     isDropTargetActive: Boolean = false,
     isDropHovered: Boolean = false,
-    onBoundsInRootChanged: ((Rect) -> Unit)? = null,
+    onBoundsInRootChanged: ((Rect, LayoutCoordinates) -> Unit)? = null,
 ) {
     val monochromeFilter = remember {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
@@ -153,12 +154,12 @@ fun DrawerFolderCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
+            .onGloballyPositioned { coords ->
+                onBoundsInRootChanged?.invoke(coords.boundsInRoot(), coords)
+            }
             .graphicsLayer {
                 scaleX = cardScale
                 scaleY = cardScale
-            }
-            .onGloballyPositioned { coords ->
-                onBoundsInRootChanged?.invoke(coords.boundsInRoot())
             },
         shape = RoundedCornerShape(18.dp),
         color = containerColor,

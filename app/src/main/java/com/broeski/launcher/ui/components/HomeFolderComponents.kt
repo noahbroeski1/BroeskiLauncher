@@ -1,6 +1,8 @@
 package com.broeski.launcher.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -28,15 +30,21 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
@@ -376,6 +384,14 @@ fun HomeGridFolderTile(
         animationSpec = tween(durationMillis = 160),
         label = "folderDropTargetRingAlpha",
     )
+    val iconScale by animateFloatAsState(
+        targetValue = if (isMergeTarget) 1.08f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "folderMergeIconScale",
+    )
     val shape = remember(iconShape) { iconShape.toComposeShape() }
 
     Column(
@@ -425,6 +441,10 @@ fun HomeGridFolderTile(
                 customIconBackgroundArgb = customIconBackgroundArgb,
                 customIconForegroundArgb = customIconForegroundArgb,
                 size = 44.dp,
+                modifier = Modifier.graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                },
             )
         }
 
@@ -452,8 +472,7 @@ fun HomeGridFolderTile(
 fun HomeFolderOverlay(
     visible: Boolean,
     folderItem: HomeGridItemUi?,
-    originInRoot: Offset?,
-    parentBoundsInRoot: Rect,
+    transformOrigin: TransformOrigin,
     activeTheme: LauncherTheme,
     appPolicies: Map<String, AppPolicy>,
     resolveUsageBadge: (AppInfo) -> String?,
@@ -473,23 +492,12 @@ fun HomeFolderOverlay(
     val resolvedFolder = folderItem?.homeFolder
     val resolvedGridItemId = folderItem?.id
 
-    val transformOrigin = remember(originInRoot, parentBoundsInRoot) {
-        if (originInRoot != null && parentBoundsInRoot.width > 0f && parentBoundsInRoot.height > 0f) {
-            TransformOrigin(
-                pivotFractionX = ((originInRoot.x - parentBoundsInRoot.left) / parentBoundsInRoot.width).coerceIn(0f, 1f),
-                pivotFractionY = ((originInRoot.y - parentBoundsInRoot.top) / parentBoundsInRoot.height).coerceIn(0f, 1f),
-            )
-        } else {
-            TransformOrigin.Center
-        }
-    }
-
     val currentVisible by rememberUpdatedState(visible)
 
     AnimatedVisibility(
         visible = visible && resolvedFolder != null && resolvedGridItemId != null,
-        enter = fadeIn(animationSpec = tween(durationMillis = 200)),
-        exit = fadeOut(animationSpec = tween(durationMillis = 175)),
+        enter = EnterTransition.None,
+        exit = ExitTransition.None,
         modifier = modifier.fillMaxSize(),
     ) {
         val folder = resolvedFolder ?: return@AnimatedVisibility
@@ -515,6 +523,12 @@ fun HomeFolderOverlay(
         }
         val titleFocusRequester = remember { FocusRequester() }
         var folderCardBoundsInRoot by remember(folder.folderId) { mutableStateOf(Rect.Zero) }
+
+        LaunchedEffect(visible) {
+            if (!visible) {
+                isEditingTitle = false
+            }
+        }
 
         LaunchedEffect(folder.name, isEditingTitle) {
             if (!isEditingTitle) {
@@ -557,73 +571,120 @@ fun HomeFolderOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = overlayAlpha }
-                .background(Color.Black.copy(alpha = 0.50f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    enabled = visible && activeExtractDrag == null,
-                    onClick = {
-                        commitTitleEdit()
-                        onDismiss()
-                    },
-                ),
+                .graphicsLayer { alpha = overlayAlpha },
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .animateEnterExit(
+                        enter = fadeIn(
+                            animationSpec = tween(
+                                durationMillis = 220,
+                                easing = FastOutSlowInEasing,
+                            ),
+                        ),
+                        exit = fadeOut(
+                            animationSpec = tween(
+                                durationMillis = 240,
+                                easing = FastOutSlowInEasing,
+                            ),
+                        ),
+                    )
+                    .background(Color.Black.copy(alpha = 0.50f))
+                    .then(
+                        if (visible && activeExtractDrag == null) {
+                            Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {
+                                    commitTitleEdit()
+                                    onDismiss()
+                                },
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .animateEnterExit(
                         enter = scaleIn(
-                            initialScale = 0.22f,
+                            initialScale = 0.2f,
                             transformOrigin = transformOrigin,
                             animationSpec = spring(
                                 dampingRatio = 0.82f,
                                 stiffness = Spring.StiffnessMediumLow,
                             ),
-                        ) + fadeIn(animationSpec = tween(durationMillis = 150)),
-                        exit = scaleOut(
-                            targetScale = 0.22f,
-                            transformOrigin = transformOrigin,
+                        ) + fadeIn(
                             animationSpec = tween(
-                                durationMillis = 175,
+                                durationMillis = 160,
                                 easing = FastOutSlowInEasing,
                             ),
-                        ) + fadeOut(animationSpec = tween(durationMillis = 140)),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .then(
-                            if (isWideLayout) {
-                                Modifier
-                                    .fillMaxWidth(0.72f)
-                                    .widthIn(max = 480.dp)
-                            } else {
-                                Modifier
-                                    .fillMaxWidth(0.90f)
-                                    .widthIn(max = 360.dp)
-                            },
-                        )
-                        .heightIn(max = if (isWideLayout) 520.dp else 420.dp)
-                        .onGloballyPositioned { coords ->
-                            folderCardBoundsInRoot = coords.boundsInRoot()
-                        }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            enabled = visible && activeExtractDrag == null,
-                            onClick = {
-                                if (isEditingTitle) {
-                                    commitTitleEdit()
-                                }
-                            },
                         ),
-                    shape = RoundedCornerShape(28.dp),
-                    color = Color(0xDE161822),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                    shadowElevation = 16.dp,
+                        exit = scaleOut(
+                            targetScale = 0.2f,
+                            transformOrigin = transformOrigin,
+                            animationSpec = tween(
+                                durationMillis = 240,
+                                easing = FastOutSlowInEasing,
+                            ),
+                        ) + fadeOut(
+                            animationSpec = tween(
+                                durationMillis = 200,
+                                delayMillis = 40,
+                                easing = FastOutSlowInEasing,
+                            ),
+                        ),
+                    ),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(
+                            WindowInsets.statusBars.union(WindowInsets.navigationBars),
+                        )
+                        .imePadding(),
+                    contentAlignment = Alignment.Center,
                 ) {
+                    Surface(
+                        modifier = Modifier
+                            .then(
+                                if (isWideLayout) {
+                                    Modifier
+                                        .fillMaxWidth(0.72f)
+                                        .widthIn(max = 480.dp)
+                                } else {
+                                    Modifier
+                                        .fillMaxWidth(0.90f)
+                                        .widthIn(max = 360.dp)
+                                },
+                            )
+                            .heightIn(max = if (isWideLayout) 520.dp else 420.dp)
+                            .onGloballyPositioned { coords ->
+                                folderCardBoundsInRoot = coords.boundsInRoot()
+                            }
+                            .then(
+                                if (visible && activeExtractDrag == null) {
+                                    Modifier.clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {
+                                            if (isEditingTitle) {
+                                                commitTitleEdit()
+                                            }
+                                        },
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                        shape = RoundedCornerShape(28.dp),
+                        color = Color(0xDE161822),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                        shadowElevation = 16.dp,
+                    ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -889,6 +950,7 @@ fun HomeFolderOverlay(
             }
         }
     }
+}
 }
 
 @Composable

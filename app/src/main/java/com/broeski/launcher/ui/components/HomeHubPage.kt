@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppInfo
@@ -78,6 +79,8 @@ fun HomeHubPage(
     resolveUsageBadge: (AppInfo) -> String? = { null },
     externalHoveredFolderId: String? = null,
     onGridMetricsRemoved: (String) -> Unit = {},
+    onGridItemBoundsChanged: (pageId: String, itemId: String, boundsInRoot: Rect, coords: LayoutCoordinates) -> Unit = { _, _, _, _ -> },
+    onGridItemBoundsRemoved: (itemId: String) -> Unit = {},
 ) {
     val gridSpec = remember(isWideLayout, activeTheme.homeGridDensity) {
         HomeGridSpec.forPage(
@@ -153,6 +156,8 @@ fun HomeHubPage(
             isDraggingExternalApp = isDraggingExternalApp,
             onGridMetricsChanged = onGridMetricsChanged,
             onGridMetricsRemoved = onGridMetricsRemoved,
+            onGridItemBoundsChanged = onGridItemBoundsChanged,
+            onGridItemBoundsRemoved = onGridItemBoundsRemoved,
             onItemLongPressArmedChanged = onItemLongPressArmedChanged,
             onLaunchApp = onLaunchApp,
             onOpenHomeFolder = onOpenHomeFolder,

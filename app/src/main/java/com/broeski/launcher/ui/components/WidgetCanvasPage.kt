@@ -1,29 +1,19 @@
 package com.broeski.launcher.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
@@ -37,7 +27,6 @@ import com.broeski.launcher.system.LauncherWidgetHost
 @Composable
 fun WidgetCanvasPage(
     page: LauncherPage,
-    pageNumber: Int,
     gridItems: List<HomeGridItemUi>,
     activeTheme: LauncherTheme,
     appPolicies: Map<String, AppPolicy>,
@@ -80,6 +69,8 @@ fun WidgetCanvasPage(
     resolveUsageBadge: (AppInfo) -> String? = { null },
     externalHoveredFolderId: String? = null,
     onGridMetricsRemoved: (String) -> Unit = {},
+    onGridItemBoundsChanged: (pageId: String, itemId: String, boundsInRoot: Rect, coords: LayoutCoordinates) -> Unit = { _, _, _, _ -> },
+    onGridItemBoundsRemoved: (itemId: String) -> Unit = {},
 ) {
     val gridSpec = remember(isWideLayout, activeTheme.homeGridDensity) {
         HomeGridSpec.forPage(
@@ -107,45 +98,7 @@ fun WidgetCanvasPage(
                 )
             }
             .padding(horizontal = 20.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val displayTitle = activeTheme.displayTitleFor(page)
-        val defaultPageLabel = "Page $pageNumber"
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp, start = 4.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = displayTitle,
-                style = MaterialTheme.typography.titleLarge.copy(
-                    shadow = Shadow(
-                        color = Color.Black.copy(alpha = 0.5f),
-                        offset = Offset(0f, 1.5f),
-                        blurRadius = 6f,
-                    ),
-                ),
-                fontWeight = FontWeight.Medium,
-                color = Color.White,
-            )
-            if (displayTitle != defaultPageLabel) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color.Black.copy(alpha = 0.28f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                ) {
-                    Text(
-                        text = defaultPageLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.78f),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
-            }
-        }
-
         HomeGridCanvas(
             pageId = page.pageId,
             gridSpec = gridSpec,
@@ -167,6 +120,8 @@ fun WidgetCanvasPage(
             isDraggingExternalApp = isDraggingExternalApp,
             onGridMetricsChanged = onGridMetricsChanged,
             onGridMetricsRemoved = onGridMetricsRemoved,
+            onGridItemBoundsChanged = onGridItemBoundsChanged,
+            onGridItemBoundsRemoved = onGridItemBoundsRemoved,
             onItemLongPressArmedChanged = onItemLongPressArmedChanged,
             onLaunchApp = onLaunchApp,
             onOpenHomeFolder = onOpenHomeFolder,
