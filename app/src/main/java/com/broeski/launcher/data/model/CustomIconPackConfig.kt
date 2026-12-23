@@ -20,9 +20,15 @@ enum class LegacyIconFallback(val displayName: String) {
 }
 
 @Serializable
+enum class IconPriorityMode(val displayName: String) {
+    AUTO("Auto"),
+    PREFER_SMART_EXTRACT("Force Smart Extract"),
+}
+
+@Serializable
 enum class AppIconOverrideMode(val displayName: String) {
     AUTO("Auto"),
-    SMART_EXTRACT("Smart Extract"),
+    SMART_EXTRACT("Force Smart Extract"),
     ORIGINAL("Original"),
 }
 
@@ -59,6 +65,7 @@ data class CustomIconPackConfig(
     val backgroundColorHex: String = DEFAULT_BACKGROUND_HEX,
     val iconShape: CustomIconShape = CustomIconShape.SQUIRCLE,
     val foregroundScale: Float = DEFAULT_FOREGROUND_SCALE,
+    val iconPriorityMode: IconPriorityMode = IconPriorityMode.AUTO,
     val fallbackForLegacyIcons: LegacyIconFallback = LegacyIconFallback.SMART_EXTRACT,
     val extractionContrast: Float = DEFAULT_EXTRACTION_CONTRAST,
 ) {

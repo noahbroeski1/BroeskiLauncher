@@ -66,6 +66,7 @@ import com.broeski.launcher.data.model.BUILT_IN_ICON_PALETTES
 import com.broeski.launcher.data.model.CustomIconPackConfig
 import com.broeski.launcher.data.model.CustomIconPackPreset
 import com.broeski.launcher.data.model.CustomIconShape
+import com.broeski.launcher.data.model.IconPriorityMode
 import com.broeski.launcher.data.model.LegacyIconFallback
 import kotlin.math.roundToInt
 
@@ -499,10 +500,10 @@ fun CustomIconStudioSection(
             }
         }
 
-        // Fallback mode
+        // Icon source priority
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                text = "Fallback Mode",
+                text = "Icon Source Priority",
                 style = MaterialTheme.typography.titleSmall,
                 color = Color.White,
             )
@@ -510,29 +511,64 @@ fun CustomIconStudioSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                LegacyIconFallback.entries.forEach { mode ->
+                IconPriorityMode.entries.forEach { mode ->
                     FilterChip(
-                        selected = config.fallbackForLegacyIcons == mode,
-                        onClick = { onUpdateConfig { it.copy(fallbackForLegacyIcons = mode) } },
+                        selected = config.iconPriorityMode == mode,
+                        onClick = { onUpdateConfig { it.copy(iconPriorityMode = mode) } },
                         label = { Text(mode.displayName) },
                     )
                 }
             }
             Text(
-                text = when (config.fallbackForLegacyIcons) {
-                    LegacyIconFallback.SMART_EXTRACT ->
-                        "Isolates logos from adaptive foregrounds or flat icons by stripping solid backgrounds and boosting contrast."
-                    LegacyIconFallback.GRAYSCALE_TINT ->
-                        "Desaturates and tints icons that lack an Android 13+ monochrome layer."
-                    LegacyIconFallback.KEEP_ORIGINAL ->
-                        "Keeps original full-color artwork for apps without a monochrome layer."
+                text = when (config.iconPriorityMode) {
+                    IconPriorityMode.AUTO ->
+                        "Uses validated Android 13+ monochrome layers first, automatically falling back to Smart Extract if missing or blank."
+                    IconPriorityMode.PREFER_SMART_EXTRACT ->
+                        "Skips monochrome layers and always extracts logos from adaptive foregrounds or flat icons."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.White.copy(alpha = 0.65f),
             )
         }
 
-        if (config.fallbackForLegacyIcons == LegacyIconFallback.SMART_EXTRACT) {
+        // Fallback mode
+        if (config.iconPriorityMode == IconPriorityMode.AUTO) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Fallback Mode",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LegacyIconFallback.entries.forEach { mode ->
+                        FilterChip(
+                            selected = config.fallbackForLegacyIcons == mode,
+                            onClick = { onUpdateConfig { it.copy(fallbackForLegacyIcons = mode) } },
+                            label = { Text(mode.displayName) },
+                        )
+                    }
+                }
+                Text(
+                    text = when (config.fallbackForLegacyIcons) {
+                        LegacyIconFallback.SMART_EXTRACT ->
+                            "Isolates logos from adaptive foregrounds or flat icons by stripping solid backgrounds and boosting contrast."
+                        LegacyIconFallback.GRAYSCALE_TINT ->
+                            "Desaturates and tints icons that lack an Android 13+ monochrome layer."
+                        LegacyIconFallback.KEEP_ORIGINAL ->
+                            "Keeps original full-color artwork for apps without a monochrome layer."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.65f),
+                )
+            }
+        }
+
+        if (config.iconPriorityMode == IconPriorityMode.PREFER_SMART_EXTRACT ||
+            config.fallbackForLegacyIcons == LegacyIconFallback.SMART_EXTRACT
+        ) {
             Column {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -540,7 +576,7 @@ fun CustomIconStudioSection(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Extraction Contrast",
+                        text = "Fill / Detail Threshold",
                         style = MaterialTheme.typography.titleSmall,
                         color = Color.White,
                     )
@@ -565,12 +601,12 @@ fun CustomIconStudioSection(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Softer (Thicker)",
+                        text = "More Fill (Softer)",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.55f),
                     )
                     Text(
-                        text = "Sharper (Thinner)",
+                        text = "More Detail (Sharper)",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.55f),
                     )

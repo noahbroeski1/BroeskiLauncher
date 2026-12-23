@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.broeski.launcher.data.font.FontLoader
 import com.broeski.launcher.data.iconpack.IconComposer
 import com.broeski.launcher.data.iconpack.IconPackManager
+import com.broeski.launcher.data.iconpack.ResolvedIconPackSpec
 import com.broeski.launcher.data.model.AlphabetSliderPosition
 import com.broeski.launcher.data.model.AppIconOverrideMode
 import com.broeski.launcher.data.model.AppInfo
@@ -120,8 +121,13 @@ class LauncherViewModel @Inject constructor(
     private var cachedFoldersWithApps: List<DrawerFolderWithApps> = emptyList()
     private var cachedCustomOrderByKey: Map<String, Int> = emptyMap()
     private var cachedUsageMetrics: Map<String, AppUsageMetrics> = emptyMap()
+    private data class CustomIconPackSignature(
+        val baseSpec: ResolvedIconPackSpec,
+        val appIconOverrides: Map<String, AppIconOverrideMode>,
+    )
+
     private var loadedIconPackPackage: String? = null
-    private var loadedCustomIconPackHash: Int? = null
+    private var loadedCustomIconPackSignature: CustomIconPackSignature? = null
     private var loadAppsJob: Job? = null
     private var hasLoadedAppsOnce: Boolean = false
     private var hasLoadedPinnedShortcuts: Boolean = false
@@ -349,15 +355,17 @@ class LauncherViewModel @Inject constructor(
         val targetIconPack = activeTheme.iconPackPackageName
         val targetCustomPack = activeTheme.customIconPack
         val targetIconOverrides = extractIconOverrides(activeTheme)
-        val targetCustomPackHash = if (targetCustomPack.isEnabled) {
-            31 * iconComposer.resolveSpec(targetCustomPack).baseConfigHash +
-                targetIconOverrides.hashCode()
+        val targetCustomPackSignature = if (targetCustomPack.isEnabled) {
+            CustomIconPackSignature(
+                baseSpec = iconComposer.resolveSpec(targetCustomPack).baseSpec(),
+                appIconOverrides = targetIconOverrides,
+            )
         } else {
             null
         }
         if (!hasLoadedAppsOnce ||
             targetIconPack != loadedIconPackPackage ||
-            targetCustomPackHash != loadedCustomIconPackHash
+            targetCustomPackSignature != loadedCustomIconPackSignature
         ) {
             loadApps(
                 forceRefresh = false,
@@ -389,11 +397,13 @@ class LauncherViewModel @Inject constructor(
             if (shouldDebounce) {
                 delay(120L)
             }
-            val effectiveHash = customIconPackConfig
+            val effectiveSignature = customIconPackConfig
                 ?.takeIf { it.isEnabled }
                 ?.let {
-                    31 * iconComposer.resolveSpec(it).baseConfigHash +
-                        appIconOverrides.hashCode()
+                    CustomIconPackSignature(
+                        baseSpec = iconComposer.resolveSpec(it).baseSpec(),
+                        appIconOverrides = appIconOverrides,
+                    )
                 }
             val apps = appRepository.getInstalledApps(
                 forceRefresh = forceRefresh,
@@ -403,7 +413,7 @@ class LauncherViewModel @Inject constructor(
             )
             cachedRawSystemApps = apps
             loadedIconPackPackage = iconPackPackageName
-            loadedCustomIconPackHash = effectiveHash
+            loadedCustomIconPackSignature = effectiveSignature
             hasLoadedAppsOnce = true
             reapplyOverrides(_uiState.value.activeTheme)
         }
@@ -1847,6 +1857,10 @@ class LauncherViewModel @Inject constructor(
         mode: AppIconOverrideMode,
         useActiveLayout: Boolean = true,
     ) {
+        val packageName = appKey.substringBefore('/').takeIf { it.isNotBlank() }
+        if (packageName != null) {
+            iconComposer.invalidateForPackage(packageName)
+        }
         val target = if (useActiveLayout) {
             currentActiveTarget()
         } else {
@@ -1870,6 +1884,7 @@ class LauncherViewModel @Inject constructor(
     fun onResetCurrentTheme() {
         viewModelScope.launch {
             val target = currentEditingTarget()
+            iconComposer.clearCache()
             themeRepository.resetTheme(target)
             postStatus("Reset ${target.displayName} theme to defaults")
         }
@@ -1886,7 +1901,10 @@ class LauncherViewModel @Inject constructor(
     fun onImportThemeFromUri(uri: Uri) {
         viewModelScope.launch {
             themeRepository.importThemeFromUri(uri)
-                .onSuccess { postStatus("Theme imported successfully") }
+                .onSuccess {
+                    iconComposer.clearCache()
+                    postStatus("Theme imported successfully")
+                }
                 .onFailure { error -> postStatus(error.message ?: "Failed to import theme JSON.") }
         }
     }

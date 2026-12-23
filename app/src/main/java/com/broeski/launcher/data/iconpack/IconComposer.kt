@@ -35,6 +35,7 @@ import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.CustomIconPackConfig
 import com.broeski.launcher.data.model.CustomIconShape
 import com.broeski.launcher.data.model.DynamicMaterialColorToken
+import com.broeski.launcher.data.model.IconPriorityMode
 import com.broeski.launcher.data.model.LegacyIconFallback
 import com.broeski.launcher.di.IoDispatcher
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -71,6 +72,7 @@ data class ResolvedIconPackSpec(
     val foregroundScale: Float,
     val fallbackForLegacyIcons: LegacyIconFallback,
     val extractionContrast: Float = CustomIconPackConfig.DEFAULT_EXTRACTION_CONTRAST,
+    val iconPriorityMode: IconPriorityMode = IconPriorityMode.AUTO,
     val perAppOverride: AppIconOverrideMode = AppIconOverrideMode.AUTO,
 ) {
     val baseConfigHash: Int = run {
@@ -80,10 +82,14 @@ data class ResolvedIconPackSpec(
         result = 31 * result + (foregroundScale * 1000f).roundToInt()
         result = 31 * result + fallbackForLegacyIcons.ordinal
         result = 31 * result + (extractionContrast * 1000f).roundToInt()
+        result = 31 * result + iconPriorityMode.ordinal
         result
     }
 
     val configHash: Int = 31 * baseConfigHash + perAppOverride.ordinal
+
+    fun baseSpec(): ResolvedIconPackSpec =
+        if (perAppOverride == AppIconOverrideMode.AUTO) this else copy(perAppOverride = AppIconOverrideMode.AUTO)
 
     fun withAppOverride(mode: AppIconOverrideMode): ResolvedIconPackSpec =
         if (perAppOverride == mode) this else copy(perAppOverride = mode)
@@ -96,7 +102,10 @@ class IconComposer @Inject constructor(
 ) {
     private data class CacheKey(
         val packageName: String,
-        val configHash: Int,
+        val componentKey: String,
+        val userHash: Int,
+        val sizePx: Int,
+        val spec: ResolvedIconPackSpec,
     )
 
     private val packageManager: PackageManager = context.packageManager
@@ -108,7 +117,7 @@ class IconComposer @Inject constructor(
     private val cacheLock = Any()
     private val bitmapCache = LruCache<CacheKey, ImageBitmap>(MAX_CACHE_ENTRIES)
     @Volatile
-    private var lastCommittedConfigHash: Int? = null
+    private var lastCommittedBaseSpec: ResolvedIconPackSpec? = null
 
     fun resolveSpec(config: CustomIconPackConfig): ResolvedIconPackSpec {
         val sanitized = config.sanitized()
@@ -119,6 +128,7 @@ class IconComposer @Inject constructor(
             foregroundScale = sanitized.foregroundScale,
             fallbackForLegacyIcons = sanitized.fallbackForLegacyIcons,
             extractionContrast = sanitized.extractionContrast,
+            iconPriorityMode = sanitized.iconPriorityMode,
         )
     }
 
@@ -288,7 +298,13 @@ class IconComposer @Inject constructor(
         sizePx: Int = defaultIconSizePx(),
     ): ImageBitmap? {
         val safeSize = sizePx.coerceIn(48, 256)
-        val cacheKey = CacheKey(packageName = packageName, configHash = spec.configHash)
+        val cacheKey = CacheKey(
+            packageName = packageName,
+            componentKey = componentName?.flattenToShortString() ?: packageName,
+            userHash = userHandle.hashCode(),
+            sizePx = safeSize,
+            spec = spec,
+        )
         synchronized(cacheLock) {
             bitmapCache.get(cacheKey)?.let { return it }
         }
@@ -340,16 +356,14 @@ class IconComposer @Inject constructor(
         result
     }
 
-    fun invalidateOtherConfigs(activeBaseConfigHash: Int) {
-        if (lastCommittedConfigHash == activeBaseConfigHash) return
-        val allowedHashes = AppIconOverrideMode.entries.map { mode ->
-            31 * activeBaseConfigHash + mode.ordinal
-        }.toSet()
+    fun invalidateOtherConfigs(activeSpec: ResolvedIconPackSpec) {
+        val normalizedBase = activeSpec.baseSpec()
         synchronized(cacheLock) {
-            lastCommittedConfigHash = activeBaseConfigHash
+            if (lastCommittedBaseSpec == normalizedBase) return
+            lastCommittedBaseSpec = normalizedBase
             val snapshot = bitmapCache.snapshot()
             for (key in snapshot.keys) {
-                if (key.configHash !in allowedHashes) {
+                if (key.spec.baseSpec() != normalizedBase) {
                     bitmapCache.remove(key)
                 }
             }
@@ -369,7 +383,7 @@ class IconComposer @Inject constructor(
 
     fun clearCache() {
         synchronized(cacheLock) {
-            lastCommittedConfigHash = null
+            lastCommittedBaseSpec = null
             bitmapCache.evictAll()
         }
     }
@@ -428,7 +442,13 @@ class IconComposer @Inject constructor(
             AppIconOverrideMode.AUTO -> Unit
         }
 
-        // Tier 1: Native Android 13+ adaptive monochrome layer
+        // Global priority mode can skip monochrome entirely
+        if (spec.iconPriorityMode == IconPriorityMode.PREFER_SMART_EXTRACT) {
+            renderSmartExtract(canvas, rawDrawable, spec, shapePath, sizePx, sizeF)
+            return output
+        }
+
+        // Tier 1: Native Android 13+ adaptive monochrome layer (validated non-empty/non-solid)
         val monochromeLayer: Drawable? =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 rawDrawable is AdaptiveIconDrawable
@@ -437,25 +457,31 @@ class IconComposer @Inject constructor(
             } else {
                 null
             }
+        val validatedMonochrome = monochromeLayer?.let { layer ->
+            renderValidatedMonochromeBitmap(layer, spec, sizePx, sizeF)
+        }
 
         when {
-            monochromeLayer != null -> {
-                val layerCount = canvas.saveLayer(0f, 0f, sizeF, sizeF, null)
-                drawBackgroundFill(canvas, shapePath, spec.backgroundArgb)
+            validatedMonochrome != null -> {
+                try {
+                    val layerCount = canvas.saveLayer(0f, 0f, sizeF, sizeF, null)
+                    drawBackgroundFill(canvas, shapePath, spec.backgroundArgb)
 
-                canvas.save()
-                canvas.clipPath(shapePath)
-                val fgDrawable = cloneDrawable(monochromeLayer)
-                fgDrawable.colorFilter = createSrcInColorFilter(spec.foregroundArgb)
-                val layerSize = (sizeF * spec.foregroundScale * ADAPTIVE_BLEED_COMPENSATION).roundToInt()
-                drawCenteredSquare(canvas, fgDrawable, sizePx, layerSize)
-                canvas.restore()
+                    canvas.save()
+                    canvas.clipPath(shapePath)
+                    val monoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                    canvas.drawBitmap(validatedMonochrome, 0f, 0f, monoPaint)
+                    canvas.restore()
 
-                applyAntiAliasedShapeMask(canvas, shapePath)
-                canvas.restoreToCount(layerCount)
+                    applyAntiAliasedShapeMask(canvas, shapePath)
+                    canvas.restoreToCount(layerCount)
+                } finally {
+                    validatedMonochrome.recycle()
+                }
             }
 
-            spec.fallbackForLegacyIcons == LegacyIconFallback.SMART_EXTRACT -> {
+            monochromeLayer != null ||
+                spec.fallbackForLegacyIcons == LegacyIconFallback.SMART_EXTRACT -> {
                 // Tier 2 (Adaptive foreground only) / Tier 3 (Legacy flat bitmap extraction)
                 renderSmartExtract(canvas, rawDrawable, spec, shapePath, sizePx, sizeF)
             }
@@ -472,6 +498,76 @@ class IconComposer @Inject constructor(
         return output
     }
 
+    private fun renderValidatedMonochromeBitmap(
+        monochromeLayer: Drawable,
+        spec: ResolvedIconPackSpec,
+        sizePx: Int,
+        sizeF: Float,
+    ): Bitmap? {
+        val monoBitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val coverage = runCatching {
+            val monoCanvas = Canvas(monoBitmap)
+            val fgDrawable = cloneDrawable(monochromeLayer)
+            fgDrawable.colorFilter = createSrcInColorFilter(spec.foregroundArgb)
+            val layerSize =
+                (sizeF * spec.foregroundScale * ADAPTIVE_BLEED_COMPENSATION).roundToInt()
+            drawCenteredSquare(monoCanvas, fgDrawable, sizePx, layerSize)
+            measureMonochromeVisibleCoverage(
+                bitmap = monoBitmap,
+                sizePx = sizePx,
+                sizeF = sizeF,
+                foregroundScale = spec.foregroundScale,
+            )
+        }.getOrElse {
+            monoBitmap.recycle()
+            return null
+        }
+
+        if (coverage in MONOCHROME_MIN_VISIBLE_COVERAGE..MONOCHROME_MAX_VISIBLE_COVERAGE) {
+            return monoBitmap
+        }
+        monoBitmap.recycle()
+        return null
+    }
+
+    private fun measureMonochromeVisibleCoverage(
+        bitmap: Bitmap,
+        sizePx: Int,
+        sizeF: Float,
+        foregroundScale: Float,
+    ): Float {
+        val viewportSize = (sizeF * foregroundScale).roundToInt().coerceIn(1, sizePx)
+        val viewportOffset = ((sizePx - viewportSize) / 2f).roundToInt()
+            .coerceIn(0, sizePx - viewportSize)
+        val pixels = IntArray(viewportSize * viewportSize)
+        bitmap.getPixels(
+            pixels,
+            0,
+            viewportSize,
+            viewportOffset,
+            viewportOffset,
+            viewportSize,
+            viewportSize,
+        )
+
+        val sampleGrid = min(MONOCHROME_VISIBILITY_SAMPLE_GRID, viewportSize)
+        var visibleSamples = 0
+        for (sy in 0 until sampleGrid) {
+            val y = (((sy + 0.5f) * viewportSize) / sampleGrid).toInt()
+                .coerceIn(0, viewportSize - 1)
+            val rowOffset = y * viewportSize
+            for (sx in 0 until sampleGrid) {
+                val x = (((sx + 0.5f) * viewportSize) / sampleGrid).toInt()
+                    .coerceIn(0, viewportSize - 1)
+                val alpha = pixels[rowOffset + x] ushr 24
+                if (alpha > MONOCHROME_VISIBLE_ALPHA_THRESHOLD) {
+                    visibleSamples++
+                }
+            }
+        }
+        return visibleSamples.toFloat() / (sampleGrid * sampleGrid).toFloat()
+    }
+
     private fun renderSmartExtract(
         canvas: Canvas,
         rawDrawable: Drawable,
@@ -485,84 +581,86 @@ class IconComposer @Inject constructor(
         val isTier2 = adaptiveForeground != null
 
         val workBitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-        val workCanvas = Canvas(workBitmap)
-        if (isTier2) {
-            // Tier 2: Render ONLY adaptiveIcon.foreground onto a transparent bitmap,
-            // compensating for the 108dp/72dp adaptive bleed so the safe zone fills 0..sizePx.
-            val fg = cloneDrawable(adaptiveForeground!!)
-            val layerSize = (sizeF * ADAPTIVE_BLEED_COMPENSATION).roundToInt()
-            drawCenteredSquare(workCanvas, fg, sizePx, layerSize)
-        } else {
-            // Tier 3: Render legacy flat icon onto a transparent bitmap.
-            val legacy = cloneDrawable(rawDrawable)
-            drawCenteredAspectFit(workCanvas, legacy, sizePx, sizePx)
-        }
+        try {
+            val workCanvas = Canvas(workBitmap)
+            if (isTier2) {
+                // Tier 2: Render ONLY adaptiveIcon.foreground onto a transparent bitmap,
+                // compensating for the 108dp/72dp adaptive bleed so the safe zone fills 0..sizePx.
+                val fg = cloneDrawable(adaptiveForeground!!)
+                val layerSize = (sizeF * ADAPTIVE_BLEED_COMPENSATION).roundToInt()
+                drawCenteredSquare(workCanvas, fg, sizePx, layerSize)
+            } else {
+                // Tier 3: Render legacy flat icon onto a transparent bitmap.
+                val legacy = cloneDrawable(rawDrawable)
+                drawCenteredAspectFit(workCanvas, legacy, sizePx, sizePx)
+            }
 
-        val pixels = IntArray(sizePx * sizePx)
-        workBitmap.getPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
+            val pixels = IntArray(sizePx * sizePx)
+            workBitmap.getPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
 
-        val bgTolerance = computeBackgroundTolerance(spec.extractionContrast)
-        val stripped = stripUniformSolidFill(
-            pixels = pixels,
-            width = sizePx,
-            height = sizePx,
-            tolerance = bgTolerance,
-            checkInsetCorners = !isTier2,
-        )
-        val hasTransparentBorder = stripped || !hasOpaqueCorners(pixels, sizePx, sizePx)
+            val bgTolerance = computeBackgroundTolerance(spec.extractionContrast)
+            val stripped = stripUniformSolidFill(
+                pixels = pixels,
+                width = sizePx,
+                height = sizePx,
+                tolerance = bgTolerance,
+                checkInsetCorners = !isTier2,
+            )
+            val hasTransparentBorder = stripped || !hasOpaqueCorners(pixels, sizePx, sizePx)
 
-        convertToHighContrastAlphaMask(
-            pixels = pixels,
-            width = sizePx,
-            height = sizePx,
-            contrast = spec.extractionContrast,
-            hasTransparentBorder = hasTransparentBorder,
-        )
+            convertToHighContrastAlphaMask(
+                pixels = pixels,
+                width = sizePx,
+                height = sizePx,
+                contrast = spec.extractionContrast,
+                hasTransparentBorder = hasTransparentBorder,
+            )
 
-        workBitmap.setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
+            workBitmap.setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
 
-        val layerCount = canvas.saveLayer(0f, 0f, sizeF, sizeF, null)
-        drawBackgroundFill(canvas, shapePath, spec.backgroundArgb)
+            val layerCount = canvas.saveLayer(0f, 0f, sizeF, sizeF, null)
+            drawBackgroundFill(canvas, shapePath, spec.backgroundArgb)
 
-        canvas.save()
-        canvas.clipPath(shapePath)
+            canvas.save()
+            canvas.clipPath(shapePath)
 
-        val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            colorFilter = createSrcInColorFilter(spec.foregroundArgb)
-        }
+            val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = createSrcInColorFilter(spec.foregroundArgb)
+            }
 
-        if (stripped) {
-            val contentBounds = findNonTransparentBounds(pixels, sizePx, sizePx)
-            if (contentBounds != null) {
-                val targetBox = (sizeF * spec.foregroundScale * EXTRACTED_LOGO_FIT_RATIO).roundToInt()
-                    .coerceAtLeast(1)
-                val bw = contentBounds.width().toFloat()
-                val bh = contentBounds.height().toFloat()
-                val scale = min(targetBox / bw, targetBox / bh)
-                val drawW = bw * scale
-                val drawH = bh * scale
-                val left = (sizeF - drawW) / 2f
-                val top = (sizeF - drawH) / 2f
-                val dstRect = RectF(left, top, left + drawW, top + drawH)
-                canvas.drawBitmap(workBitmap, contentBounds, dstRect, tintPaint)
+            if (stripped) {
+                val contentBounds = findNonTransparentBounds(pixels, sizePx, sizePx)
+                if (contentBounds != null) {
+                    val targetBox = (sizeF * spec.foregroundScale * EXTRACTED_LOGO_FIT_RATIO).roundToInt()
+                        .coerceAtLeast(1)
+                    val bw = contentBounds.width().toFloat()
+                    val bh = contentBounds.height().toFloat()
+                    val scale = min(targetBox / bw, targetBox / bh)
+                    val drawW = bw * scale
+                    val drawH = bh * scale
+                    val left = (sizeF - drawW) / 2f
+                    val top = (sizeF - drawH) / 2f
+                    val dstRect = RectF(left, top, left + drawW, top + drawH)
+                    canvas.drawBitmap(workBitmap, contentBounds, dstRect, tintPaint)
+                } else {
+                    val targetBox = sizeF * spec.foregroundScale
+                    val offset = (sizeF - targetBox) / 2f
+                    val dstRect = RectF(offset, offset, offset + targetBox, offset + targetBox)
+                    canvas.drawBitmap(workBitmap, null, dstRect, tintPaint)
+                }
             } else {
                 val targetBox = sizeF * spec.foregroundScale
                 val offset = (sizeF - targetBox) / 2f
                 val dstRect = RectF(offset, offset, offset + targetBox, offset + targetBox)
                 canvas.drawBitmap(workBitmap, null, dstRect, tintPaint)
             }
-        } else {
-            val targetBox = sizeF * spec.foregroundScale
-            val offset = (sizeF - targetBox) / 2f
-            val dstRect = RectF(offset, offset, offset + targetBox, offset + targetBox)
-            canvas.drawBitmap(workBitmap, null, dstRect, tintPaint)
+
+            canvas.restore()
+            applyAntiAliasedShapeMask(canvas, shapePath)
+            canvas.restoreToCount(layerCount)
+        } finally {
+            workBitmap.recycle()
         }
-
-        canvas.restore()
-        applyAntiAliasedShapeMask(canvas, shapePath)
-        canvas.restoreToCount(layerCount)
-
-        workBitmap.recycle()
     }
 
     private fun renderGrayscaleTint(
@@ -1078,6 +1176,10 @@ class IconComposer @Inject constructor(
         private const val MAX_REMOVAL_RATIO = 0.93f
         private const val FLAT_SILHOUETTE_SPREAD = 0.14f
         private const val MIN_AVERAGE_OUTPUT_ALPHA = 14f
+        private const val MONOCHROME_VISIBILITY_SAMPLE_GRID = 32
+        private const val MONOCHROME_VISIBLE_ALPHA_THRESHOLD = 20
+        private const val MONOCHROME_MIN_VISIBLE_COVERAGE = 0.01f
+        private const val MONOCHROME_MAX_VISIBLE_COVERAGE = 0.95f
         private val DEFAULT_FG_ARGB = Color.WHITE
         private val DEFAULT_BG_ARGB = Color.parseColor(CustomIconPackConfig.DEFAULT_BACKGROUND_HEX)
     }

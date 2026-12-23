@@ -75,7 +75,9 @@ class AndroidAppRepository @Inject constructor(
                 ?.takeIf { it.isEnabled }
                 ?.let { iconComposer.resolveSpec(it) }
             if (resolvedCustomSpec != null) {
-                iconComposer.invalidateOtherConfigs(resolvedCustomSpec.baseConfigHash)
+                iconComposer.invalidateOtherConfigs(resolvedCustomSpec)
+            } else {
+                iconComposer.clearCache()
             }
 
             val iconPack = if (resolvedCustomSpec == null) {
