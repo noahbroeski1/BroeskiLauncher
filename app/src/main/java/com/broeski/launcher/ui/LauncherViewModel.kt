@@ -1766,12 +1766,7 @@ class LauncherViewModel @Inject constructor(
     }
 
     fun onSetHomePage(pageId: String) {
-        updateEditingTheme { theme ->
-            if (theme.pages.none { it.pageId == pageId }) {
-                return@updateEditingTheme theme
-            }
-            theme.copy(homePageId = pageId)
-        }
+        updateEditingTheme { theme -> theme.withHomePage(pageId) }
     }
 
     fun onToggleDailyUsageBadges(enabled: Boolean) {
@@ -1783,22 +1778,18 @@ class LauncherViewModel @Inject constructor(
     fun onDeletePage(pageId: String) {
         val state = _uiState.value
         val editingTheme = state.editingTheme
-        val targetPage = editingTheme.pages.firstOrNull { it.pageId == pageId } ?: return
-        if (targetPage.pageType == LauncherPageType.APP_LIST || editingTheme.pages.size <= 1) {
+        if (!editingTheme.canDeletePage(pageId)) {
             return
         }
         val target = currentEditingTarget()
         viewModelScope.launch {
             var shouldDeleteItems = false
             themeRepository.updateTheme(target) { theme ->
-                val candidate = theme.pages.firstOrNull { it.pageId == pageId }
-                    ?: return@updateTheme theme
-                if (candidate.pageType == LauncherPageType.APP_LIST || theme.pages.size <= 1) {
+                if (!theme.canDeletePage(pageId)) {
                     return@updateTheme theme
                 }
-                val updated = theme.pages.filterNot { it.pageId == pageId }
                 shouldDeleteItems = true
-                theme.copy(pages = updated)
+                theme.deletePage(pageId)
             }
             if (shouldDeleteItems) {
                 val config = _uiState.value.themeConfig
@@ -1820,17 +1811,7 @@ class LauncherViewModel @Inject constructor(
     }
 
     fun onMovePage(pageId: String, moveEarlier: Boolean) {
-        updateEditingTheme { theme ->
-            val pages = theme.pages.toMutableList()
-            val index = pages.indexOfFirst { it.pageId == pageId }
-            if (index < 0) return@updateEditingTheme theme
-            val targetIndex = if (moveEarlier) index - 1 else index + 1
-            if (targetIndex !in pages.indices) return@updateEditingTheme theme
-            val temp = pages[index]
-            pages[index] = pages[targetIndex]
-            pages[targetIndex] = temp
-            theme.copy(pages = pages)
-        }
+        updateEditingTheme { theme -> theme.movePage(pageId, moveEarlier) }
     }
 
     fun refreshIconPacks() {

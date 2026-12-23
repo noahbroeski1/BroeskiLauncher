@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AlphabetSliderPosition
@@ -137,7 +138,7 @@ fun PageManagerSubScreen(
                     val regularNumber = editingTheme.regularPageNumberFor(page.pageId)
                     val canMoveUp = index > 0
                     val canMoveDown = index < pages.lastIndex
-                    val canDelete = !isAppList && pages.size > 1
+                    val canDelete = editingTheme.canDeletePage(page.pageId)
                     val subtitleText = buildString {
                         when {
                             isAppList -> append("Position ${index + 1} • App List")
@@ -169,6 +170,7 @@ fun PageManagerSubScreen(
                             .fillMaxWidth()
                             .padding(vertical = 3.dp)
                             .clip(RoundedCornerShape(12.dp))
+                            .testTag("page_row_${page.pageId}")
                             .clickable { renamingPage = page },
                     ) {
                         Row(
@@ -227,7 +229,9 @@ fun PageManagerSubScreen(
                             }
                             IconButton(
                                 onClick = { onSetHomePage(page.pageId) },
-                                modifier = Modifier.size(34.dp),
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("page_set_home_${page.pageId}"),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Star,
@@ -247,7 +251,9 @@ fun PageManagerSubScreen(
                             IconButton(
                                 onClick = { onMovePage(page.pageId, true) },
                                 enabled = canMoveUp,
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .testTag("page_move_up_${page.pageId}"),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.KeyboardArrowUp,
@@ -259,7 +265,9 @@ fun PageManagerSubScreen(
                             IconButton(
                                 onClick = { onMovePage(page.pageId, false) },
                                 enabled = canMoveDown,
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .testTag("page_move_down_${page.pageId}"),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -271,7 +279,9 @@ fun PageManagerSubScreen(
                             IconButton(
                                 onClick = { onDeletePage(page.pageId) },
                                 enabled = canDelete,
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .testTag("page_delete_${page.pageId}"),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Delete,

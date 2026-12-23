@@ -35,7 +35,7 @@ import com.broeski.launcher.data.model.ChallengeType
 import javax.inject.Inject
 import kotlin.random.Random
 
-private data class MathProblem(
+internal data class MathProblem(
     val prompt: String,
     val expectedAnswer: Int,
 )
@@ -48,7 +48,7 @@ class MathQuizChallenge(
     override val title: String = "Quick Math Check"
     override val subtitle: String = "Solve both problems to continue."
 
-    private val problems: List<MathProblem> = generateProblems(difficulty)
+    internal val problems: List<MathProblem> = generateProblems(difficulty)
 
     private var answer1 by mutableStateOf("")
     private var answer2 by mutableStateOf("")
@@ -191,8 +191,8 @@ class MathQuizChallenge(
         }
     }
 
-    private companion object {
-        fun generateProblems(difficulty: ChallengeDifficulty): List<MathProblem> =
+    internal companion object {
+        internal fun generateProblems(difficulty: ChallengeDifficulty): List<MathProblem> =
             when (difficulty) {
                 ChallengeDifficulty.EASY -> generateEasyProblems()
                 ChallengeDifficulty.MEDIUM -> generateMediumProblems()

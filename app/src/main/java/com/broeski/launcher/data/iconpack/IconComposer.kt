@@ -523,14 +523,17 @@ class IconComposer @Inject constructor(
             return null
         }
 
-        if (coverage in MONOCHROME_MIN_VISIBLE_COVERAGE..MONOCHROME_MAX_VISIBLE_COVERAGE) {
+        if (isMonochromeCoverageValid(coverage)) {
             return monoBitmap
         }
         monoBitmap.recycle()
         return null
     }
 
-    private fun measureMonochromeVisibleCoverage(
+    internal fun isMonochromeCoverageValid(coverage: Float): Boolean =
+        coverage in MONOCHROME_MIN_VISIBLE_COVERAGE..MONOCHROME_MAX_VISIBLE_COVERAGE
+
+    internal fun measureMonochromeVisibleCoverage(
         bitmap: Bitmap,
         sizePx: Int,
         sizeF: Float,

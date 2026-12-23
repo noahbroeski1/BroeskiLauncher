@@ -300,6 +300,33 @@ data class LauncherTheme(
         }
     }
 
+    fun canDeletePage(pageId: String): Boolean {
+        val target = pages.firstOrNull { it.pageId == pageId } ?: return false
+        return target.pageType != LauncherPageType.APP_LIST && pages.size > MIN_PAGES
+    }
+
+    fun movePage(pageId: String, moveEarlier: Boolean): LauncherTheme {
+        val mutable = pages.toMutableList()
+        val index = mutable.indexOfFirst { it.pageId == pageId }
+        if (index < 0) return this
+        val targetIndex = if (moveEarlier) index - 1 else index + 1
+        if (targetIndex !in mutable.indices) return this
+        val temp = mutable[index]
+        mutable[index] = mutable[targetIndex]
+        mutable[targetIndex] = temp
+        return copy(pages = mutable).sanitized()
+    }
+
+    fun withHomePage(pageId: String): LauncherTheme {
+        if (pages.none { it.pageId == pageId }) return this
+        return copy(homePageId = pageId).sanitized()
+    }
+
+    fun deletePage(pageId: String): LauncherTheme {
+        if (!canDeletePage(pageId)) return this
+        return copy(pages = pages.filterNot { it.pageId == pageId }).sanitized()
+    }
+
     fun displayTitleForPageId(pageId: String): String {
         val page = pages.firstOrNull { it.pageId == pageId }
             ?: pages.firstOrNull { it.pageType == LauncherPageType.WIDGET_HUB }
