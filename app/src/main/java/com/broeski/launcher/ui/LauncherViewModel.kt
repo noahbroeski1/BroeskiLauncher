@@ -2206,6 +2206,49 @@ class LauncherViewModel @Inject constructor(
         }
     }
 
+    fun onMergeExternalAppWithHomeGridItem(
+        app: AppInfo,
+        targetGridItemId: String,
+    ) {
+        val target = _uiState.value.homeGridItems.firstOrNull { it.id == targetGridItemId } ?: return
+        val isFolderTarget = target.itemType == HomeGridItemType.HOME_FOLDER
+        val folderName = if (isFolderTarget) {
+            cachedHomeFolders.firstOrNull { it.folder.folderId == target.packageOrStackId }?.folder?.name ?: "Folder"
+        } else {
+            "Folder"
+        }
+        viewModelScope.launch {
+            val resultFolderId = homeGridRepository.mergeExternalAppWithGridItem(
+                packageOrKey = app.appKey,
+                isShortcut = app.isPinnedShortcut,
+                targetItemId = targetGridItemId,
+            )
+            if (resultFolderId != null) {
+                if (isFolderTarget) {
+                    postStatus("Added \"${app.label}\" to $folderName")
+                } else {
+                    postStatus("Created folder with \"${app.label}\"")
+                }
+            }
+        }
+    }
+
+    fun onExtractItemFromHomeFolderToMergeTarget(
+        sourceFolderId: String,
+        app: AppInfo,
+        isShortcut: Boolean,
+        targetGridItemId: String,
+    ) {
+        viewModelScope.launch {
+            homeGridRepository.extractItemFromHomeFolderToMergeTarget(
+                sourceFolderId = sourceFolderId,
+                packageOrKey = app.appKey,
+                isShortcut = isShortcut,
+                targetItemId = targetGridItemId,
+            )
+        }
+    }
+
     fun onAddAppToHomeFolder(
         app: AppInfo,
         folderId: String,

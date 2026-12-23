@@ -11,6 +11,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -19,8 +21,10 @@ import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -30,6 +34,9 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.broeski.launcher.data.local.LauncherDatabase
 import com.broeski.launcher.data.model.AppInfo
+import com.broeski.launcher.data.model.HomeFolderItemUi
+import com.broeski.launcher.data.model.HomeFolderUi
+import com.broeski.launcher.data.model.HomeFolderWithItems
 import com.broeski.launcher.data.model.HomeGridItem
 import com.broeski.launcher.data.model.HomeGridItemType
 import com.broeski.launcher.data.model.HomeGridItemUi
@@ -141,8 +148,10 @@ class HomeGridMultiPageTest {
     private fun resolveGridItems(
         gridItems: List<HomeGridItem>,
         rawApps: List<AppInfo>,
+        homeFolders: List<HomeFolderWithItems> = emptyList(),
     ): List<HomeGridItemUi> {
         val appsByKey = rawApps.associateBy { it.appKey }
+        val foldersById = homeFolders.associateBy { it.folder.folderId }
         return gridItems.mapNotNull { item ->
             when (item.itemType) {
                 HomeGridItemType.APP,
@@ -160,6 +169,38 @@ class HomeGridMultiPageTest {
                         spanY = item.spanY,
                         displayTarget = item.displayTarget,
                         app = app,
+                    )
+                }
+
+                HomeGridItemType.HOME_FOLDER -> {
+                    val folderWithItems = foldersById[item.packageOrStackId] ?: return@mapNotNull null
+                    val resolvedItems = folderWithItems.items
+                        .sortedBy { it.sortOrder }
+                        .mapNotNull { entity ->
+                            val app = appsByKey[entity.packageOrKey] ?: return@mapNotNull null
+                            HomeFolderItemUi(
+                                packageOrKey = entity.packageOrKey,
+                                isShortcut = entity.isShortcut,
+                                sortOrder = entity.sortOrder,
+                                app = app,
+                            )
+                        }
+                    if (resolvedItems.isEmpty()) return@mapNotNull null
+                    HomeGridItemUi(
+                        id = item.id,
+                        pageId = item.pageId,
+                        itemType = item.itemType,
+                        packageOrStackId = item.packageOrStackId,
+                        cellX = item.cellX,
+                        cellY = item.cellY,
+                        spanX = item.spanX,
+                        spanY = item.spanY,
+                        displayTarget = item.displayTarget,
+                        homeFolder = HomeFolderUi(
+                            folderId = folderWithItems.folder.folderId,
+                            name = folderWithItems.folder.name,
+                            items = resolvedItems,
+                        ),
                     )
                 }
 
@@ -195,10 +236,11 @@ class HomeGridMultiPageTest {
 
     private fun refreshGridState(uiStateHolder: MutableState<LauncherUiState>) {
         val items = runBlocking { homeGridRepository.observeGridItems().first() }
+        val folders = runBlocking { homeGridRepository.observeHomeFolders().first() }
         val current = uiStateHolder.value
         uiStateHolder.value = current.copy(
             homeGridItems = items,
-            resolvedHomeGridItems = resolveGridItems(items, current.rawApps),
+            resolvedHomeGridItems = resolveGridItems(items, current.rawApps, folders),
         )
     }
 
@@ -335,15 +377,75 @@ class HomeGridMultiPageTest {
                         }
                         refreshGridState(uiStateHolder)
                     },
-                    onAddAppToHomeFolder = { _, _ -> },
+                    onAddAppToHomeFolder = { app, folderId ->
+                        runBlocking {
+                            homeGridRepository.addAppOrShortcutToHomeFolder(
+                                folderId = folderId,
+                                packageOrKey = app.appKey,
+                                isShortcut = app.isPinnedShortcut,
+                            )
+                        }
+                        refreshGridState(uiStateHolder)
+                    },
+                    onMergeExternalAppWithHomeGridItem = { app, targetGridItemId ->
+                        runBlocking {
+                            homeGridRepository.mergeExternalAppWithGridItem(
+                                packageOrKey = app.appKey,
+                                isShortcut = app.isPinnedShortcut,
+                                targetItemId = targetGridItemId,
+                            )
+                        }
+                        refreshGridState(uiStateHolder)
+                    },
                     onRemoveHomeGridItem = {},
                     onResizeHomeGridItem = { _, _, _, _, _ -> },
                     onMoveHomeGridItem = { _, _, _, _ -> },
                     onSwapHomeGridItems = { _, _ -> },
                     onMergeHomeGridItems = { _, _ -> },
-                    onRenameHomeFolder = { _, _ -> },
+                    onRenameHomeFolder = { folderId, newName ->
+                        runBlocking {
+                            homeGridRepository.renameHomeFolder(folderId, newName)
+                        }
+                        refreshGridState(uiStateHolder)
+                    },
                     onRemoveItemFromHomeFolder = { _, _ -> },
-                    onExtractItemFromHomeFolder = { _, _, _, _, _, _ -> },
+                    onExtractItemFromHomeFolder = { folderId, app, isShortcut, targetPageId, preferredCellX, preferredCellY ->
+                        val current = uiStateHolder.value
+                        val resolvedPageId = resolveTargetWidgetHubPageId(
+                            candidatePageId = targetPageId,
+                            themeConfig = current.themeConfig,
+                            isExpandedLayout = current.isExpandedLayout,
+                        ) ?: return@LauncherScreen
+                        val spec = HomeGridSpec.forPage(
+                            isMainHub = resolvedPageId == current.activeTheme.primaryHubPageId,
+                            isWideLayout = current.isExpandedLayout,
+                            density = current.activeTheme.homeGridDensity,
+                        )
+                        runBlocking {
+                            homeGridRepository.extractItemFromHomeFolderToGrid(
+                                folderId = folderId,
+                                packageOrKey = app.appKey,
+                                isShortcut = isShortcut,
+                                targetPageId = resolvedPageId,
+                                preferredCellX = preferredCellX,
+                                preferredCellY = preferredCellY,
+                                columns = spec.columns,
+                                baseRows = spec.rows,
+                            )
+                        }
+                        refreshGridState(uiStateHolder)
+                    },
+                    onExtractItemFromHomeFolderToMergeTarget = { sourceFolderId, app, isShortcut, targetGridItemId ->
+                        runBlocking {
+                            homeGridRepository.extractItemFromHomeFolderToMergeTarget(
+                                sourceFolderId = sourceFolderId,
+                                packageOrKey = app.appKey,
+                                isShortcut = isShortcut,
+                                targetItemId = targetGridItemId,
+                            )
+                        }
+                        refreshGridState(uiStateHolder)
+                    },
                     onMoveHomeGridItemToPage = { _, _ -> },
                     onUpdateHomeGridItemDisplayTarget = { _, _ -> },
                     onOpenEditWidgetStack = {},
@@ -662,5 +764,204 @@ class HomeGridMultiPageTest {
 
         assertEquals("page_2", recordedAppPageRequests.last())
         assertEquals("page_2", recordedWidgetRequests.last().second)
+    }
+
+    @Test
+    fun openHomeFolder_hidesRenameHelperCopy_whileTitleTapStillRenames() {
+        val apps = defaultTestApps()
+        val pages = listOf(
+            LauncherPage(pageId = LauncherTheme.MAIN_HUB_PAGE_ID, pageType = LauncherPageType.WIDGET_HUB, title = "Page 1"),
+            LauncherPage(pageId = LauncherTheme.APP_LIST_PAGE_ID, pageType = LauncherPageType.APP_LIST, title = "App List"),
+        )
+        val folderId = runBlocking {
+            val a = homeGridRepository.addAppOrShortcut(apps[0].appKey, false, LauncherTheme.MAIN_HUB_PAGE_ID, 0, 0)
+            val b = homeGridRepository.addAppOrShortcut(apps[1].appKey, false, LauncherTheme.MAIN_HUB_PAGE_ID, 1, 0)
+            homeGridRepository.mergeItemsIntoFolder(a.id, b.id, defaultName = "Work")!!
+        }
+        val uiStateHolder = mountLauncherScreen(pages = pages)
+        composeTestRule.runOnIdle { refreshGridState(uiStateHolder) }
+        composeTestRule.waitForIdle()
+
+        // Tap folder on Home grid to open overlay
+        composeTestRule.onNodeWithTag("grid_item_folder_$folderId").performTouchInput { click() }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("home_folder_overlay_card").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Tap title to rename", substring = true).assertDoesNotExist()
+        composeTestRule.onNode(
+            hasText("Work") and hasAnyAncestor(hasTestTag("home_folder_overlay_card")),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+
+        // Tapping the title itself still enters inline rename mode
+        composeTestRule.onNode(
+            hasText("Work") and hasAnyAncestor(hasTestTag("home_folder_overlay_card")),
+            useUnmergedTree = true,
+        ).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithContentDescription("Save folder name").assertIsDisplayed()
+        assertTrue(composeTestRule.onAllNodesWithText("Work").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    fun dragAppOutOfOpenFolder_closesFolderKeepsDragActive_andAutoUnwrapsOnOpenCellDrop() {
+        val apps = defaultTestApps()
+        val pages = listOf(
+            LauncherPage(pageId = LauncherTheme.MAIN_HUB_PAGE_ID, pageType = LauncherPageType.WIDGET_HUB, title = "Page 1"),
+            LauncherPage(pageId = LauncherTheme.APP_LIST_PAGE_ID, pageType = LauncherPageType.APP_LIST, title = "App List"),
+        )
+        val folderId = runBlocking {
+            val a = homeGridRepository.addAppOrShortcut(apps[0].appKey, false, LauncherTheme.MAIN_HUB_PAGE_ID, 0, 0)
+            val b = homeGridRepository.addAppOrShortcut(apps[1].appKey, false, LauncherTheme.MAIN_HUB_PAGE_ID, 1, 0)
+            homeGridRepository.mergeItemsIntoFolder(a.id, b.id, defaultName = "Media")!!
+        }
+        val uiStateHolder = mountLauncherScreen(pages = pages)
+        composeTestRule.runOnIdle { refreshGridState(uiStateHolder) }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("grid_item_folder_$folderId").performTouchInput { click() }
+        composeTestRule.waitForIdle()
+
+        val cardBounds = composeTestRule.onNodeWithTag("home_folder_overlay_card").getUnclippedBoundsInRoot()
+        val tileBounds = composeTestRule.onNodeWithTag("folder_app_${apps[0].appKey}", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val gridBounds = composeTestRule.onNodeWithTag("home_grid_page_main_hub").getUnclippedBoundsInRoot()
+
+        val density = composeTestRule.density
+        val startPx = with(density) { Offset((tileBounds.left + tileBounds.right).toPx() / 2f, (tileBounds.top + tileBounds.bottom).toPx() / 2f) }
+        val outsidePx = with(density) {
+            Offset(
+                ((gridBounds.left + gridBounds.right).toPx()) * 0.625f,
+                cardBounds.bottom.toPx() + 48.dp.toPx(),
+            )
+        }
+
+        // Long-press, drag out beyond folder card + 12dp buffer, wait past close animation, then release on open cell
+        composeTestRule.onRoot().performTouchInput {
+            down(startPx)
+            advanceEventTime(650L)
+            moveTo(startPx + Offset(0f, 30f))
+            advanceEventTime(50L)
+            moveTo(outsidePx)
+            advanceEventTime(400L)
+            up()
+        }
+        composeTestRule.waitForIdle()
+
+        // Source folder should have auto-unwrapped into 2 standalone apps
+        val items = runBlocking { homeGridRepository.observeGridItems().first() }
+        assertEquals(2, items.size)
+        assertTrue(items.all { it.itemType == HomeGridItemType.APP })
+        val extracted = items.first { it.packageOrStackId == apps[0].appKey }
+        val remaining = items.first { it.packageOrStackId == apps[1].appKey }
+        assertEquals(1, remaining.cellX)
+        assertEquals(0, remaining.cellY)
+        assertTrue(extracted.cellX != remaining.cellX || extracted.cellY != remaining.cellY)
+    }
+
+    @Test
+    fun dragAppOutOfOpenFolder_droppedOutOfBounds_snapsBackInsideOriginalFolder() {
+        val apps = defaultTestApps()
+        val pages = listOf(
+            LauncherPage(pageId = LauncherTheme.MAIN_HUB_PAGE_ID, pageType = LauncherPageType.WIDGET_HUB, title = "Page 1"),
+            LauncherPage(pageId = LauncherTheme.APP_LIST_PAGE_ID, pageType = LauncherPageType.APP_LIST, title = "App List"),
+        )
+        val folderId = runBlocking {
+            val a = homeGridRepository.addAppOrShortcut(apps[0].appKey, false, LauncherTheme.MAIN_HUB_PAGE_ID, 0, 0)
+            val b = homeGridRepository.addAppOrShortcut(apps[1].appKey, false, LauncherTheme.MAIN_HUB_PAGE_ID, 1, 0)
+            homeGridRepository.mergeItemsIntoFolder(a.id, b.id, defaultName = "Keep")!!
+        }
+        val uiStateHolder = mountLauncherScreen(pages = pages)
+        composeTestRule.runOnIdle { refreshGridState(uiStateHolder) }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("grid_item_folder_$folderId").performTouchInput { click() }
+        composeTestRule.waitForIdle()
+
+        val tileBounds = composeTestRule.onNodeWithTag("folder_app_${apps[0].appKey}", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val startPx = with(composeTestRule.density) {
+            Offset((tileBounds.left + tileBounds.right).toPx() / 2f, (tileBounds.top + tileBounds.bottom).toPx() / 2f)
+        }
+        // Release far above the Home grid (out of bounds)
+        val outOfBoundsPx = Offset(startPx.x, 8f)
+
+        composeTestRule.onRoot().performTouchInput {
+            down(startPx)
+            advanceEventTime(650L)
+            moveTo(startPx + Offset(0f, -30f))
+            advanceEventTime(50L)
+            moveTo(outOfBoundsPx)
+            advanceEventTime(200L)
+            up()
+        }
+        composeTestRule.waitForIdle()
+
+        val items = runBlocking { homeGridRepository.observeGridItems().first() }
+        assertEquals(1, items.size)
+        assertEquals(HomeGridItemType.HOME_FOLDER, items.single().itemType)
+        assertEquals(2, runBlocking { database.homeFolderDao().getFolderItems(folderId).size })
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp-xxhdpi")
+    fun dragFromAppListOntoExistingHomeApp_createsFolderAtTargetCell() {
+        val apps = defaultTestApps()
+        val pages = listOf(
+            LauncherPage(pageId = LauncherTheme.MAIN_HUB_PAGE_ID, pageType = LauncherPageType.WIDGET_HUB, title = "Page 1"),
+            LauncherPage(pageId = LauncherTheme.APP_LIST_PAGE_ID, pageType = LauncherPageType.APP_LIST, title = "App List"),
+        )
+        val targetHomeApp = runBlocking {
+            homeGridRepository.addAppOrShortcut(
+                packageOrKey = apps[0].appKey,
+                isShortcut = false,
+                pageId = LauncherTheme.MAIN_HUB_PAGE_ID,
+                preferredCellX = 1,
+                preferredCellY = 1,
+            )
+        }
+        val uiStateHolder = mountLauncherScreen(
+            pages = pages,
+            homePageId = LauncherTheme.MAIN_HUB_PAGE_ID,
+            isExpandedLayout = true,
+            windowSize = DpSize(840.dp, 900.dp),
+        )
+        composeTestRule.runOnIdle { refreshGridState(uiStateHolder) }
+        composeTestRule.waitForIdle()
+
+        val sourceBounds = composeTestRule.onNodeWithText(apps[2].label).getUnclippedBoundsInRoot()
+        val targetBounds = composeTestRule.onNodeWithTag("grid_item_${targetHomeApp.id}").getUnclippedBoundsInRoot()
+
+        val density = composeTestRule.density
+        val startPx = with(density) {
+            Offset((sourceBounds.left + sourceBounds.right).toPx() / 2f, (sourceBounds.top + sourceBounds.bottom).toPx() / 2f)
+        }
+        val targetCenterPx = with(density) {
+            Offset((targetBounds.left + targetBounds.right).toPx() / 2f, (targetBounds.top + targetBounds.bottom).toPx() / 2f)
+        }
+
+        composeTestRule.onRoot().performTouchInput {
+            down(startPx)
+            advanceEventTime(650L)
+            moveTo(startPx + Offset(-40f, 0f))
+            advanceEventTime(50L)
+            moveTo(targetCenterPx)
+            advanceEventTime(100L)
+            up()
+        }
+        composeTestRule.waitForIdle()
+
+        val gridItems = runBlocking { homeGridRepository.observeGridItems().first() }
+        assertEquals(1, gridItems.size)
+        val folderGridItem = gridItems.single()
+        assertEquals(HomeGridItemType.HOME_FOLDER, folderGridItem.itemType)
+        assertEquals(1, folderGridItem.cellX)
+        assertEquals(1, folderGridItem.cellY)
+
+        val folderItems = runBlocking {
+            database.homeFolderDao().getFolderItems(folderGridItem.packageOrStackId).sortedBy { it.sortOrder }
+        }
+        assertEquals(
+            listOf(apps[0].appKey, apps[2].appKey),
+            folderItems.map { it.packageOrKey },
+        )
     }
 }

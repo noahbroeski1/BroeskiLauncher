@@ -95,13 +95,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -125,11 +128,13 @@ import kotlin.math.hypot
 import kotlinx.coroutines.withTimeoutOrNull
 
 data class ActiveFolderExtractDragState(
+    val pointerId: PointerId,
     val folderId: String,
     val folderGridItemId: String,
     val app: AppInfo,
     val isShortcut: Boolean,
     val currentRootPosition: Offset,
+    val folderCardBoundsInRoot: Rect = Rect.Zero,
     val hasLeftFolderCard: Boolean = false,
 )
 
@@ -482,9 +487,6 @@ fun HomeFolderOverlay(
     onRenameFolder: (folderId: String, newName: String) -> Unit,
     onAppLongPressInFolder: (folderId: String, folderName: String, app: AppInfo) -> Unit,
     onExtractDragStart: (ActiveFolderExtractDragState) -> Unit,
-    onExtractDragMove: (currentRootPos: Offset, hasLeftFolderCard: Boolean) -> Unit,
-    onExtractDragEnd: () -> Unit,
-    onExtractDragCancel: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     suppressOverlayVisibility: Boolean = false,
@@ -503,10 +505,12 @@ fun HomeFolderOverlay(
         val folder = resolvedFolder ?: return@AnimatedVisibility
         val folderGridItemId = resolvedGridItemId ?: return@AnimatedVisibility
 
+        val density = LocalDensity.current
         val haptic = LocalHapticFeedback.current
         val viewConfig = LocalViewConfiguration.current
         val touchSlop = viewConfig.touchSlop
         val longPressTimeoutMs = viewConfig.longPressTimeoutMillis
+        val folderExitBufferPx = with(density) { 12.dp.toPx() }
         val isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled
         val monochromeFilter = remember {
             ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
@@ -523,6 +527,7 @@ fun HomeFolderOverlay(
         }
         val titleFocusRequester = remember { FocusRequester() }
         var folderCardBoundsInRoot by remember(folder.folderId) { mutableStateOf(Rect.Zero) }
+        var folderCardCoords by remember(folder.folderId) { mutableStateOf<LayoutCoordinates?>(null) }
 
         LaunchedEffect(visible) {
             if (!visible) {
@@ -551,9 +556,8 @@ fun HomeFolderOverlay(
             }
         }
 
-        val isDraggedOut = activeExtractDrag?.hasLeftFolderCard == true
         val overlayAlpha by animateFloatAsState(
-            targetValue = if (isDraggedOut || suppressOverlayVisibility) 0f else 1f,
+            targetValue = if (suppressOverlayVisibility) 0f else 1f,
             animationSpec = tween(durationMillis = 140),
             label = "folderOverlayAlpha",
         )
@@ -561,9 +565,6 @@ fun HomeFolderOverlay(
         val columns = if (isWideLayout) 4 else 3
         val rows = remember(folder.items, columns) { folder.items.chunked(columns) }
         val currentOnExtractDragStart by rememberUpdatedState(onExtractDragStart)
-        val currentOnExtractDragMove by rememberUpdatedState(onExtractDragMove)
-        val currentOnExtractDragEnd by rememberUpdatedState(onExtractDragEnd)
-        val currentOnExtractDragCancel by rememberUpdatedState(onExtractDragCancel)
         val currentOnAppLongPressInFolder by rememberUpdatedState(onAppLongPressInFolder)
         val currentOnLaunchApp by rememberUpdatedState(onLaunchApp)
         val currentFolder by rememberUpdatedState(folder)
@@ -591,18 +592,13 @@ fun HomeFolderOverlay(
                         ),
                     )
                     .background(Color.Black.copy(alpha = 0.50f))
-                    .then(
-                        if (visible && activeExtractDrag == null) {
-                            Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {
-                                    commitTitleEdit()
-                                    onDismiss()
-                                },
-                            )
-                        } else {
-                            Modifier
+                    .clickable(
+                        enabled = visible && activeExtractDrag == null,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {
+                            commitTitleEdit()
+                            onDismiss()
                         },
                     ),
             )
@@ -650,6 +646,7 @@ fun HomeFolderOverlay(
                 ) {
                     Surface(
                         modifier = Modifier
+                            .testTag("home_folder_overlay_card")
                             .then(
                                 if (isWideLayout) {
                                     Modifier
@@ -663,21 +660,17 @@ fun HomeFolderOverlay(
                             )
                             .heightIn(max = if (isWideLayout) 520.dp else 420.dp)
                             .onGloballyPositioned { coords ->
+                                folderCardCoords = coords
                                 folderCardBoundsInRoot = coords.boundsInRoot()
                             }
-                            .then(
-                                if (visible && activeExtractDrag == null) {
-                                    Modifier.clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = {
-                                            if (isEditingTitle) {
-                                                commitTitleEdit()
-                                            }
-                                        },
-                                    )
-                                } else {
-                                    Modifier
+                            .clickable(
+                                enabled = visible && activeExtractDrag == null,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {
+                                    if (isEditingTitle) {
+                                        commitTitleEdit()
+                                    }
                                 },
                             ),
                         shape = RoundedCornerShape(28.dp),
@@ -757,13 +750,6 @@ fun HomeFolderOverlay(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Tap title to rename • Drag app out to remove",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.48f),
-                        )
-
                         Spacer(modifier = Modifier.height(14.dp))
                         HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
                         Spacer(modifier = Modifier.height(14.dp))
@@ -797,6 +783,7 @@ fun HomeFolderOverlay(
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
+                                                .testTag("folder_app_${app.appKey}")
                                                 .graphicsLayer {
                                                     alpha = if (isBeingExtracted) 0.25f else 1f
                                                 }
@@ -865,64 +852,56 @@ fun HomeFolderOverlay(
                                                         }
                                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
 
-                                                        var startedDrag = false
-                                                        var hasLeft = false
-                                                        var completed = false
-                                                        try {
-                                                            while (true) {
-                                                                val event = awaitPointerEvent(PointerEventPass.Main)
-                                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                                val activeCoords = tileCoords
-                                                                val currentRoot = if (activeCoords != null && activeCoords.isAttached) {
-                                                                    activeCoords.localToRoot(change.position)
-                                                                } else {
-                                                                    change.position
-                                                                }
-                                                                if (!change.pressed) {
-                                                                    change.consume()
-                                                                    completed = true
-                                                                    if (startedDrag) {
-                                                                        currentOnExtractDragEnd()
-                                                                    } else if (currentVisible) {
-                                                                        commitTitleEdit()
-                                                                        currentOnAppLongPressInFolder(
-                                                                            currentFolder.folderId,
-                                                                            currentFolder.name,
-                                                                            app,
-                                                                        )
-                                                                    }
-                                                                    break
-                                                                }
-                                                                change.consume()
-                                                                if (!startedDrag) {
-                                                                    if (hypot(currentRoot.x - startRoot.x, currentRoot.y - startRoot.y) > touchSlop) {
-                                                                        startedDrag = true
-                                                                        hasLeft = folderCardBoundsInRoot.width > 0f &&
-                                                                            !folderCardBoundsInRoot.contains(currentRoot)
-                                                                        currentOnExtractDragStart(
-                                                                            ActiveFolderExtractDragState(
-                                                                                folderId = currentFolder.folderId,
-                                                                                folderGridItemId = folderGridItemId,
-                                                                                app = app,
-                                                                                isShortcut = item.isShortcut,
-                                                                                currentRootPosition = currentRoot,
-                                                                                hasLeftFolderCard = hasLeft,
-                                                                            ),
-                                                                        )
-                                                                    }
-                                                                } else {
-                                                                    if (!hasLeft &&
-                                                                        folderCardBoundsInRoot.width > 0f &&
-                                                                        !folderCardBoundsInRoot.contains(currentRoot)
-                                                                    ) {
-                                                                        hasLeft = true
-                                                                    }
-                                                                    currentOnExtractDragMove(currentRoot, hasLeft)
-                                                                }
+                                                        while (true) {
+                                                            val event = awaitPointerEvent(PointerEventPass.Main)
+                                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                            val activeCoords = tileCoords
+                                                            val currentRoot = if (activeCoords != null && activeCoords.isAttached) {
+                                                                activeCoords.localToRoot(change.position)
+                                                            } else {
+                                                                change.position
                                                             }
-                                                        } finally {
-                                                            if (!completed && startedDrag) {
-                                                                currentOnExtractDragCancel()
+                                                            if (!change.pressed) {
+                                                                change.consume()
+                                                                if (currentVisible) {
+                                                                    commitTitleEdit()
+                                                                    currentOnAppLongPressInFolder(
+                                                                        currentFolder.folderId,
+                                                                        currentFolder.name,
+                                                                        app,
+                                                                    )
+                                                                }
+                                                                break
+                                                            }
+                                                            change.consume()
+                                                            if (hypot(currentRoot.x - startRoot.x, currentRoot.y - startRoot.y) > touchSlop) {
+                                                                val liveCardBounds = folderCardCoords
+                                                                    ?.takeIf { it.isAttached }
+                                                                    ?.boundsInRoot()
+                                                                    ?.takeIf { it.width > 0f && it.height > 0f }
+                                                                    ?: folderCardBoundsInRoot
+                                                                val bufferedCardBounds = if (liveCardBounds.width > 0f && liveCardBounds.height > 0f) {
+                                                                    liveCardBounds.inflate(folderExitBufferPx)
+                                                                } else {
+                                                                    Rect.Zero
+                                                                }
+                                                                val hasLeft = bufferedCardBounds.width > 0f &&
+                                                                    !bufferedCardBounds.contains(currentRoot)
+                                                                currentOnExtractDragStart(
+                                                                    ActiveFolderExtractDragState(
+                                                                        pointerId = down.id,
+                                                                        folderId = currentFolder.folderId,
+                                                                        folderGridItemId = folderGridItemId,
+                                                                        app = app,
+                                                                        isShortcut = item.isShortcut,
+                                                                        currentRootPosition = currentRoot,
+                                                                        folderCardBoundsInRoot = liveCardBounds,
+                                                                        hasLeftFolderCard = hasLeft,
+                                                                    ),
+                                                                )
+                                                                // Hand ownership of this pointer to LauncherScreen's root box
+                                                                // so MOVE/UP survive folder close animation & tile disposal.
+                                                                break
                                                             }
                                                         }
                                                     }

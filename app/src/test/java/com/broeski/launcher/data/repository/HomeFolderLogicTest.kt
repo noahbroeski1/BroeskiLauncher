@@ -336,4 +336,196 @@ class HomeFolderLogicTest {
         assertEquals(beforeGrid, afterGrid)
         assertEquals(beforeFolderItems, afterFolderItems)
     }
+
+    @Test
+    fun mergeExternalAppWithStandaloneApp_createsFolderAtTargetWithTargetFirst() = runBlocking {
+        val targetApp = homeGridRepository.addAppOrShortcut(
+            packageOrKey = "com.example.target/.MainActivity",
+            isShortcut = false,
+            pageId = LauncherTheme.MAIN_HUB_PAGE_ID,
+            preferredCellX = 1,
+            preferredCellY = 2,
+        )
+
+        val folderId = homeGridRepository.mergeExternalAppWithGridItem(
+            packageOrKey = "com.example.dragged/.MainActivity",
+            isShortcut = false,
+            targetItemId = targetApp.id,
+            defaultName = "Folder",
+        )
+
+        assertNotNull(folderId)
+        assertNull(database.homeGridDao().getItemById(targetApp.id))
+
+        val gridItems = homeGridRepository.observeGridItems().first()
+        assertEquals(1, gridItems.size)
+        val folderGridItem = gridItems.single()
+        assertEquals(HomeGridItemType.HOME_FOLDER, folderGridItem.itemType)
+        assertEquals(folderId, folderGridItem.packageOrStackId)
+        assertEquals(1, folderGridItem.cellX)
+        assertEquals(2, folderGridItem.cellY)
+
+        val folderItems = database.homeFolderDao().getFolderItems(folderId!!).sortedBy { it.sortOrder }
+        assertEquals(
+            listOf("com.example.target/.MainActivity", "com.example.dragged/.MainActivity"),
+            folderItems.map { it.packageOrKey },
+        )
+        assertEquals(listOf(0, 1), folderItems.map { it.sortOrder })
+
+        // Same-key merge is rejected
+        val secondTarget = homeGridRepository.addAppOrShortcut(
+            packageOrKey = "com.example.same/.MainActivity",
+            isShortcut = false,
+            pageId = LauncherTheme.MAIN_HUB_PAGE_ID,
+            preferredCellX = 0,
+            preferredCellY = 0,
+        )
+        assertNull(
+            homeGridRepository.mergeExternalAppWithGridItem(
+                packageOrKey = "com.example.same/.MainActivity",
+                isShortcut = false,
+                targetItemId = secondTarget.id,
+            ),
+        )
+    }
+
+    @Test
+    fun mergeExternalAppWithExistingFolder_appendsAndDeduplicates() = runBlocking {
+        val appA = homeGridRepository.addAppOrShortcut(
+            packageOrKey = "com.example.a/.MainActivity",
+            isShortcut = false,
+            pageId = LauncherTheme.MAIN_HUB_PAGE_ID,
+            preferredCellX = 0,
+            preferredCellY = 0,
+        )
+        val appB = homeGridRepository.addAppOrShortcut(
+            packageOrKey = "com.example.b/.MainActivity",
+            isShortcut = false,
+            pageId = LauncherTheme.MAIN_HUB_PAGE_ID,
+            preferredCellX = 1,
+            preferredCellY = 1,
+        )
+        val folderId = homeGridRepository.mergeItemsIntoFolder(appA.id, appB.id)!!
+        val folderGridItem = database.homeGridDao().getItemByStackId(folderId)!!
+
+        val appendedFolderId = homeGridRepository.mergeExternalAppWithGridItem(
+            packageOrKey = "com.example.c/.MainActivity",
+            isShortcut = false,
+            targetItemId = folderGridItem.id,
+        )
+        assertEquals(folderId, appendedFolderId)
+
+        // Re-adding duplicate does not duplicate the row
+        homeGridRepository.mergeExternalAppWithGridItem(
+            packageOrKey = "com.example.c/.MainActivity",
+            isShortcut = false,
+            targetItemId = folderGridItem.id,
+        )
+
+        val folderItems = database.homeFolderDao().getFolderItems(folderId).sortedBy { it.sortOrder }
+        assertEquals(
+            listOf(
+                "com.example.b/.MainActivity",
+                "com.example.a/.MainActivity",
+                "com.example.c/.MainActivity",
+            ),
+            folderItems.map { it.packageOrKey },
+        )
+        assertEquals(listOf(0, 1, 2), folderItems.map { it.sortOrder })
+    }
+
+    @Test
+    fun extractItemFromTwoItemFolderOntoStandaloneApp_autoUnwrapsSourceAndCreatesNewFolder() = runBlocking {
+        val appA = homeGridRepository.addAppOrShortcut(
+            packageOrKey = "com.example.a/.MainActivity",
+            isShortcut = false,
+            pageId = LauncherTheme.MAIN_HUB_PAGE_ID,
+            preferredCellX = 0,
+            preferredCellY = 0,
+        )
+        val appB = homeGridRepository.addAppOrShortcut(
+            packageOrKey = "com.example.b/.MainActivity",
+            isShortcut = false,
+            pageId = LauncherTheme.MAIN_HUB_PAGE_ID,
+            preferredCellX = 1,
+            preferredCellY = 1,
+        )
+        val targetApp = homeGridRepository.addAppOrShortcut(
+            packageOrKey = "com.example.target/.MainActivity",
+            isShortcut = false,
+            pageId = LauncherTheme.MAIN_HUB_PAGE_ID,
+            preferredCellX = 3,
+            preferredCellY = 2,
+        )
+        val sourceFolderId = homeGridRepository.mergeItemsIntoFolder(appA.id, appB.id)!!
+
+        val newFolderId = homeGridRepository.extractItemFromHomeFolderToMergeTarget(
+            sourceFolderId = sourceFolderId,
+            packageOrKey = appA.packageOrStackId,
+            isShortcut = false,
+            targetItemId = targetApp.id,
+        )
+
+        assertNotNull(newFolderId)
+        assertNull(database.homeFolderDao().getFolderWithItems(sourceFolderId))
+        assertNull(database.homeGridDao().getItemById(targetApp.id))
+
+        val gridItems = homeGridRepository.observeGridItems().first()
+        assertEquals(2, gridItems.size)
+        val unwrapped = gridItems.first { it.itemType == HomeGridItemType.APP }
+        assertEquals(appB.packageOrStackId, unwrapped.packageOrStackId)
+        assertEquals(1, unwrapped.cellX)
+        assertEquals(1, unwrapped.cellY)
+
+        val newFolderItem = gridItems.first { it.itemType == HomeGridItemType.HOME_FOLDER }
+        assertEquals(newFolderId, newFolderItem.packageOrStackId)
+        assertEquals(3, newFolderItem.cellX)
+        assertEquals(2, newFolderItem.cellY)
+
+        val newFolderEntries = database.homeFolderDao().getFolderItems(newFolderId!!).sortedBy { it.sortOrder }
+        assertEquals(
+            listOf(targetApp.packageOrStackId, appA.packageOrStackId),
+            newFolderEntries.map { it.packageOrKey },
+        )
+    }
+
+    @Test
+    fun extractItemFromFolderOntoAnotherFolder_movesItemAndRejectsSameFolder() = runBlocking {
+        val appA = homeGridRepository.addAppOrShortcut("com.example.a/.MainActivity", false, LauncherTheme.MAIN_HUB_PAGE_ID, 0, 0)
+        val appB = homeGridRepository.addAppOrShortcut("com.example.b/.MainActivity", false, LauncherTheme.MAIN_HUB_PAGE_ID, 1, 0)
+        val appC = homeGridRepository.addAppOrShortcut("com.example.c/.MainActivity", false, LauncherTheme.MAIN_HUB_PAGE_ID, 2, 0)
+        val appD = homeGridRepository.addAppOrShortcut("com.example.d/.MainActivity", false, LauncherTheme.MAIN_HUB_PAGE_ID, 3, 0)
+
+        val sourceFolderId = homeGridRepository.mergeItemsIntoFolder(appA.id, appB.id)!!
+        val sourceGridItem = database.homeGridDao().getItemByStackId(sourceFolderId)!!
+        val targetFolderId = homeGridRepository.mergeItemsIntoFolder(appC.id, appD.id)!!
+        val targetGridItem = database.homeGridDao().getItemByStackId(targetFolderId)!!
+
+        // Dropping onto same source folder is rejected with no mutation
+        assertNull(
+            homeGridRepository.extractItemFromHomeFolderToMergeTarget(
+                sourceFolderId = sourceFolderId,
+                packageOrKey = appA.packageOrStackId,
+                isShortcut = false,
+                targetItemId = sourceGridItem.id,
+            ),
+        )
+        assertEquals(2, database.homeFolderDao().getFolderItems(sourceFolderId).size)
+
+        // Dropping onto another folder auto-unwraps source and appends to target
+        val result = homeGridRepository.extractItemFromHomeFolderToMergeTarget(
+            sourceFolderId = sourceFolderId,
+            packageOrKey = appA.packageOrStackId,
+            isShortcut = false,
+            targetItemId = targetGridItem.id,
+        )
+        assertEquals(targetFolderId, result)
+        assertNull(database.homeFolderDao().getFolderWithItems(sourceFolderId))
+
+        val targetEntries = database.homeFolderDao().getFolderItems(targetFolderId).sortedBy { it.sortOrder }
+        assertEquals(
+            listOf(appD.packageOrStackId, appC.packageOrStackId, appA.packageOrStackId),
+            targetEntries.map { it.packageOrKey },
+        )
+    }
 }

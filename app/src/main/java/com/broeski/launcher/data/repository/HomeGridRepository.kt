@@ -102,6 +102,21 @@ interface HomeGridRepository {
         defaultName: String = "Folder",
     ): String?
 
+    suspend fun mergeExternalAppWithGridItem(
+        packageOrKey: String,
+        isShortcut: Boolean,
+        targetItemId: String,
+        defaultName: String = "Folder",
+    ): String?
+
+    suspend fun extractItemFromHomeFolderToMergeTarget(
+        sourceFolderId: String,
+        packageOrKey: String,
+        isShortcut: Boolean,
+        targetItemId: String,
+        defaultName: String = "Folder",
+    ): String?
+
     suspend fun renameHomeFolder(
         folderId: String,
         name: String,

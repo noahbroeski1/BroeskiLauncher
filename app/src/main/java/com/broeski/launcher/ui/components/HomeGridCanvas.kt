@@ -471,8 +471,8 @@ fun HomeGridCanvas(
                         // Outer box stays un-translated so pointerInput & boundsInRoot stay rock-solid
                         Box(
                             modifier = Modifier
-                                .testTag("grid_item_${item.id}")
                                 .offset(x = itemOffsetX, y = itemOffsetY)
+                                .testTag("grid_item_${item.id}")
                                 .width(itemWidthDp)
                                 .height(itemHeightDp)
                                 .zIndex(

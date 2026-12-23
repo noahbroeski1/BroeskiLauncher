@@ -443,45 +443,13 @@ class RoomHomeGridRepository @Inject constructor(
                     if (dragged.packageOrStackId == target.packageOrStackId) {
                         return@withTransaction null
                     }
-                    val folderId = "hfolder_${UUID.randomUUID()}"
-                    val cleanedName = defaultName.trim().ifEmpty { "Folder" }
-                    homeFolderDao.upsertFolder(
-                        HomeFolderEntity(
-                            folderId = folderId,
-                            name = cleanedName,
-                        ),
+                    val folderId = createFolderFromTargetAndAppInTransaction(
+                        target = target,
+                        packageOrKey = dragged.packageOrStackId,
+                        isShortcut = dragged.itemType == HomeGridItemType.SHORTCUT,
+                        defaultName = defaultName,
                     )
-                    homeFolderDao.upsertFolderItems(
-                        listOf(
-                            HomeFolderItemEntity(
-                                folderId = folderId,
-                                packageOrKey = target.packageOrStackId,
-                                isShortcut = target.itemType == HomeGridItemType.SHORTCUT,
-                                sortOrder = 0,
-                            ),
-                            HomeFolderItemEntity(
-                                folderId = folderId,
-                                packageOrKey = dragged.packageOrStackId,
-                                isShortcut = dragged.itemType == HomeGridItemType.SHORTCUT,
-                                sortOrder = 1,
-                            ),
-                        ),
-                    )
-                    homeGridDao.deleteItemById(target.id)
                     homeGridDao.deleteItemById(dragged.id)
-                    homeGridDao.upsertItem(
-                        HomeGridItem(
-                            id = "folder_$folderId",
-                            pageId = target.pageId,
-                            itemType = HomeGridItemType.HOME_FOLDER,
-                            packageOrStackId = folderId,
-                            cellX = target.cellX,
-                            cellY = target.cellY,
-                            spanX = 1,
-                            spanY = 1,
-                            displayTarget = target.displayTarget,
-                        ),
-                    )
                     folderId
                 }
 
@@ -508,6 +476,157 @@ class RoomHomeGridRepository @Inject constructor(
                 -> null
             }
         }
+    }
+
+    override suspend fun mergeExternalAppWithGridItem(
+        packageOrKey: String,
+        isShortcut: Boolean,
+        targetItemId: String,
+        defaultName: String,
+    ): String? = withContext(ioDispatcher) {
+        launcherDatabase.withTransaction {
+            val target = homeGridDao.getItemById(targetItemId) ?: return@withTransaction null
+            when (target.itemType) {
+                HomeGridItemType.APP,
+                HomeGridItemType.SHORTCUT,
+                -> {
+                    if (target.packageOrStackId == packageOrKey) {
+                        return@withTransaction null
+                    }
+                    createFolderFromTargetAndAppInTransaction(
+                        target = target,
+                        packageOrKey = packageOrKey,
+                        isShortcut = isShortcut,
+                        defaultName = defaultName,
+                    )
+                }
+
+                HomeGridItemType.HOME_FOLDER -> {
+                    val folderId = target.packageOrStackId
+                    val folderWithItems = homeFolderDao.getFolderWithItems(folderId)
+                        ?: return@withTransaction null
+                    if (folderWithItems.items.none { it.packageOrKey == packageOrKey }) {
+                        val nextOrder = (homeFolderDao.getMaxSortOrder(folderId) ?: -1) + 1
+                        homeFolderDao.upsertFolderItem(
+                            HomeFolderItemEntity(
+                                folderId = folderId,
+                                packageOrKey = packageOrKey,
+                                isShortcut = isShortcut,
+                                sortOrder = nextOrder,
+                            ),
+                        )
+                    }
+                    folderId
+                }
+
+                HomeGridItemType.WIDGET,
+                HomeGridItemType.WIDGET_STACK,
+                -> null
+            }
+        }
+    }
+
+    override suspend fun extractItemFromHomeFolderToMergeTarget(
+        sourceFolderId: String,
+        packageOrKey: String,
+        isShortcut: Boolean,
+        targetItemId: String,
+        defaultName: String,
+    ): String? = withContext(ioDispatcher) {
+        launcherDatabase.withTransaction {
+            val target = homeGridDao.getItemById(targetItemId) ?: return@withTransaction null
+            when (target.itemType) {
+                HomeGridItemType.HOME_FOLDER -> {
+                    val targetFolderId = target.packageOrStackId
+                    if (targetFolderId == sourceFolderId) return@withTransaction null
+                    homeFolderDao.getFolderWithItems(targetFolderId) ?: return@withTransaction null
+
+                    homeFolderDao.deleteFolderItem(sourceFolderId, packageOrKey)
+                    reconcileFolderInTransaction(sourceFolderId)
+
+                    val targetItems = homeFolderDao.getFolderItems(targetFolderId)
+                    if (targetItems.none { it.packageOrKey == packageOrKey }) {
+                        val nextOrder = (homeFolderDao.getMaxSortOrder(targetFolderId) ?: -1) + 1
+                        homeFolderDao.upsertFolderItem(
+                            HomeFolderItemEntity(
+                                folderId = targetFolderId,
+                                packageOrKey = packageOrKey,
+                                isShortcut = isShortcut,
+                                sortOrder = nextOrder,
+                            ),
+                        )
+                    }
+                    targetFolderId
+                }
+
+                HomeGridItemType.APP,
+                HomeGridItemType.SHORTCUT,
+                -> {
+                    if (target.packageOrStackId == packageOrKey) return@withTransaction null
+
+                    homeFolderDao.deleteFolderItem(sourceFolderId, packageOrKey)
+                    reconcileFolderInTransaction(sourceFolderId)
+
+                    createFolderFromTargetAndAppInTransaction(
+                        target = target,
+                        packageOrKey = packageOrKey,
+                        isShortcut = isShortcut,
+                        defaultName = defaultName,
+                    )
+                }
+
+                HomeGridItemType.WIDGET,
+                HomeGridItemType.WIDGET_STACK,
+                -> null
+            }
+        }
+    }
+
+    private suspend fun createFolderFromTargetAndAppInTransaction(
+        target: HomeGridItem,
+        packageOrKey: String,
+        isShortcut: Boolean,
+        defaultName: String,
+    ): String {
+        val folderId = "hfolder_${UUID.randomUUID()}"
+        val cleanedName = defaultName.trim().ifEmpty { "Folder" }
+        homeFolderDao.upsertFolder(
+            HomeFolderEntity(
+                folderId = folderId,
+                name = cleanedName,
+            ),
+        )
+        homeFolderDao.upsertFolderItems(
+            listOf(
+                HomeFolderItemEntity(
+                    folderId = folderId,
+                    packageOrKey = target.packageOrStackId,
+                    isShortcut = target.itemType == HomeGridItemType.SHORTCUT,
+                    sortOrder = 0,
+                ),
+                HomeFolderItemEntity(
+                    folderId = folderId,
+                    packageOrKey = packageOrKey,
+                    isShortcut = isShortcut,
+                    sortOrder = 1,
+                ),
+            ),
+        )
+        homeGridDao.deleteItemById(target.id)
+        homeGridDao.upsertItem(
+            HomeGridItem(
+                id = "folder_$folderId",
+                pageId = target.pageId,
+                itemType = HomeGridItemType.HOME_FOLDER,
+                packageOrStackId = folderId,
+                cellX = target.cellX,
+                cellY = target.cellY,
+                spanX = 1,
+                spanY = 1,
+                displayTarget = target.displayTarget,
+            ),
+        )
+        return folderId
     }
 
     override suspend fun renameHomeFolder(
