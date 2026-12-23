@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -70,12 +72,15 @@ import com.broeski.launcher.data.model.LauncherTheme
 import com.broeski.launcher.data.model.ScrollbarSide
 import com.broeski.launcher.ui.LauncherUiState
 
+private val MIN_ALPHA_SCROLLBAR_VIEWPORT_HEIGHT = 200.dp
+
 private sealed interface DrawerItem {
     data class Folder(val folder: DrawerFolderUi) : DrawerItem
     data class Header(val letter: Char) : DrawerItem
     data class App(val app: AppInfo) : DrawerItem
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppListPage(
     uiState: LauncherUiState,
@@ -117,13 +122,7 @@ fun AppListPage(
     val sliderPosition = activeTheme.alphabetSliderPosition
     val effectiveScrollbarSide = activeTheme.effectiveScrollbarSide
     val scrollbarOnLeft = effectiveScrollbarSide == ScrollbarSide.LEFT
-    val listScrollbarPadding = if (!showAlphaScrollbar) {
-        Modifier
-    } else if (scrollbarOnLeft) {
-        Modifier.padding(start = 38.dp)
-    } else {
-        Modifier.padding(end = 38.dp)
-    }
+    val isImeVisible = WindowInsets.isImeVisible
     val needsUsageHint = (sortMode == DrawerSortMode.RECENTLY_USED || sortMode == DrawerSortMode.MOST_USED) &&
         !uiState.isUsageAccessGranted
 
@@ -297,6 +296,16 @@ fun AppListPage(
                 },
         ) {
             val viewportHeight = maxHeight
+            val showScrollbarInViewport = showAlphaScrollbar &&
+                !isImeVisible &&
+                viewportHeight >= MIN_ALPHA_SCROLLBAR_VIEWPORT_HEIGHT
+            val listScrollbarPadding = if (!showScrollbarInViewport) {
+                Modifier
+            } else if (scrollbarOnLeft) {
+                Modifier.padding(start = 38.dp)
+            } else {
+                Modifier.padding(end = 38.dp)
+            }
             when {
                 uiState.isLoading -> {
                     CircularProgressIndicator(
@@ -395,11 +404,10 @@ fun AppListPage(
                 }
             }
 
-            if (!uiState.isLoading && !uiState.isSearching && showAlphaScrollbar) {
-                val compactHeight = (viewportHeight * 0.56f).coerceIn(
-                    minimumValue = minOf((viewportHeight - 24.dp).coerceAtLeast(120.dp), 280.dp),
-                    maximumValue = (viewportHeight - 36.dp).coerceAtLeast(160.dp),
-                )
+            if (!uiState.isLoading && !uiState.isSearching && showScrollbarInViewport) {
+                val safeMaxHeight = (viewportHeight - 36.dp).coerceAtLeast(0.dp)
+                val safeMinHeight = minOf(280.dp, safeMaxHeight)
+                val compactHeight = (viewportHeight * 0.56f).coerceIn(safeMinHeight, safeMaxHeight)
                 val sliderAlignment = when (sliderPosition) {
                     AlphabetSliderPosition.BOTTOM_RIGHT -> Alignment.BottomEnd
                     AlphabetSliderPosition.CENTER_RIGHT -> Alignment.CenterEnd

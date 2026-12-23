@@ -112,7 +112,8 @@ fun AlphabetWaveScrollbar(
 
     fun selectLetterAtY(y: Float) {
         val usableHeight = (containerHeightPx - innerVerticalPadPx * 2f).coerceAtLeast(1f)
-        val clampedTouch = y.coerceIn(innerVerticalPadPx, containerHeightPx - innerVerticalPadPx)
+        val maxTouchY = (containerHeightPx - innerVerticalPadPx).coerceAtLeast(innerVerticalPadPx)
+        val clampedTouch = y.coerceIn(innerVerticalPadPx, maxTouchY)
         touchY = clampedTouch
         val fraction = ((clampedTouch - innerVerticalPadPx) / usableHeight).coerceIn(0f, 0.9999f)
         val index = (fraction * letters.size).toInt().coerceIn(0, letters.lastIndex)
