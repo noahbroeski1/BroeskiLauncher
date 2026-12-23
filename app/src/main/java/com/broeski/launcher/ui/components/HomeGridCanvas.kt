@@ -71,6 +71,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -280,6 +281,7 @@ fun HomeGridCanvas(
         val gridContent: @Composable () -> Unit = {
             Box(
                 modifier = Modifier
+                    .testTag("home_grid_page_$pageId")
                     .fillMaxWidth()
                     .height(canvasHeightDp)
                     .onGloballyPositioned { coords ->
@@ -469,6 +471,7 @@ fun HomeGridCanvas(
                         // Outer box stays un-translated so pointerInput & boundsInRoot stay rock-solid
                         Box(
                             modifier = Modifier
+                                .testTag("grid_item_${item.id}")
                                 .offset(x = itemOffsetX, y = itemOffsetY)
                                 .width(itemWidthDp)
                                 .height(itemHeightDp)

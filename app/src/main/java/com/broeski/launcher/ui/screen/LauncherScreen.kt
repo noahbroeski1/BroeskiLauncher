@@ -83,6 +83,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -2986,6 +2987,7 @@ private fun PagerIndicatorBar(
             )
             Box(
                 modifier = Modifier
+                    .testTag("pager_dot_$index")
                     .padding(horizontal = 4.dp)
                     .size(width = width, height = 7.dp)
                     .clip(if (isSelected) RoundedCornerShape(4.dp) else CircleShape)
