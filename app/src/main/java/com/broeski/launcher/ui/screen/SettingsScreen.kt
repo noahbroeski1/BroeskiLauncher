@@ -105,6 +105,7 @@ import com.broeski.launcher.ui.screen.settings.BackupRestoreSubScreen
 import com.broeski.launcher.ui.screen.settings.BottomBarSubScreen
 import com.broeski.launcher.ui.screen.settings.CustomIconStudioSubScreen
 import com.broeski.launcher.ui.screen.settings.DailyUsageBadgesSubScreen
+import com.broeski.launcher.ui.screen.settings.DockAppPickerDialog
 import com.broeski.launcher.ui.screen.settings.DrawerSortFoldersSubScreen
 import com.broeski.launcher.ui.screen.settings.EditingLayoutTargetBar
 import com.broeski.launcher.ui.screen.settings.FoldableLayoutsSubScreen
@@ -117,6 +118,7 @@ import com.broeski.launcher.ui.screen.settings.SettingsCategoryGroupCard
 import com.broeski.launcher.ui.screen.settings.SettingsDestination
 import com.broeski.launcher.ui.screen.settings.SettingsHubItem
 import com.broeski.launcher.ui.screen.settings.ThemeTypographySubScreen
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -362,11 +364,11 @@ fun SettingsScreen(
             icon = Icons.Rounded.Star,
             title = "Custom Icon Studio",
             subtitle = if (editingTheme.customIconPack.isEnabled) {
-                "Active • ${editingTheme.customIconPack.iconShape.displayName}"
+                "Active • ${editingTheme.customIconPack.iconShape.displayName} • ${editingTheme.customIconPack.iconSizeDp.roundToInt()}dp"
             } else {
-                "Off • $presetCount ${if (presetCount == 1) "preset" else "presets"}"
+                "Off • ${editingTheme.customIconPack.iconSizeDp.roundToInt()}dp • $presetCount ${if (presetCount == 1) "preset" else "presets"}"
             },
-            keywords = "material 3 monochrome icon pack creator shape palette wallpaper color preset smart extract fallback contrast logo priority threshold detail fill",
+            keywords = "material 3 monochrome icon pack creator shape size dp scale palette wallpaper color preset smart extract fallback contrast logo priority threshold detail fill",
             onClick = { currentDestination = SettingsDestination.CUSTOM_ICON_STUDIO },
         ),
         SettingsHubItem(
@@ -862,73 +864,11 @@ fun SettingsScreen(
     }
 
     if (isDockAppPickerOpen) {
-        val dockedKeys = uiState.dockApps.map { it.appKey }.toSet()
-        val availableApps = uiState.allApps.filterNot { it.appKey in dockedKeys }
-        var pickerQuery by remember { mutableStateOf("") }
-        val filtered = remember(availableApps, pickerQuery) {
-            val q = pickerQuery.trim()
-            if (q.isEmpty()) availableApps
-            else availableApps.filter { it.label.contains(q, ignoreCase = true) }
-        }
-        AlertDialog(
-            onDismissRequest = { isDockAppPickerOpen = false },
-            title = { Text("Add App to Dock") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = pickerQuery,
-                        onValueChange = { pickerQuery = it },
-                        singleLine = true,
-                        placeholder = { Text("Search apps...") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 320.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        items(
-                            items = filtered,
-                            key = { "dockpick_${it.appKey}" },
-                        ) { app ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        onAddAppToDock(app)
-                                        isDockAppPickerOpen = false
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (app.icon != null) {
-                                    Image(
-                                        bitmap = app.icon,
-                                        contentDescription = app.label,
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(RoundedCornerShape(6.dp)),
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                }
-                                Text(
-                                    text = app.label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { isDockAppPickerOpen = false }) {
-                    Text("Close")
-                }
-            },
+        DockAppPickerDialog(
+            dockApps = uiState.dockApps,
+            allApps = uiState.allApps,
+            onAddAppToDock = onAddAppToDock,
+            onDismiss = { isDockAppPickerOpen = false },
         )
     }
 

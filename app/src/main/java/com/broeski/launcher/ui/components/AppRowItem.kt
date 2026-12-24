@@ -45,8 +45,10 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppInfo
+import com.broeski.launcher.data.model.CustomIconPackConfig
 import com.broeski.launcher.data.model.IconStyle
 import com.broeski.launcher.data.model.LauncherTextAlignment
 import kotlin.math.hypot
@@ -62,6 +64,7 @@ fun AppRowItem(
     isPolicyActive: Boolean = false,
     usageBadge: String? = null,
     isCustomIconPackEnabled: Boolean = false,
+    iconSizeDp: Dp = CustomIconPackConfig.DEFAULT_ICON_SIZE_DP.dp,
     onLongClick: (() -> Unit)? = null,
     onDragStart: ((AppInfo, Offset) -> Unit)? = null,
     onDragMove: ((Offset) -> Unit)? = null,
@@ -93,6 +96,11 @@ fun AppRowItem(
         LauncherTextAlignment.RIGHT -> TextAlign.End
     }
 
+    val resolvedIconSize = iconSizeDp.coerceIn(
+        CustomIconPackConfig.MIN_ICON_SIZE_DP.dp,
+        CustomIconPackConfig.MAX_ICON_SIZE_DP.dp,
+    )
+    val rowVerticalPadding = if (resolvedIconSize >= 56.dp) 8.dp else 10.dp
     val spacing = if (iconStyle == IconStyle.TEXT_ONLY_DOT) 12.dp else 16.dp
     val supportsDrag = onDragStart != null && onDragMove != null && onDragEnd != null
 
@@ -172,7 +180,7 @@ fun AppRowItem(
                     )
                 },
             )
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = rowVerticalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = horizontalArrangement,
     ) {
@@ -182,6 +190,7 @@ fun AppRowItem(
                 iconStyle = iconStyle,
                 monochromeFilter = monochromeFilter,
                 isCustomIconPackEnabled = isCustomIconPackEnabled,
+                iconSizeDp = resolvedIconSize,
             )
             Spacer(modifier = Modifier.width(spacing))
         }
@@ -241,6 +250,7 @@ fun AppRowItem(
                 iconStyle = iconStyle,
                 monochromeFilter = monochromeFilter,
                 isCustomIconPackEnabled = isCustomIconPackEnabled,
+                iconSizeDp = resolvedIconSize,
             )
         }
     }
@@ -252,7 +262,9 @@ private fun AppIconOrDot(
     iconStyle: IconStyle,
     monochromeFilter: ColorFilter,
     isCustomIconPackEnabled: Boolean,
+    iconSizeDp: Dp = CustomIconPackConfig.DEFAULT_ICON_SIZE_DP.dp,
 ) {
+    val iconCornerRadius = (iconSizeDp * 0.24f).coerceIn(10.dp, 16.dp)
     when (iconStyle) {
         IconStyle.TEXT_ONLY_DOT -> {
             Box(
@@ -280,20 +292,20 @@ private fun AppIconOrDot(
                     contentScale = ContentScale.Fit,
                     colorFilter = filter,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(iconSizeDp)
                         .then(
                             if (isCustomIconPackEnabled) {
                                 Modifier
                             } else {
-                                Modifier.clip(RoundedCornerShape(12.dp))
+                                Modifier.clip(RoundedCornerShape(iconCornerRadius))
                             },
                         ),
                 )
             } else {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .size(iconSizeDp)
+                        .clip(RoundedCornerShape(iconCornerRadius))
                         .background(Color.White.copy(alpha = 0.22f)),
                     contentAlignment = Alignment.Center,
                 ) {

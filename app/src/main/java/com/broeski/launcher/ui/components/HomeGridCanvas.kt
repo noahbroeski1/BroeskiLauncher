@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.CustomIconPackConfig
 import com.broeski.launcher.data.model.CustomIconShape
 import com.broeski.launcher.data.model.GridDropPreview
 import com.broeski.launcher.data.model.GridDropStatus
@@ -217,6 +218,7 @@ fun HomeGridCanvas(
     externalHoveredFolderId: String? = null,
     onGridMetricsRemoved: (String) -> Unit = {},
     onGridItemBoundsChanged: (pageId: String, itemId: String, boundsInRoot: Rect, coords: LayoutCoordinates) -> Unit = { _, _, _, _ -> },
+    onGridItemIconBoundsChanged: (pageId: String, itemId: String, iconBoundsInRoot: Rect, iconCoords: LayoutCoordinates) -> Unit = { _, _, _, _ -> },
     onGridItemBoundsRemoved: (itemId: String) -> Unit = {},
 ) {
     val density = LocalDensity.current
@@ -226,7 +228,10 @@ fun HomeGridCanvas(
     val longPressTimeoutMs = viewConfig.longPressTimeoutMillis
     val cellGapDp = 8.dp
     val innerPadDp = 4.dp
-    val minCellHeightDp = 84.dp
+    val requestedIconSizeDp = activeTheme.customIconPack.iconSizeDp
+        .coerceIn(CustomIconPackConfig.MIN_ICON_SIZE_DP, CustomIconPackConfig.MAX_ICON_SIZE_DP)
+        .dp
+    val minCellHeightDp = (requestedIconSizeDp + 38.dp).coerceAtLeast(88.dp)
 
     val resizingItem = resizingGridItemId?.let { id -> items.firstOrNull { it.id == id } }
     val isResizingThisPage = resizingItem != null
@@ -243,6 +248,7 @@ fun HomeGridCanvas(
     val currentOnGridMetricsChanged by rememberUpdatedState(onGridMetricsChanged)
     val currentOnGridMetricsRemoved by rememberUpdatedState(onGridMetricsRemoved)
     val currentOnGridItemBoundsChanged by rememberUpdatedState(onGridItemBoundsChanged)
+    val currentOnGridItemIconBoundsChanged by rememberUpdatedState(onGridItemIconBoundsChanged)
     val currentOnGridItemBoundsRemoved by rememberUpdatedState(onGridItemBoundsRemoved)
     val isDraggingMergeableGridApp = activeGridDrag != null &&
         (activeGridDrag.item.itemType == HomeGridItemType.APP ||
@@ -661,6 +667,12 @@ fun HomeGridCanvas(
                                     -> {
                                         val app = item.app
                                         if (app != null) {
+                                            val labelSpaceDp = 24.dp
+                                            val maxTileIconWidth = (itemWidthDp - 4.dp).coerceAtLeast(32.dp)
+                                            val maxTileIconHeight = (itemHeightDp - labelSpaceDp).coerceAtLeast(32.dp)
+                                            val resolvedTileIconSize = requestedIconSizeDp.coerceAtMost(
+                                                minOf(maxTileIconWidth, maxTileIconHeight),
+                                            )
                                             HomeGridAppTile(
                                                 app = app,
                                                 iconStyle = activeTheme.iconStyle,
@@ -671,6 +683,15 @@ fun HomeGridCanvas(
                                                 isHighlighted = isDraggedOnThisPage || isBeingArmed || isSelectedForMove,
                                                 isMergeTarget = isMergeTarget,
                                                 interactionSource = interactionSource,
+                                                iconSizeDp = resolvedTileIconSize,
+                                                onIconPositioned = { coords ->
+                                                    currentOnGridItemIconBoundsChanged(
+                                                        pageId,
+                                                        item.id,
+                                                        coords.boundsInRoot(),
+                                                        coords,
+                                                    )
+                                                },
                                             )
                                         }
                                     }
@@ -678,6 +699,12 @@ fun HomeGridCanvas(
                                     HomeGridItemType.HOME_FOLDER -> {
                                         val folder = item.homeFolder
                                         if (folder != null) {
+                                            val labelSpaceDp = 24.dp
+                                            val maxTileIconWidth = (itemWidthDp - 4.dp).coerceAtLeast(32.dp)
+                                            val maxTileIconHeight = (itemHeightDp - labelSpaceDp).coerceAtLeast(32.dp)
+                                            val resolvedTileIconSize = requestedIconSizeDp.coerceAtMost(
+                                                minOf(maxTileIconWidth, maxTileIconHeight),
+                                            )
                                             HomeGridFolderTile(
                                                 folder = folder,
                                                 iconStyle = activeTheme.iconStyle,
@@ -689,6 +716,15 @@ fun HomeGridCanvas(
                                                 isMergeTarget = isMergeTarget,
                                                 interactionSource = interactionSource,
                                                 isDropTargetActive = (isDraggingExternalApp || isDraggingMergeableGridApp) && !isBeingDragged,
+                                                iconSizeDp = resolvedTileIconSize,
+                                                onIconPositioned = { coords ->
+                                                    currentOnGridItemIconBoundsChanged(
+                                                        pageId,
+                                                        item.id,
+                                                        coords.boundsInRoot(),
+                                                        coords,
+                                                    )
+                                                },
                                             )
                                         }
                                     }
@@ -999,11 +1035,15 @@ private fun HomeGridAppTile(
     isHighlighted: Boolean,
     isMergeTarget: Boolean,
     interactionSource: MutableInteractionSource,
+    iconSizeDp: Dp = CustomIconPackConfig.DEFAULT_ICON_SIZE_DP.dp,
+    onIconPositioned: ((LayoutCoordinates) -> Unit)? = null,
 ) {
     val monochromeFilter = remember {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
     }
     val iconFilter = if (iconStyle == IconStyle.MONOCHROME && !isCustomIconPackEnabled) monochromeFilter else null
+    val iconCornerRadius = (iconSizeDp * 0.24f).coerceIn(10.dp, 16.dp)
+    val labelTopPadding = if (iconSizeDp >= 56.dp) 4.dp else 6.dp
 
     Column(
         modifier = Modifier
@@ -1014,15 +1054,22 @@ private fun HomeGridAppTile(
                 shape = RoundedCornerShape(18.dp),
             )
             .indication(interactionSource, LocalIndication.current)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 2.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = if (onIconPositioned != null) {
+                Modifier.onGloballyPositioned(onIconPositioned)
+            } else {
+                Modifier
+            },
+        ) {
             MergePreviewRingOverlay(
                 iconShape = iconShape,
                 visible = isMergeTarget,
-                size = 44.dp,
+                size = iconSizeDp,
             )
             when (iconStyle) {
                 IconStyle.TEXT_ONLY_DOT -> {
@@ -1050,20 +1097,20 @@ private fun HomeGridAppTile(
                             contentScale = ContentScale.Fit,
                             colorFilter = iconFilter,
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(iconSizeDp)
                                 .then(
                                     if (isCustomIconPackEnabled) {
                                         Modifier
                                     } else {
-                                        Modifier.clip(RoundedCornerShape(12.dp))
+                                        Modifier.clip(RoundedCornerShape(iconCornerRadius))
                                     },
                                 ),
                         )
                     } else {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .size(iconSizeDp)
+                                .clip(RoundedCornerShape(iconCornerRadius))
                                 .background(Color.White.copy(alpha = 0.22f)),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -1124,7 +1171,7 @@ private fun HomeGridAppTile(
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp),
+                .padding(top = labelTopPadding),
         )
     }
 }

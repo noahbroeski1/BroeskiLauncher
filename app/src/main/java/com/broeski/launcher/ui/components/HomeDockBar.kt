@@ -52,8 +52,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.broeski.launcher.data.model.AppInfo
+import com.broeski.launcher.data.model.CustomIconPackConfig
 import com.broeski.launcher.data.model.DockBackgroundStyle
 import com.broeski.launcher.data.model.DockConfig
 import com.broeski.launcher.data.model.IconStyle
@@ -70,6 +72,7 @@ fun HomeDockBar(
     onDockAppLongClick: (AppInfo, Int) -> Unit,
     onOpenAppList: () -> Unit,
     modifier: Modifier = Modifier,
+    iconSizeDp: Dp = CustomIconPackConfig.DEFAULT_ICON_SIZE_DP.dp,
     isCustomIconPackEnabled: Boolean = false,
     applyNavigationBarsPadding: Boolean = true,
     onRequestSearch: (() -> Unit)? = null,
@@ -135,13 +138,20 @@ fun HomeDockBar(
         val itemSpacing = 6.dp
         val availableForSlots = (maxDockWidth - pillHorizontalPadding * 2 - itemSpacing * (totalSlots - 1).coerceAtLeast(0))
             .coerceAtLeast(0.dp)
-        val idealSlotWidth = if (dockConfig.showLabels) 60.dp else 50.dp
+        val targetDockIconSize = iconSizeDp.coerceIn(40.dp, 58.dp)
+        val idealSlotWidth = if (dockConfig.showLabels) {
+            (targetDockIconSize + 14.dp).coerceAtLeast(60.dp)
+        } else {
+            (targetDockIconSize + 8.dp).coerceAtLeast(50.dp)
+        }
         val slotWidth = if (totalSlots > 0) {
             minOf(idealSlotWidth, availableForSlots / totalSlots).coerceAtLeast(34.dp)
         } else {
             idealSlotWidth
         }
-        val iconSize = minOf(42.dp, (slotWidth - 6.dp).coerceAtLeast(26.dp))
+        val iconSize = minOf(targetDockIconSize, (slotWidth - 4.dp).coerceAtLeast(26.dp))
+        val iconCornerRadius = (iconSize * 0.24f).coerceIn(10.dp, 14.dp)
+        val appsGlyphSize = (iconSize * 0.44f).coerceIn(18.dp, 24.dp)
         val maxTextChipWidth = if (totalSlots > 0) {
             (availableForSlots / totalSlots).coerceAtLeast(48.dp)
         } else {
@@ -254,7 +264,7 @@ fun HomeDockBar(
                                                     if (isCustomIconPackEnabled) {
                                                         Modifier
                                                     } else {
-                                                        Modifier.clip(RoundedCornerShape(12.dp))
+                                                        Modifier.clip(RoundedCornerShape(iconCornerRadius))
                                                     },
                                                 ),
                                         )
@@ -262,7 +272,7 @@ fun HomeDockBar(
                                         Box(
                                             modifier = Modifier
                                                 .size(iconSize)
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(iconCornerRadius))
                                                 .background(Color.White.copy(alpha = 0.22f)),
                                             contentAlignment = Alignment.Center,
                                         ) {
@@ -331,7 +341,7 @@ fun HomeDockBar(
                                     imageVector = Icons.Rounded.List,
                                     contentDescription = "Open App List",
                                     tint = Color.White,
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(appsGlyphSize),
                                 )
                             }
                         }

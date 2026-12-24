@@ -80,6 +80,7 @@ fun HomeHubPage(
     externalHoveredFolderId: String? = null,
     onGridMetricsRemoved: (String) -> Unit = {},
     onGridItemBoundsChanged: (pageId: String, itemId: String, boundsInRoot: Rect, coords: LayoutCoordinates) -> Unit = { _, _, _, _ -> },
+    onGridItemIconBoundsChanged: (pageId: String, itemId: String, iconBoundsInRoot: Rect, iconCoords: LayoutCoordinates) -> Unit = { _, _, _, _ -> },
     onGridItemBoundsRemoved: (itemId: String) -> Unit = {},
 ) {
     val gridSpec = remember(isWideLayout, activeTheme.homeGridDensity) {
@@ -157,6 +158,7 @@ fun HomeHubPage(
             onGridMetricsChanged = onGridMetricsChanged,
             onGridMetricsRemoved = onGridMetricsRemoved,
             onGridItemBoundsChanged = onGridItemBoundsChanged,
+            onGridItemIconBoundsChanged = onGridItemIconBoundsChanged,
             onGridItemBoundsRemoved = onGridItemBoundsRemoved,
             onItemLongPressArmedChanged = onItemLongPressArmedChanged,
             onLaunchApp = onLaunchApp,

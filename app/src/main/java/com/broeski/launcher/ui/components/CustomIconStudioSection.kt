@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,6 +96,11 @@ fun CustomIconStudioSection(
     var draftScale by remember { mutableFloatStateOf(config.foregroundScale) }
     LaunchedEffect(config.foregroundScale) {
         draftScale = config.foregroundScale
+    }
+
+    var draftIconSizeDp by remember { mutableFloatStateOf(config.iconSizeDp) }
+    LaunchedEffect(config.iconSizeDp) {
+        draftIconSizeDp = config.iconSizeDp
     }
 
     var draftExtractionContrast by remember { mutableFloatStateOf(config.extractionContrast) }
@@ -213,49 +220,68 @@ fun CustomIconStudioSection(
                         modifier = Modifier.padding(vertical = 12.dp),
                     )
                 } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        previewApps.forEach { app ->
-                            val composedBitmap = previewBitmaps[app.appKey] ?: app.icon
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                if (composedBitmap != null) {
-                                    Image(
-                                        bitmap = composedBitmap,
-                                        contentDescription = app.label,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.size(48.dp),
-                                    )
-                                } else {
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val maxPreviewIconDp = ((maxWidth / previewApps.size.coerceAtLeast(1)) - 4.dp)
+                            .coerceAtLeast(36.dp)
+                        val previewIconSize = draftIconSizeDp.dp.coerceAtMost(maxPreviewIconDp)
+                        val fallbackCorner = (previewIconSize * 0.24f).coerceIn(10.dp, 16.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            previewApps.forEach { app ->
+                                val composedBitmap = previewBitmaps[app.appKey] ?: app.icon
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
                                     Box(
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(resolvedBgArgb)),
+                                        modifier = Modifier.height(68.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Text(
-                                            text = app.firstLetter.toString(),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = Color(resolvedFgArgb),
-                                        )
+                                        if (composedBitmap != null) {
+                                            Image(
+                                                bitmap = composedBitmap,
+                                                contentDescription = app.label,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier
+                                                    .size(previewIconSize)
+                                                    .then(
+                                                        if (config.isEnabled) {
+                                                            Modifier
+                                                        } else {
+                                                            Modifier.clip(RoundedCornerShape(fallbackCorner))
+                                                        },
+                                                    ),
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(previewIconSize)
+                                                    .clip(CircleShape)
+                                                    .background(Color(resolvedBgArgb)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = app.firstLetter.toString(),
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = Color(resolvedFgArgb),
+                                                )
+                                            }
+                                        }
                                     }
+                                    Text(
+                                        text = app.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(horizontal = 2.dp),
+                                    )
                                 }
-                                Text(
-                                    text = app.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.85f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(horizontal = 2.dp),
-                                )
                             }
                         }
                     }
@@ -453,6 +479,63 @@ fun CustomIconStudioSection(
                         label = { Text(shape.displayName) },
                     )
                 }
+            }
+        }
+
+        // App Icon Size slider
+        Column {
+            val sizePercent = ((draftIconSizeDp / CustomIconPackConfig.DEFAULT_ICON_SIZE_DP) * 100f).roundToInt()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "App Icon Size",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White,
+                )
+                Text(
+                    text = "${draftIconSizeDp.roundToInt()} dp ($sizePercent%)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Text(
+                text = "Applies across Home, folders, Dock, and App List even when custom icon colors are off.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.65f),
+            )
+            Slider(
+                value = draftIconSizeDp,
+                onValueChange = { draftIconSizeDp = it },
+                onValueChangeFinished = {
+                    onUpdateConfig { it.copy(iconSizeDp = draftIconSizeDp.roundToInt().toFloat()) }
+                },
+                valueRange = CustomIconPackConfig.MIN_ICON_SIZE_DP..CustomIconPackConfig.MAX_ICON_SIZE_DP,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("icon_size_slider"),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Compact (44dp)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.55f),
+                )
+                Text(
+                    text = "Default (56dp)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.55f),
+                )
+                Text(
+                    text = "Large (68dp)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.55f),
+                )
             }
         }
 
@@ -673,7 +756,7 @@ fun CustomIconStudioSection(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${preset.config.iconShape.displayName} • ${(preset.config.foregroundScale * 100f).roundToInt()}%",
+                                    text = "${preset.config.iconShape.displayName} • ${preset.config.iconSizeDp.roundToInt()}dp • ${(preset.config.foregroundScale * 100f).roundToInt()}%",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color.White.copy(alpha = 0.58f),
                                 )

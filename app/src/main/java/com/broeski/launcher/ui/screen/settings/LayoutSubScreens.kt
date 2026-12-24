@@ -413,87 +413,22 @@ fun DrawerSortFoldersSubScreen(
 
         item(key = "section_drawer_sort_folders") {
             SettingsSectionCard(title = "App Drawer & Folders") {
-                Text(
-                    text = "Sort order",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = Color.White,
+                DrawerSortOrderContent(
+                    sortMode = sortMode,
+                    isUsageAccessGranted = uiState.isUsageAccessGranted,
+                    onSelectDrawerSortMode = onSelectDrawerSortMode,
+                    onOpenUsageAccessSettings = onOpenUsageAccessSettings,
+                    onOpenCustomOrderDialog = onOpenCustomOrderDialog,
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    DrawerSortMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = sortMode == mode,
-                            onClick = { onSelectDrawerSortMode(mode) },
-                            label = { Text(mode.displayName) },
-                        )
-                    }
-                }
-
-                if ((sortMode == DrawerSortMode.RECENTLY_USED || sortMode == DrawerSortMode.MOST_USED) &&
-                    !uiState.isUsageAccessGranted
-                ) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Usage Access permission is required for ${sortMode.displayName}. Falling back to alphabetical order.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    OutlinedButton(
-                        onClick = onOpenUsageAccessSettings,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Enable Usage Access")
-                    }
-                }
-
-                if (sortMode == DrawerSortMode.CUSTOM_ORDER) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = onOpenCustomOrderDialog,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Reorder Apps")
-                    }
-                }
 
                 Spacer(modifier = Modifier.height(14.dp))
                 HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Text(
-                    text = "Slider Position",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = Color.White,
+                AlphabetSliderPositionContent(
+                    selectedPosition = editingTheme.alphabetSliderPosition,
+                    onSelectAlphabetSliderPosition = onSelectAlphabetSliderPosition,
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Compact thumb-zone slider for one-handed reach, or full height.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.65f),
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    AlphabetSliderPosition.entries.forEach { position ->
-                        FilterChip(
-                            selected = editingTheme.alphabetSliderPosition == position,
-                            onClick = { onSelectAlphabetSliderPosition(position) },
-                            label = { Text(position.displayName) },
-                        )
-                    }
-                }
 
                 Spacer(modifier = Modifier.height(14.dp))
                 HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
@@ -753,193 +688,20 @@ fun HeaderWidgetSubScreen(
 
         item(key = "section_header_preview") {
             SettingsSectionCard(title = "Live Preview") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(
-                            androidx.compose.ui.graphics.Brush.linearGradient(
-                                colors = listOf(Color(0xFF1D2234), Color(0xFF2B2244), Color(0xFF151822)),
-                            ),
-                        )
-                        .padding(horizontal = 16.dp, vertical = 18.dp),
-                ) {
-                    if (headerConfig.isEnabled) {
-                        HomeHeaderWidget(
-                            config = headerConfig,
-                            fontFamily = uiState.editingHeaderFontFamily,
-                            interactive = false,
-                        )
-                    } else {
-                        Text(
-                            text = "Built-in header widget is hidden.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.62f),
-                        )
-                    }
-                }
+                HeaderWidgetPreviewBanner(
+                    headerConfig = headerConfig,
+                    headerFontFamily = uiState.editingHeaderFontFamily,
+                )
             }
         }
 
         item(key = "section_header_controls") {
             SettingsSectionCard(title = "Header Widget Options") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = "Show Built-In Header Widget",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = Color.White,
-                        )
-                        Text(
-                            text = "Turn off for a blank Home canvas or a third-party clock widget.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.68f),
-                        )
-                    }
-                    Switch(
-                        checked = headerConfig.isEnabled,
-                        onCheckedChange = { enabled ->
-                            onUpdateHeaderWidgetConfig { it.copy(isEnabled = enabled) }
-                        },
-                    )
-                }
-
-                if (headerConfig.isEnabled) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(
-                                text = "Show Live Battery",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = Color.White,
-                            )
-                            Text(
-                                text = "Displays live percentage and charging indicator.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.68f),
-                            )
-                        }
-                        Switch(
-                            checked = headerConfig.showBattery,
-                            onCheckedChange = { show ->
-                                onUpdateHeaderWidgetConfig { it.copy(showBattery = show) }
-                            },
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = "Design Preset",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        HeaderWidgetStyle.entries.forEach { preset ->
-                            FilterChip(
-                                selected = headerConfig.style == preset,
-                                onClick = {
-                                    onUpdateHeaderWidgetConfig { current ->
-                                        if (preset == HeaderWidgetStyle.EDITORIAL_SERIF) {
-                                            current.copy(
-                                                style = preset,
-                                                font = HeaderWidgetFont.SERIF,
-                                            )
-                                        } else {
-                                            current.copy(style = preset)
-                                        }
-                                    }
-                                },
-                                label = { Text(preset.displayName) },
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = "Font Family",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        HeaderWidgetFont.entries.forEach { fontOption ->
-                            val label = if (fontOption == HeaderWidgetFont.CUSTOM &&
-                                !headerConfig.customFontDisplayName.isNullOrBlank()
-                            ) {
-                                headerConfig.customFontDisplayName
-                            } else {
-                                fontOption.displayName
-                            }
-                            FilterChip(
-                                selected = headerConfig.font == fontOption,
-                                onClick = {
-                                    if (fontOption == HeaderWidgetFont.CUSTOM &&
-                                        headerConfig.customFontUri.isNullOrBlank()
-                                    ) {
-                                        onLaunchHeaderFontPicker()
-                                    } else {
-                                        onUpdateHeaderWidgetConfig { it.copy(font = fontOption) }
-                                    }
-                                },
-                                label = { Text(label) },
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = onLaunchHeaderFontPicker,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Import .ttf / .otf Header Font")
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = "Alignment",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        LauncherTextAlignment.entries.forEach { alignment ->
-                            FilterChip(
-                                selected = headerConfig.alignment == alignment,
-                                onClick = {
-                                    onUpdateHeaderWidgetConfig { it.copy(alignment = alignment) }
-                                },
-                                label = { Text(alignment.displayName) },
-                            )
-                        }
-                    }
-                }
+                HeaderWidgetControlsContent(
+                    headerConfig = headerConfig,
+                    onUpdateHeaderWidgetConfig = onUpdateHeaderWidgetConfig,
+                    onLaunchHeaderFontPicker = onLaunchHeaderFontPicker,
+                )
             }
         }
 

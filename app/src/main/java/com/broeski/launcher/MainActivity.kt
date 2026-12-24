@@ -29,6 +29,7 @@ import com.broeski.launcher.system.LauncherWidgetHost
 import com.broeski.launcher.ui.LauncherViewModel
 import com.broeski.launcher.ui.challenge.ChallengeGateOverlay
 import com.broeski.launcher.ui.components.GroupedWidgetPickerSheet
+import com.broeski.launcher.ui.components.HomeCustomizationCallbacks
 import com.broeski.launcher.ui.screen.LauncherScreen
 import com.broeski.launcher.ui.screen.OnboardingScreen
 import com.broeski.launcher.ui.screen.SettingsScreen
@@ -386,6 +387,65 @@ class MainActivity : ComponentActivity() {
                                     useActiveLayout = true,
                                 )
                             },
+                            customizationCallbacks = HomeCustomizationCallbacks(
+                                onSelectSystemFont = { font ->
+                                    viewModel.onSelectSystemFont(font, useActiveLayout = true)
+                                },
+                                onImportCustomFont = { uri ->
+                                    viewModel.onImportCustomFont(uri, useActiveLayout = true)
+                                },
+                                onUpdateRowSpacing = { spacing ->
+                                    viewModel.onUpdateRowSpacing(spacing, useActiveLayout = true)
+                                },
+                                onSelectTextAlignment = { alignment ->
+                                    viewModel.onSelectTextAlignment(alignment, useActiveLayout = true)
+                                },
+                                onSelectScrollbarSide = { side ->
+                                    viewModel.onSelectScrollbarSide(side, useActiveLayout = true)
+                                },
+                                onSelectAlphabetSliderPosition = { pos ->
+                                    viewModel.onSelectAlphabetSliderPosition(pos, useActiveLayout = true)
+                                },
+                                onSelectIconStyle = { style ->
+                                    viewModel.onSelectIconStyle(style, useActiveLayout = true)
+                                },
+                                onSelectIconPack = { pack ->
+                                    viewModel.onSelectIconPack(pack, useActiveLayout = true)
+                                },
+                                onRefreshIconPacks = viewModel::refreshIconPacks,
+                                onUpdateDockConfig = { transform ->
+                                    viewModel.onUpdateDockConfig(
+                                        useActiveLayout = true,
+                                        transform = transform,
+                                    )
+                                },
+                                onResetDockToDefaults = {
+                                    viewModel.onResetDockToDefaults(useActiveLayout = true)
+                                },
+                                onSelectDrawerSortMode = { mode ->
+                                    viewModel.onSelectDrawerSortMode(mode, useActiveLayout = true)
+                                },
+                                onToggleIndependentLayouts = viewModel::onToggleIndependentLayouts,
+                                onSelectEditingLayoutTarget = viewModel::onSelectEditingLayoutTarget,
+                                onToggleDailyUsageBadges = { enabled ->
+                                    viewModel.onToggleDailyUsageBadges(enabled, useActiveLayout = true)
+                                },
+                                onApplyCustomIconPackPreset = { preset ->
+                                    viewModel.onApplyCustomIconPackPreset(preset, useActiveLayout = true)
+                                },
+                                onSaveCustomIconPackPreset = { name ->
+                                    viewModel.onSaveCustomIconPackPreset(name, useActiveLayout = true)
+                                },
+                                onDeleteCustomIconPackPreset = viewModel::onDeleteCustomIconPackPreset,
+                                composeCustomIconPreviews = { apps, config ->
+                                    viewModel.composeCustomIconPreviews(
+                                        apps = apps,
+                                        config = config,
+                                        useActiveLayout = true,
+                                    )
+                                },
+                                onExportThemeToUri = viewModel::onExportThemeToUri,
+                            ),
                         )
                         }
                     }

@@ -1251,17 +1251,28 @@ class LauncherViewModel @Inject constructor(
         }
     }
 
-    fun onSelectSystemFont(systemFont: SystemFont) {
-        updateEditingTheme { theme ->
+    private fun updateThemeFor(
+        useActiveLayout: Boolean,
+        transform: (LauncherTheme) -> LauncherTheme,
+    ) {
+        val target = if (useActiveLayout) currentActiveTarget() else currentEditingTarget()
+        viewModelScope.launch {
+            themeRepository.updateTheme(target, transform)
+        }
+    }
+
+    fun onSelectSystemFont(systemFont: SystemFont, useActiveLayout: Boolean = false) {
+        updateThemeFor(useActiveLayout) { theme ->
             theme.copy(fontChoice = FontChoice.System(systemFont))
         }
     }
 
-    fun onImportCustomFont(uri: Uri) {
+    fun onImportCustomFont(uri: Uri, useActiveLayout: Boolean = false) {
+        val target = if (useActiveLayout) currentActiveTarget() else currentEditingTarget()
         viewModelScope.launch {
             fontLoader.importFontFromUri(uri)
                 .onSuccess { customFont ->
-                    themeRepository.updateTheme(currentEditingTarget()) { theme ->
+                    themeRepository.updateTheme(target) { theme ->
                         theme.copy(fontChoice = customFont)
                     }
                     postStatus("Imported font: ${customFont.displayName}")
@@ -1272,20 +1283,20 @@ class LauncherViewModel @Inject constructor(
         }
     }
 
-    fun onUpdateRowSpacing(spacingDp: Float) {
-        updateEditingTheme { theme ->
+    fun onUpdateRowSpacing(spacingDp: Float, useActiveLayout: Boolean = false) {
+        updateThemeFor(useActiveLayout) { theme ->
             theme.copy(rowSpacingDp = spacingDp)
         }
     }
 
-    fun onSelectTextAlignment(alignment: LauncherTextAlignment) {
-        updateEditingTheme { theme ->
+    fun onSelectTextAlignment(alignment: LauncherTextAlignment, useActiveLayout: Boolean = false) {
+        updateThemeFor(useActiveLayout) { theme ->
             theme.copy(textAlignment = alignment)
         }
     }
 
-    fun onSelectScrollbarSide(side: ScrollbarSide) {
-        updateEditingTheme { theme ->
+    fun onSelectScrollbarSide(side: ScrollbarSide, useActiveLayout: Boolean = false) {
+        updateThemeFor(useActiveLayout) { theme ->
             val updatedPosition = when (theme.alphabetSliderPosition) {
                 AlphabetSliderPosition.FULL_HEIGHT -> AlphabetSliderPosition.FULL_HEIGHT
                 AlphabetSliderPosition.BOTTOM_LEFT,
@@ -1311,8 +1322,8 @@ class LauncherViewModel @Inject constructor(
         }
     }
 
-    fun onSelectAlphabetSliderPosition(position: AlphabetSliderPosition) {
-        updateEditingTheme { theme ->
+    fun onSelectAlphabetSliderPosition(position: AlphabetSliderPosition, useActiveLayout: Boolean = false) {
+        updateThemeFor(useActiveLayout) { theme ->
             val updatedSide = when (position) {
                 AlphabetSliderPosition.BOTTOM_LEFT,
                 AlphabetSliderPosition.CENTER_LEFT,
@@ -1331,14 +1342,14 @@ class LauncherViewModel @Inject constructor(
         }
     }
 
-    fun onSelectIconStyle(iconStyle: IconStyle) {
-        updateEditingTheme { theme ->
+    fun onSelectIconStyle(iconStyle: IconStyle, useActiveLayout: Boolean = false) {
+        updateThemeFor(useActiveLayout) { theme ->
             theme.copy(iconStyle = iconStyle)
         }
     }
 
-    fun onSelectIconPack(packageName: String?) {
-        updateEditingTheme { theme ->
+    fun onSelectIconPack(packageName: String?, useActiveLayout: Boolean = false) {
+        updateThemeFor(useActiveLayout) { theme ->
             theme.copy(iconPackPackageName = packageName)
         }
     }
@@ -1355,17 +1366,21 @@ class LauncherViewModel @Inject constructor(
         }
     }
 
-    fun onApplyCustomIconPackPreset(preset: CustomIconPackPreset) {
-        updateEditingTheme { theme ->
+    fun onApplyCustomIconPackPreset(preset: CustomIconPackPreset, useActiveLayout: Boolean = false) {
+        updateThemeFor(useActiveLayout) { theme ->
             theme.copy(customIconPack = preset.config.copy(isEnabled = true).sanitized())
         }
         postStatus("Applied icon preset \"${preset.name}\"")
     }
 
-    fun onSaveCustomIconPackPreset(name: String) {
+    fun onSaveCustomIconPackPreset(name: String, useActiveLayout: Boolean = false) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
-        val currentConfig = _uiState.value.editingTheme.customIconPack
+        val currentConfig = if (useActiveLayout) {
+            _uiState.value.activeTheme.customIconPack
+        } else {
+            _uiState.value.editingTheme.customIconPack
+        }
         viewModelScope.launch {
             themeRepository.saveCustomIconPackPreset(trimmed, currentConfig)
             postStatus("Saved icon preset \"$trimmed\"")
@@ -1408,10 +1423,13 @@ class LauncherViewModel @Inject constructor(
     suspend fun composeCustomIconPreviews(
         apps: List<AppInfo>,
         config: CustomIconPackConfig,
+        useActiveLayout: Boolean = false,
     ): Map<String, ImageBitmap> = iconComposer.composePreviewIcons(
         apps = apps,
         config = config,
-        appIconOverrides = extractIconOverrides(_uiState.value.editingTheme),
+        appIconOverrides = extractIconOverrides(
+            if (useActiveLayout) _uiState.value.activeTheme else _uiState.value.editingTheme,
+        ),
     )
 
     fun resolveCustomColorArgb(colorSpec: String, fallbackArgb: Int): Int =
@@ -1423,8 +1441,8 @@ class LauncherViewModel @Inject constructor(
         }
     }
 
-    fun onSelectDrawerSortMode(mode: DrawerSortMode) {
-        updateEditingTheme { theme ->
+    fun onSelectDrawerSortMode(mode: DrawerSortMode, useActiveLayout: Boolean = false) {
+        updateThemeFor(useActiveLayout) { theme ->
             theme.copy(drawerSortMode = mode)
         }
         if (mode == DrawerSortMode.RECENTLY_USED || mode == DrawerSortMode.MOST_USED) {
@@ -1769,8 +1787,8 @@ class LauncherViewModel @Inject constructor(
         updateEditingTheme { theme -> theme.withHomePage(pageId) }
     }
 
-    fun onToggleDailyUsageBadges(enabled: Boolean) {
-        updateEditingTheme { theme ->
+    fun onToggleDailyUsageBadges(enabled: Boolean, useActiveLayout: Boolean = false) {
+        updateThemeFor(useActiveLayout) { theme ->
             theme.copy(showDailyUsageBadges = enabled)
         }
     }

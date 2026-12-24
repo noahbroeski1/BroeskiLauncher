@@ -181,6 +181,7 @@ fun DrawerFolderCard(
                     folder = folder,
                     iconFilter = filter,
                     isCustomIconPackEnabled = isCustomIconPackEnabled,
+                    modifier = Modifier.size(activeTheme.customIconPack.iconSizeDp.coerceIn(40f, 56f).dp),
                 )
 
                 Spacer(modifier = Modifier.width(12.dp))
@@ -271,6 +272,7 @@ fun DrawerFolderCard(
                                 isPolicyActive = appPolicies[app.policyKey]?.isActivePolicy == true,
                                 usageBadge = resolveUsageBadge(app),
                                 isCustomIconPackEnabled = isCustomIconPackEnabled,
+                                iconSizeDp = activeTheme.customIconPack.iconSizeDp.dp,
                                 onClick = { onLaunchApp(app) },
                                 onLongClick = { onAppLongClick(app) },
                                 onDragStart = onAppDragStart,
@@ -479,6 +481,7 @@ fun DrawerFolderSheet(
                             isPolicyActive = appPolicies[app.policyKey]?.isActivePolicy == true,
                             usageBadge = resolveUsageBadge(app),
                             isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
+                            iconSizeDp = activeTheme.customIconPack.iconSizeDp.dp,
                             onClick = {
                                 onDismiss()
                                 onLaunchApp(app)

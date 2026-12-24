@@ -124,6 +124,7 @@ import com.broeski.launcher.ui.components.HomeDockBar
 import com.broeski.launcher.ui.components.HomeFolderContextMenuDialog
 import com.broeski.launcher.ui.components.HomeFolderOverlay
 import com.broeski.launcher.ui.components.HomeFolderPreviewIcon
+import com.broeski.launcher.ui.components.HomeCustomizationCallbacks
 import com.broeski.launcher.ui.components.HomeGridDropMetrics
 import com.broeski.launcher.ui.components.HomeHubPage
 import com.broeski.launcher.ui.components.HomeSpaceActionSheet
@@ -250,6 +251,7 @@ fun LauncherScreen(
     onAddAppToDock: (AppInfo) -> Unit,
     onRemoveAppFromDock: (AppInfo) -> Unit,
     onMoveDockItem: (appKey: String, moveLeft: Boolean) -> Unit,
+    customizationCallbacks: HomeCustomizationCallbacks = HomeCustomizationCallbacks(),
     modifier: Modifier = Modifier,
 ) {
     val activeTheme = uiState.activeTheme
@@ -367,12 +369,15 @@ fun LauncherScreen(
     val currentIsGlobalGestureBlocked by rememberUpdatedState(isGlobalGestureBlocked)
     val currentOnOpenSettings by rememberUpdatedState(onOpenSettings)
 
-    fun computeFolderTransformOrigin(bounds: Rect): TransformOrigin {
+    fun computeFolderTransformOrigin(bounds: Rect, itemId: String? = null): TransformOrigin {
+        val iconCenter = itemId?.let { id ->
+            homeGridItemBoundsById[id]?.liveIconBoundsOrNull()?.center
+        }
         if (bounds.width <= 0f || bounds.height <= 0f || rootBoundsInRoot.width <= 0f || rootBoundsInRoot.height <= 0f) {
             return TransformOrigin.Center
         }
-        val anchorX = bounds.center.x
-        val anchorY = bounds.top + bounds.height * 0.42f
+        val anchorX = iconCenter?.x ?: bounds.center.x
+        val anchorY = iconCenter?.y ?: (bounds.top + bounds.height * 0.42f)
         return TransformOrigin(
             pivotFractionX = ((anchorX - rootBoundsInRoot.left) / rootBoundsInRoot.width).coerceIn(0f, 1f),
             pivotFractionY = ((anchorY - rootBoundsInRoot.top) / rootBoundsInRoot.height).coerceIn(0f, 1f),
@@ -383,7 +388,7 @@ fun LauncherScreen(
         val openId = openHomeFolderGridItemId
         if (openId != null) {
             homeGridItemBoundsById[openId]?.liveBoundsOrNull()?.let { liveBounds ->
-                lastFolderOrigin = computeFolderTransformOrigin(liveBounds)
+                lastFolderOrigin = computeFolderTransformOrigin(liveBounds, openId)
             }
         }
         dismissedFolderByExtractDrag = byExtractDrag
@@ -488,6 +493,35 @@ fun LauncherScreen(
                 pageId = pageId,
                 boundsInRoot = bounds,
                 coords = coords,
+                iconBoundsInRoot = existing?.takeIf { it.pageId == pageId }?.iconBoundsInRoot,
+                iconCoords = existing?.takeIf { it.pageId == pageId }?.iconCoords,
+            )
+        }
+    }
+
+    fun updateHomeGridItemIconBounds(
+        pageId: String,
+        itemId: String,
+        iconBounds: Rect,
+        iconCoords: LayoutCoordinates,
+    ) {
+        val existing = homeGridItemBoundsById[itemId]
+        if (existing == null) {
+            homeGridItemBoundsById[itemId] = TrackedRootBounds(
+                pageId = pageId,
+                boundsInRoot = iconBounds,
+                coords = null,
+                iconBoundsInRoot = iconBounds,
+                iconCoords = iconCoords,
+            )
+        } else if (existing.pageId != pageId ||
+            existing.iconBoundsInRoot != iconBounds ||
+            existing.iconCoords !== iconCoords
+        ) {
+            homeGridItemBoundsById[itemId] = existing.copy(
+                pageId = pageId,
+                iconBoundsInRoot = iconBounds,
+                iconCoords = iconCoords,
             )
         }
     }
@@ -496,7 +530,7 @@ fun LauncherScreen(
         dismissedFolderByExtractDrag = false
         lastOpenedFolder = item
         val liveBounds = homeGridItemBoundsById[item.id]?.liveBoundsOrNull() ?: bounds
-        lastFolderOrigin = computeFolderTransformOrigin(liveBounds)
+        lastFolderOrigin = computeFolderTransformOrigin(liveBounds, item.id)
         openHomeFolderGridItemId = item.id
     }
 
@@ -526,14 +560,23 @@ fun LauncherScreen(
             ) {
                 return@firstOrNull false
             }
-            val liveBounds = homeGridItemBoundsById[item.id]
+            val entry = homeGridItemBoundsById[item.id]
                 ?.takeIf { it.pageId == pageId }
-                ?.liveBoundsOrNull()
                 ?: return@firstOrNull false
+            val liveBounds = entry.liveBoundsOrNull() ?: return@firstOrNull false
             if (pagerBoundsInRoot.width > 0f && !liveBounds.overlaps(pagerBoundsInRoot)) {
                 return@firstOrNull false
             }
-            val hitZone = liveBounds.innerHitZone(innerZoneFraction)
+            val liveIconBounds = entry.liveIconBoundsOrNull()
+            val hitZone = if (liveIconBounds != null) {
+                liveIconBounds
+                    .inflate(liveIconBounds.width * 0.12f)
+                    .intersect(liveBounds)
+                    .takeIf { it.width > 0f && it.height > 0f }
+                    ?: liveBounds.innerHitZone(innerZoneFraction)
+            } else {
+                liveBounds.innerHitZone(innerZoneFraction)
+            }
             points.any { hitZone.contains(it) }
         }
     }
@@ -555,14 +598,16 @@ fun LauncherScreen(
             ) {
                 return@firstOrNull false
             }
-            val liveBounds = homeGridItemBoundsById[item.id]
+            val entry = homeGridItemBoundsById[item.id]
                 ?.takeIf { it.pageId == pageId }
-                ?.liveBoundsOrNull()
                 ?: return@firstOrNull false
+            val liveBounds = entry.liveBoundsOrNull() ?: return@firstOrNull false
             if (pagerBoundsInRoot.width > 0f && !liveBounds.overlaps(pagerBoundsInRoot)) {
                 return@firstOrNull false
             }
-            val hitZone = liveBounds.innerHitZone(innerZoneFraction)
+            val liveIconBounds = entry.liveIconBoundsOrNull()
+            val hitZone = liveIconBounds?.innerHitZone(0.92f)
+                ?: liveBounds.innerHitZone(innerZoneFraction)
             points.any { hitZone.contains(it) }
         }
     }
@@ -589,14 +634,31 @@ fun LauncherScreen(
                 -> false
             }
             if (!isEligible) return@firstOrNull false
-            val liveBounds = homeGridItemBoundsById[item.id]
+            val entry = homeGridItemBoundsById[item.id]
                 ?.takeIf { it.pageId == pageId }
-                ?.liveBoundsOrNull()
                 ?: return@firstOrNull false
+            val liveBounds = entry.liveBoundsOrNull() ?: return@firstOrNull false
             if (pagerBoundsInRoot.width > 0f && !liveBounds.overlaps(pagerBoundsInRoot)) {
                 return@firstOrNull false
             }
-            val hitZone = liveBounds.innerHitZone(innerZoneFraction)
+            val liveIconBounds = entry.liveIconBoundsOrNull()
+            val hitZone = when {
+                liveIconBounds != null && item.itemType == HomeGridItemType.HOME_FOLDER -> {
+                    liveIconBounds
+                        .inflate(liveIconBounds.width * 0.12f)
+                        .intersect(liveBounds)
+                        .takeIf { it.width > 0f && it.height > 0f }
+                        ?: liveBounds.innerHitZone(innerZoneFraction)
+                }
+                liveIconBounds != null -> {
+                    liveIconBounds
+                        .inflate(liveIconBounds.width * 0.08f)
+                        .intersect(liveBounds)
+                        .takeIf { it.width > 0f && it.height > 0f }
+                        ?: liveBounds.innerHitZone(innerZoneFraction)
+                }
+                else -> liveBounds.innerHitZone(innerZoneFraction)
+            }
             points.any { hitZone.contains(it) }
         }
     }
@@ -604,7 +666,7 @@ fun LauncherScreen(
     fun triggerFolderCloseForExtractDrag() {
         val openId = openHomeFolderGridItemId ?: return
         homeGridItemBoundsById[openId]?.liveBoundsOrNull()?.let { liveBounds ->
-            lastFolderOrigin = computeFolderTransformOrigin(liveBounds)
+            lastFolderOrigin = computeFolderTransformOrigin(liveBounds, openId)
         }
         dismissedFolderByExtractDrag = false
         openHomeFolderGridItemId = null
@@ -1385,6 +1447,7 @@ fun LauncherScreen(
                                             gridMetricsByPage.remove(removedPageId)
                                         },
                                         onGridItemBoundsChanged = ::updateHomeGridItemBounds,
+                                        onGridItemIconBoundsChanged = ::updateHomeGridItemIconBounds,
                                         onGridItemBoundsRemoved = { itemId ->
                                             homeGridItemBoundsById.remove(itemId)
                                         },
@@ -1449,6 +1512,7 @@ fun LauncherScreen(
                                             gridMetricsByPage.remove(removedPageId)
                                         },
                                         onGridItemBoundsChanged = ::updateHomeGridItemBounds,
+                                        onGridItemIconBoundsChanged = ::updateHomeGridItemIconBounds,
                                         onGridItemBoundsRemoved = { itemId ->
                                             homeGridItemBoundsById.remove(itemId)
                                         },
@@ -1517,6 +1581,7 @@ fun LauncherScreen(
                                             onOpenAppContextMenu(app, null, null, true, idx)
                                         },
                                         onOpenAppList = {},
+                                        iconSizeDp = activeTheme.customIconPack.iconSizeDp.dp,
                                         isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
                                         applyNavigationBarsPadding = true,
                                     )
@@ -2076,6 +2141,7 @@ fun LauncherScreen(
                                                 gridMetricsByPage.remove(removedPageId)
                                             },
                                             onGridItemBoundsChanged = ::updateHomeGridItemBounds,
+                                            onGridItemIconBoundsChanged = ::updateHomeGridItemIconBounds,
                                             onGridItemBoundsRemoved = { itemId ->
                                                 homeGridItemBoundsById.remove(itemId)
                                             },
@@ -2144,6 +2210,7 @@ fun LauncherScreen(
                                                 gridMetricsByPage.remove(removedPageId)
                                             },
                                             onGridItemBoundsChanged = ::updateHomeGridItemBounds,
+                                            onGridItemIconBoundsChanged = ::updateHomeGridItemIconBounds,
                                             onGridItemBoundsRemoved = { itemId ->
                                                 homeGridItemBoundsById.remove(itemId)
                                             },
@@ -2339,6 +2406,7 @@ fun LauncherScreen(
                                         pagerAutoScrollController.safeAnimateScrollToPage(appListPageIndex)
                                     }
                                 },
+                                iconSizeDp = activeTheme.customIconPack.iconSizeDp.dp,
                                 isCustomIconPackEnabled = activeTheme.customIconPack.isEnabled,
                                 applyNavigationBarsPadding = true,
                                 modifier = if (isMedium) {
@@ -3005,6 +3073,14 @@ fun LauncherScreen(
                 activeTheme = activeTheme,
                 activeHeaderFontFamily = uiState.activeHeaderFontFamily,
                 isExpandedLayout = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact,
+                isUsageAccessGranted = uiState.isUsageAccessGranted,
+                independentCoverAndInnerLayouts = uiState.themeConfig.independentCoverAndInnerLayouts,
+                editingLayoutTarget = uiState.editingLayoutTarget,
+                savedIconPackPresets = uiState.themeConfig.savedIconPackPresets,
+                installedIconPacks = uiState.installedIconPacks,
+                wallpaperIconPalette = uiState.wallpaperIconPalette,
+                allApps = uiState.allApps,
+                dockApps = uiState.dockApps,
                 resolveCustomColorArgb = resolveCustomColorArgb,
                 onAddApp = {
                     val livePageId = widgetHubPages.firstOrNull { it.pageId == resolvedTargetPageId }?.pageId
@@ -3040,12 +3116,20 @@ fun LauncherScreen(
                     onSetPendingAddPageId(null)
                     onOpenSettings()
                 },
+                onOpenUsageAccessSettings = onOpenUsageAccessSettings,
                 onUpdateHeaderWidget = onUpdateHeaderWidget,
                 onImportHeaderCustomFont = onImportHeaderCustomFont,
                 onUpdateCustomIconPack = onUpdateCustomIconPack,
                 onPullIconColorsFromWallpaper = onPullIconColorsFromWallpaper,
                 onSelectGridDensity = onSelectGridDensity,
-                onToggleDockEnabled = onToggleDockEnabled,
+                onAddAppToDock = onAddAppToDock,
+                onRemoveAppFromDock = onRemoveAppFromDock,
+                onMoveDockItem = onMoveDockItem,
+                customizationCallbacks = customizationCallbacks.copy(
+                    onUpdateDockConfig = { transform ->
+                        customizationCallbacks.onUpdateDockConfig(transform)
+                    },
+                ),
                 onDismiss = {
                     homeActionMenuPageId = null
                     onSetPendingAddPageId(null)
@@ -3272,10 +3356,17 @@ private data class TrackedRootBounds(
     val pageId: String,
     val boundsInRoot: Rect,
     val coords: LayoutCoordinates?,
+    val iconBoundsInRoot: Rect? = null,
+    val iconCoords: LayoutCoordinates? = null,
 ) {
     fun liveBoundsOrNull(): Rect? {
         val rect = coords?.takeIf { it.isAttached }?.boundsInRoot() ?: boundsInRoot
         return rect.takeIf { it.width > 0f && it.height > 0f }
+    }
+
+    fun liveIconBoundsOrNull(): Rect? {
+        val rect = iconCoords?.takeIf { it.isAttached }?.boundsInRoot() ?: iconBoundsInRoot
+        return rect?.takeIf { it.width > 0f && it.height > 0f }
     }
 }
 

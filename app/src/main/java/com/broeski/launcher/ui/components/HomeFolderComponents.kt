@@ -118,6 +118,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.broeski.launcher.data.model.AppInfo
 import com.broeski.launcher.data.model.AppPolicy
+import com.broeski.launcher.data.model.CustomIconPackConfig
 import com.broeski.launcher.data.model.CustomIconShape
 import com.broeski.launcher.data.model.HomeFolderItemUi
 import com.broeski.launcher.data.model.HomeFolderUi
@@ -180,7 +181,7 @@ fun CustomIconShape.toComposeShape(): Shape = when (this) {
 fun MergePreviewRingOverlay(
     iconShape: CustomIconShape,
     visible: Boolean,
-    size: Dp = 44.dp,
+    size: Dp = CustomIconPackConfig.DEFAULT_ICON_SIZE_DP.dp,
     modifier: Modifier = Modifier,
 ) {
     val scale by animateFloatAsState(
@@ -226,7 +227,7 @@ fun HomeFolderPreviewIcon(
     isCustomIconPackEnabled: Boolean,
     customIconBackgroundArgb: Int?,
     customIconForegroundArgb: Int?,
-    size: Dp = 44.dp,
+    size: Dp = CustomIconPackConfig.DEFAULT_ICON_SIZE_DP.dp,
     modifier: Modifier = Modifier,
 ) {
     val shape = remember(iconShape) { iconShape.toComposeShape() }
@@ -245,8 +246,8 @@ fun HomeFolderPreviewIcon(
     val dotColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f)
 
     val preview = folder.items.take(4)
-    val innerPadding = if (size >= 44.dp) 8.dp else (size * 0.18f).coerceAtLeast(3.dp)
-    val gridSpacing = if (size >= 44.dp) 2.dp else 1.5.dp
+    val innerPadding = (size * 0.16f).coerceIn(3.dp, 11.dp)
+    val gridSpacing = (size * 0.055f).coerceIn(1.5.dp, 4.dp)
     val miniSize = ((size - innerPadding * 2 - gridSpacing) / 2f).coerceAtLeast(6.dp)
 
     Box(
@@ -376,6 +377,8 @@ fun HomeGridFolderTile(
     isMergeTarget: Boolean,
     interactionSource: MutableInteractionSource,
     isDropTargetActive: Boolean = false,
+    iconSizeDp: Dp = CustomIconPackConfig.DEFAULT_ICON_SIZE_DP.dp,
+    onIconPositioned: ((LayoutCoordinates) -> Unit)? = null,
 ) {
     val activeRingScale by animateFloatAsState(
         targetValue = if (isDropTargetActive && !isMergeTarget) 1.12f else 0.90f,
@@ -399,6 +402,7 @@ fun HomeGridFolderTile(
         label = "folderMergeIconScale",
     )
     val shape = remember(iconShape) { iconShape.toComposeShape() }
+    val labelTopPadding = if (iconSizeDp >= 56.dp) 4.dp else 6.dp
 
     Column(
         modifier = Modifier
@@ -409,15 +413,22 @@ fun HomeGridFolderTile(
                 shape = RoundedCornerShape(18.dp),
             )
             .indication(interactionSource, LocalIndication.current)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 2.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = if (onIconPositioned != null) {
+                Modifier.onGloballyPositioned(onIconPositioned)
+            } else {
+                Modifier
+            },
+        ) {
             if (activeRingAlpha > 0.01f) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(iconSizeDp)
                         .graphicsLayer {
                             scaleX = activeRingScale
                             scaleY = activeRingScale
@@ -437,7 +448,7 @@ fun HomeGridFolderTile(
             MergePreviewRingOverlay(
                 iconShape = iconShape,
                 visible = isMergeTarget,
-                size = 44.dp,
+                size = iconSizeDp,
             )
             HomeFolderPreviewIcon(
                 folder = folder,
@@ -446,7 +457,7 @@ fun HomeGridFolderTile(
                 isCustomIconPackEnabled = isCustomIconPackEnabled,
                 customIconBackgroundArgb = customIconBackgroundArgb,
                 customIconForegroundArgb = customIconForegroundArgb,
-                size = 44.dp,
+                size = iconSizeDp,
                 modifier = Modifier.graphicsLayer {
                     scaleX = iconScale
                     scaleY = iconScale
@@ -469,7 +480,7 @@ fun HomeGridFolderTile(
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp),
+                .padding(top = labelTopPadding),
         )
     }
 }
@@ -949,6 +960,9 @@ fun HomeFolderOverlay(
                                                 isPolicyActive = appPolicies[app.policyKey]?.isActivePolicy == true,
                                                 usageBadge = resolveUsageBadge(app),
                                                 interactionSource = interactionSource,
+                                                iconSizeDp = activeTheme.customIconPack.iconSizeDp
+                                                    .coerceIn(CustomIconPackConfig.MIN_ICON_SIZE_DP, 64f)
+                                                    .dp,
                                             )
                                         }
                                     }
@@ -975,7 +989,9 @@ private fun FolderOverlayAppTile(
     isPolicyActive: Boolean,
     usageBadge: String?,
     interactionSource: MutableInteractionSource,
+    iconSizeDp: Dp = CustomIconPackConfig.DEFAULT_ICON_SIZE_DP.dp,
 ) {
+    val iconCornerRadius = (iconSizeDp * 0.24f).coerceIn(10.dp, 16.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1012,20 +1028,20 @@ private fun FolderOverlayAppTile(
                             contentScale = ContentScale.Fit,
                             colorFilter = iconFilter,
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(iconSizeDp)
                                 .then(
                                     if (isCustomIconPackEnabled) {
                                         Modifier
                                     } else {
-                                        Modifier.clip(RoundedCornerShape(12.dp))
+                                        Modifier.clip(RoundedCornerShape(iconCornerRadius))
                                     },
                                 ),
                         )
                     } else {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .size(iconSizeDp)
+                                .clip(RoundedCornerShape(iconCornerRadius))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                             contentAlignment = Alignment.Center,
                         ) {

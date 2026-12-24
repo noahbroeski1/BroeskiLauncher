@@ -3,6 +3,7 @@ package com.broeski.launcher.data.model
 import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Serializable
 enum class CustomIconShape(val displayName: String) {
@@ -65,14 +66,19 @@ data class CustomIconPackConfig(
     val backgroundColorHex: String = DEFAULT_BACKGROUND_HEX,
     val iconShape: CustomIconShape = CustomIconShape.SQUIRCLE,
     val foregroundScale: Float = DEFAULT_FOREGROUND_SCALE,
+    val iconSizeDp: Float = DEFAULT_ICON_SIZE_DP,
     val iconPriorityMode: IconPriorityMode = IconPriorityMode.AUTO,
     val fallbackForLegacyIcons: LegacyIconFallback = LegacyIconFallback.SMART_EXTRACT,
     val extractionContrast: Float = DEFAULT_EXTRACTION_CONTRAST,
 ) {
+    val iconSizePercent: Int
+        get() = ((iconSizeDp / DEFAULT_ICON_SIZE_DP) * 100f).roundToInt()
+
     fun sanitized(): CustomIconPackConfig = copy(
         foregroundColorHex = normalizeColorSpec(foregroundColorHex, DEFAULT_FOREGROUND_HEX),
         backgroundColorHex = normalizeColorSpec(backgroundColorHex, DEFAULT_BACKGROUND_HEX),
         foregroundScale = foregroundScale.coerceIn(MIN_FOREGROUND_SCALE, MAX_FOREGROUND_SCALE),
+        iconSizeDp = iconSizeDp.coerceIn(MIN_ICON_SIZE_DP, MAX_ICON_SIZE_DP),
         extractionContrast = extractionContrast.coerceIn(
             MIN_EXTRACTION_CONTRAST,
             MAX_EXTRACTION_CONTRAST,
@@ -83,6 +89,9 @@ data class CustomIconPackConfig(
         const val MIN_FOREGROUND_SCALE = 0.56f
         const val MAX_FOREGROUND_SCALE = 0.84f
         const val DEFAULT_FOREGROUND_SCALE = 0.68f
+        const val MIN_ICON_SIZE_DP = 44f
+        const val MAX_ICON_SIZE_DP = 68f
+        const val DEFAULT_ICON_SIZE_DP = 56f
         const val MIN_EXTRACTION_CONTRAST = 0.0f
         const val MAX_EXTRACTION_CONTRAST = 1.0f
         const val DEFAULT_EXTRACTION_CONTRAST = 0.5f
